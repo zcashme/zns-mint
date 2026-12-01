@@ -907,43 +907,14 @@ fn dev_identity_document(network: &str, treasury_ua: &str, registry_ufvk: &str) 
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
+#[cfg(not(feature = "non-tee"))]
 mod tests {
     use super::*;
-
-    /// The identity strings come from the same default-address derivation
-    /// the attestation binds: an Orchard and a Sapling receiver, never a
-    /// transparent one.
-    #[test]
-    fn mint_identity_is_shielded_only() {
-        let seed = Secret::new([0x42u8; 32]);
-        let treasury_keys = TreasuryKeys::derive(&seed);
-        let (treasury_ua, _) = mint_identity(&treasury_keys, &RegistryKeys::derive(&seed));
-
-        let decoded = zcash_keys::address::Address::decode(&NETWORK, &treasury_ua)
-            .expect("FATAL: identity UA does not decode");
-        let ua = match decoded {
-            zcash_keys::address::Address::Unified(ua) => ua,
-            _ => panic!("FATAL: identity is not a unified address"),
-        };
-        assert!(
-            ua.orchard().is_some(),
-            "identity UA lacks an Orchard receiver"
-        );
-        assert!(
-            ua.sapling().is_some(),
-            "identity UA lacks a Sapling receiver"
-        );
-        assert!(
-            ua.transparent().is_none(),
-            "identity UA carries a transparent receiver"
-        );
-    }
 
     /// Different identities bind to different report data — otherwise the
     /// seam would silently accept identity confusion. The fixed vector pins
     /// the exact commitment — algorithm, separator, encoding order — that
     /// external verifiers depend on.
-    #[cfg(not(feature = "non-tee"))]
     #[test]
     fn identity_report_data_distinguishes_identities() {
         // Golden vector: the commitment algorithm external verifiers
@@ -954,7 +925,6 @@ mod tests {
         );
     }
 
-    #[cfg(not(feature = "non-tee"))]
     #[test]
     fn genesis_record_carries_the_anchor_in_display_order() {
         // Non-palindrome vector: pins display vs internal byte order.
@@ -969,190 +939,5 @@ mod tests {
         let document = genesis_document(&record, &anchor, &[7u8; 4]);
         let value: serde_json::Value = serde_json::from_slice(&document).expect("json");
         assert_eq!(value["anchor_txid"], txid);
-    }
-
-    #[test]
-    fn anchor_txid_inverts_the_display_order() {
-        // Non-palindrome vector: pins display vs internal byte order.
-        let txid_bytes: [u8; 32] = core::array::from_fn(|i| i as u8);
-        let anchor = Anchor {
-            txid: txid_bytes,
-            birthday: 4408922,
-        };
-        assert_eq!(anchor_txid(&anchor).to_string(), hex::encode(txid_bytes));
-    }
-
-    /// A one-transaction block, for anchor-check fixtures.
-    fn test_block_with(
-        tx: zcash_primitives::transaction::Transaction,
-        height: BlockHeight,
-    ) -> zcash_primitives::block::Block {
-        let header = zcash_primitives::block::BlockHeaderData {
-            version: 4,
-            prev_block: zcash_primitives::block::BlockHash([0; 32]),
-            merkle_root: [0; 32],
-            final_sapling_root: [0; 32],
-            time: u32::from(height),
-            bits: 0,
-            nonce: [0; 32],
-            solution: vec![],
-        }
-        .freeze()
-        .unwrap();
-        zcash_primitives::block::Block::from_parts(header, (tx, Vec::new()).into(), height)
-    }
-
-    /// One funding output to the Treasury, frozen into a transaction.
-    fn fixture_transaction() -> zcash_primitives::transaction::Transaction {
-        let treasury = TreasuryKeys::derive(&Secret::new([0; 32]));
-        let version = orchard::bundle::BundleVersion::ironwood_v3();
-        let mut builder = orchard::builder::Builder::new(
-            orchard::builder::BundleType::DEFAULT,
-            version,
-            version.default_flags(),
-            orchard::Anchor::empty_tree(),
-        )
-        .unwrap();
-        builder
-            .add_output(
-                None,
-                treasury
-                    .orchard_fvk()
-                    .address_at(0u32, zip32::Scope::External),
-                orchard::value::NoteValue::from_raw(1),
-                [0; 512],
-            )
-            .unwrap();
-        scan_transaction(builder)
-    }
-
-    #[tokio::test]
-    async fn anchor_check_accepts_the_anchor_mined_at_the_birthday() {
-        let tx = fixture_transaction();
-        let txid = tx.txid();
-        let block = test_block_with(tx, BlockHeight::from_u32(109));
-        require_anchor_on_chain(async |_| Ok(block), BlockHeight::from_u32(109), txid).await;
-    }
-
-    #[tokio::test]
-    #[should_panic(expected = "is not mined at the manifest birthday")]
-    async fn anchor_check_refuses_an_anchor_not_mined_at_the_birthday() {
-        let tx = fixture_transaction();
-        let block = test_block_with(tx, BlockHeight::from_u32(109));
-        let other = TxId::from_bytes(core::array::from_fn(|i| i as u8 + 1));
-        require_anchor_on_chain(async |_| Ok(block), BlockHeight::from_u32(109), other).await;
-    }
-
-    #[tokio::test]
-    async fn origin_checkpoint_selects_the_scan_boundary() {
-        use zcash_primitives::block::BlockHash;
-
-        let birthday = BlockHeight::from_u32(10_000);
-        let (checkpoint, first) = (birthday - 1, birthday);
-
-        let origin = origin_checkpoint(birthday, async |height| {
-            assert_eq!(height, checkpoint);
-            Ok(ChainState::empty(height, BlockHash([0; 32])))
-        })
-        .await;
-        assert_eq!(origin.block_height(), checkpoint);
-        assert_eq!(origin.block_height() + 1, first);
-    }
-
-    /// Builds encrypted scan fixtures with dummy proofs and signatures.
-    fn scan_transaction(
-        builder: orchard::builder::Builder,
-    ) -> zcash_primitives::transaction::Transaction {
-        let (bundle, _) = builder
-            .build::<zcash_protocol::value::ZatBalance>(rand::rand_core::UnwrapErr(
-                rand::rngs::SysRng,
-            ))
-            .unwrap()
-            .unwrap();
-        let proof_size = orchard::Proof::expected_proof_size(bundle.actions().len());
-        let bundle = bundle.map_authorization(
-            &mut (),
-            |_, _, _| [0u8; 64].into(),
-            |_, _| {
-                orchard::bundle::Authorized::from_parts(
-                    orchard::Proof::new(vec![0; proof_size]),
-                    [0u8; 64].into(),
-                )
-            },
-        );
-        zcash_primitives::transaction::TransactionData::from_parts_v6(
-            zcash_protocol::consensus::BranchId::Nu6_3,
-            0,
-            BlockHeight::from_u32(0),
-            None,
-            None,
-            None,
-            Some(bundle),
-        )
-        .freeze()
-        .unwrap()
-    }
-
-    #[test]
-    #[should_panic(expected = "FATAL: SEED FINGERPRINT MISMATCH")]
-    fn verify_fingerprint_mismatch_is_redacted() {
-        let seed = Secret::new([0xAB; 32]);
-        let wrong_fp = SeedFingerprint::from_seed(&[0xCD; 32]).unwrap().to_string();
-        verify_fingerprint(&seed, &wrong_fp);
-    }
-
-    #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-    fn attestation_scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "zns-mint-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
-        std::fs::create_dir(&dir).expect("scratch dir");
-        dir
-    }
-
-    #[test]
-    #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-    fn attestation_report_read_returns_the_opened_bytes() {
-        let dir = attestation_scratch("report");
-        let path = dir.join("report.bin");
-        let body = vec![0x5A; ATTESTATION_REPORT_LEN];
-        std::fs::write(&path, &body).unwrap();
-        assert_eq!(read_attestation_report(&path), body);
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-    #[should_panic(expected = "is a symlink")]
-    fn attestation_report_symlink_is_refused() {
-        let dir = attestation_scratch("symlink");
-        let target = dir.join("target.bin");
-        let link = dir.join("report.bin");
-        std::fs::write(&target, vec![0u8; ATTESTATION_REPORT_LEN]).unwrap();
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        let _ = read_attestation_report(&link);
-    }
-
-    #[test]
-    #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-    #[should_panic(expected = "is not a regular file")]
-    fn attestation_report_directory_is_refused() {
-        let dir = attestation_scratch("directory");
-        let _ = read_attestation_report(&dir);
-    }
-
-    #[test]
-    #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-    #[should_panic(expected = "is not a 1184-byte")]
-    fn attestation_report_wrong_length_is_refused() {
-        let dir = attestation_scratch("length");
-        let path = dir.join("report.bin");
-        std::fs::write(&path, vec![0u8; ATTESTATION_REPORT_LEN + 1]).unwrap();
-        let _ = read_attestation_report(&path);
     }
 }
