@@ -6,17 +6,17 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 
 /// Directory of this crate (`integration-tests/`).
-pub fn crate_dir() -> PathBuf {
+pub(crate) fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
 /// The workspace root: zns-mint builds here, into `target/`.
-pub fn repo_root() -> PathBuf {
+pub(crate) fn repo_root() -> PathBuf {
     crate_dir().join("..")
 }
 
 /// `$<env_var>` if it points at a file, else `name` on `$PATH`.
-pub fn resolve_bin(env_var: &str, name: &str) -> Option<PathBuf> {
+pub(crate) fn resolve_bin(env_var: &str, name: &str) -> Option<PathBuf> {
     if let Ok(p) = std::env::var(env_var) {
         let path = PathBuf::from(p);
         if path.is_file() {
@@ -30,7 +30,7 @@ pub fn zebrad_bin() -> Option<PathBuf> {
     resolve_bin("ZEBRAD_BIN", "zebrad")
 }
 
-pub fn mint_bin_override() -> Option<PathBuf> {
+pub(crate) fn mint_bin_override() -> Option<PathBuf> {
     resolve_bin("ZNS_MINT_BIN", "zns-mint")
 }
 
@@ -50,7 +50,7 @@ fn which(name: &str) -> Option<PathBuf> {
 
 /// `cargo <cargo_flags> build --bin <bin> <extra_args>` in `dir`, returning
 /// `target/debug/<bin>`.
-pub fn cargo_build_bin(
+pub(crate) fn cargo_build_bin(
     dir: &Path,
     bin: &str,
     extra_args: &[&str],

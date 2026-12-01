@@ -15,11 +15,6 @@ use zns_verify::NameNote;
 use super::{account_usk, regtest_network, DEV_SEED};
 use crate::{Mint, Zebrad};
 
-/// Whitepaper §3.5 Registry `(g_d, pk_d)` for the all-zero seed (ZIP-32 is
-/// network-independent, so a non-tee regtest matches the mainnet vector).
-pub const VECTOR_G_D: &str = "de4338f2ab9fd8300a3a1c20dd690ce27026c6001c295d7c641a067ce809b11e";
-pub const VECTOR_PK_D: &str = "6df609f5710f3b5deecd4ee4b8f0173b44af6cf8918ac00269526031ba628996";
-
 /// A Name Note that decrypted under the Registry FVK and whose memo fields
 /// reproduce the on-chain `cmx`.
 pub struct VerifiedNameNote {
@@ -62,12 +57,12 @@ fn commitment_keys_for_fvk(fvk: &orchard::keys::FullViewingKey) -> ([u8; 32], [u
 }
 
 /// ZIP-32 `g_d` / `pk_d` of the non-tee Registry address (account 1, j=0).
-pub fn registry_commitment_keys() -> Result<([u8; 32], [u8; 32])> {
+pub(crate) fn registry_commitment_keys() -> Result<([u8; 32], [u8; 32])> {
     Ok(commitment_keys_for_fvk(&registry_fvk()?))
 }
 
 /// Mine until a Name Note for `name` is in a block and `zns-verify` accepts it.
-pub async fn wait_for_verified_name_note(
+pub(crate) async fn wait_for_verified_name_note(
     zebra: &Zebrad,
     mint: &mut Mint,
     name: &str,
@@ -93,7 +88,7 @@ pub async fn wait_for_verified_name_note(
 }
 
 /// Find a verified Name Note for `name` already in `[from_height, tip]`.
-pub async fn find_verified_name_note(
+pub(crate) async fn find_verified_name_note(
     zebra: &Zebrad,
     from_height: u32,
     name: &str,
@@ -110,15 +105,9 @@ pub async fn find_verified_name_note(
 }
 
 /// Whether a block contains `txid`.
-pub async fn block_contains_txid(zebra: &Zebrad, height: u32, txid: &str) -> Result<bool> {
+pub(crate) async fn block_contains_txid(zebra: &Zebrad, height: u32, txid: &str) -> Result<bool> {
     let block = read_block(zebra, height).await?;
     Ok(block.vtx().iter().any(|tx| tx.txid().to_string() == txid))
-}
-
-/// The block's transaction ids, in block order.
-pub async fn block_txids(zebra: &Zebrad, height: u32) -> Result<Vec<String>> {
-    let block = read_block(zebra, height).await?;
-    Ok(block.vtx().iter().map(|tx| tx.txid().to_string()).collect())
 }
 
 async fn read_block(zebra: &Zebrad, height: u32) -> Result<Block> {
@@ -199,7 +188,7 @@ async fn scan_block(zebra: &Zebrad, height: u32) -> Result<Vec<VerifiedNameNote>
 }
 
 /// `txid=` on the mint line that reports the Name Note was submitted.
-pub fn registration_txid(log: &str, name: &str) -> Option<String> {
+pub(crate) fn registration_txid(log: &str, name: &str) -> Option<String> {
     for line in log.lines() {
         let line = strip_ansi(line);
         let submitted = line.contains("NameNote order sent")
@@ -214,7 +203,7 @@ pub fn registration_txid(log: &str, name: &str) -> Option<String> {
 }
 
 /// The mint's controller-challenge line for `name`/`action`, if relayed.
-pub fn challenge_txid(log: &str, name: &str, action: &str) -> Option<String> {
+pub(crate) fn challenge_txid(log: &str, name: &str, action: &str) -> Option<String> {
     for line in log.lines() {
         let line = strip_ansi(line);
         if !(line.contains("controller challenged") && line.contains(name) && line.contains(action))

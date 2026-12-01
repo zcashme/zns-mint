@@ -4817,7 +4817,6 @@ name = "zns-integration-tests"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "blake2b_simd",
  "group 0.14.0",
  "hex",
  "hmac 0.13.0",

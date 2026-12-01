@@ -530,9 +530,9 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
             }
         }
 
-        // Memos for mempool observations. Scanned-block memos arrive via
-        // `store_scanned_memo`: upstream's ScannedBlock drops note
-        // plaintexts, so the run loop extracts memos from the block.
+        // Memos for mempool observations. Scanned-block memos never enter
+        // the wallet: upstream's ScannedBlock drops note plaintexts, so
+        // `apply_block` decrypts them from the block itself.
         for output in received_tx.sapling_outputs() {
             if let Ok(memo) = Memo::from_bytes(output.memo().as_slice()) {
                 self.memos.insert(

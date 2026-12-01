@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use tempfile::TempDir;
+use zcash_protocol::consensus::BranchId;
+use zns_mint::boot::NETWORK;
 
 use crate::binaries::zallet_bin;
 use crate::child::ChildProcess;
@@ -46,7 +48,7 @@ impl Zallet {
     /// zallet's regtest helper requires a fresh single-seed wallet, so this
     /// must run before any other wallet use. Follow with
     /// [`Zallet::start_daemon`].
-    pub fn init(zebra: &Zebrad) -> Result<Self> {
+    pub(crate) fn init(zebra: &Zebrad) -> Result<Self> {
         let bin = zallet_bin()
             .context("zallet not found — set ZALLET_BIN or put zallet-zebra on PATH")?;
         let datadir = tempfile::tempdir().context("create zallet datadir")?;
@@ -98,7 +100,7 @@ impl Zallet {
     }
 
     /// Spawn the daemon and wait for its JSON-RPC. Zebrad must be running.
-    pub async fn start_daemon(&mut self) -> Result<()> {
+    pub(crate) async fn start_daemon(&mut self) -> Result<()> {
         let datadir = self
             .datadir
             .path()
@@ -149,7 +151,7 @@ impl Zallet {
     }
 
     /// Issue a JSON-RPC call, returning the `result` on success.
-    pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
+    pub(crate) async fn call(&self, method: &str, params: Value) -> Result<Value> {
         let body = json!({ "jsonrpc": "1.0", "id": "harness", "method": method, "params": params });
         let resp = self
             .http
@@ -204,7 +206,7 @@ impl Zallet {
 
     /// Wait until the wallet is unlocked, fully synced, and its tip is
     /// `height` with Zebra's `block_hash`.
-    pub async fn wait_until_canonical(
+    pub(crate) async fn wait_until_canonical(
         &self,
         height: u32,
         block_hash: &str,
@@ -241,44 +243,11 @@ impl Zallet {
         }
     }
 
-    /// Poll until the wallet's coinbase-spendable view — `z_getbalances`'
-    /// per-account `transparent.coinbase.spendable` bucket — reaches
-    /// `expected_zats`, the node's total **mature** coinbase to the miner
-    /// address, so a shield sees every UTXO, not a mid-scan prefix.
-    ///
-    /// Status sync (`wait_until_synced`) is not enough here: the balance
-    /// scan trails the sync engine (measured ~3.4 s for 210 blocks
-    /// locally; on CI the gap left a shield capturing 1 of 5 mature
-    /// coinbases), and the buckets are spendable-only, so the mature
-    /// total is the one reachable target.
-    pub async fn wait_until_sees_coinbase(
-        &self,
-        expected_zats: u64,
-        timeout: Duration,
-    ) -> Result<()> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if let Ok(balances) = self.call("z_getbalances", json!([])).await {
-                let seen = balances
-                    .pointer("/accounts/0/transparent/coinbase/spendable/valueZat")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0);
-                if seen >= expected_zats {
-                    return Ok(());
-                }
-            }
-            if Instant::now() >= deadline {
-                bail!("wallet never saw {expected_zats} mature coinbase zats within {timeout:?}");
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
-
     /// Poll until account 0's spendable shielded balance reaches
     /// `min_zats`. The wallet's own scan of its fresh shielded note
     /// trails the confirming block, so the fund budget is a wait, not
     /// an immediate assert.
-    pub async fn wait_until_shielded(&self, min_zats: u64, timeout: Duration) -> Result<()> {
+    pub(crate) async fn wait_until_shielded(&self, min_zats: u64, timeout: Duration) -> Result<()> {
         let deadline = Instant::now() + timeout;
         loop {
             let have = self.shielded_spendable_zats().await?;
@@ -296,7 +265,7 @@ impl Zallet {
     }
 
     /// Account 0's Orchard-only UA — the claim payout address.
-    pub async fn orchard_ua(&self) -> Result<String> {
+    pub(crate) async fn orchard_ua(&self) -> Result<String> {
         let ua = self
             .call("z_getaddressforaccount", json!([0, ["orchard"]]))
             .await?;
@@ -307,7 +276,7 @@ impl Zallet {
     }
 
     /// The UUID `z_sendfromaccount` keys accounts by.
-    pub async fn account_uuid(&self) -> Result<String> {
+    pub(crate) async fn account_uuid(&self) -> Result<String> {
         let accounts = self.call("z_listaccounts", json!([])).await?;
         accounts
             .get(0)
@@ -319,7 +288,7 @@ impl Zallet {
 
     /// Shield all mature coinbase into account 0's Orchard pool.
     /// Returns how many eligible coinbase UTXOs were left unshielded.
-    pub async fn shield_coinbase(&self) -> Result<u64> {
+    pub(crate) async fn shield_coinbase(&self) -> Result<u64> {
         let ua = self.orchard_ua().await?;
         let op = self
             .call("z_shieldcoinbase", json!([self.miner_address, ua]))
@@ -343,7 +312,7 @@ impl Zallet {
     /// rev's own RPC docs) — reading `orchard` alone is always zero on
     /// this chain. `z_getbalanceforaccount` reports each pool flat
     /// (`valueZat`, spendable only; zero pools omitted).
-    pub async fn shielded_spendable_zats(&self) -> Result<u64> {
+    pub(crate) async fn shielded_spendable_zats(&self) -> Result<u64> {
         let balances = self.call("z_getbalanceforaccount", json!([0])).await?;
         let pool = |name: &str| {
             balances
@@ -356,7 +325,7 @@ impl Zallet {
 
     /// Spend from account 0 through `fund_source` (e.g. `"orchard"`),
     /// waiting for the operation and returning the broadcast txid.
-    pub async fn send_from_account(
+    pub(crate) async fn send_from_account(
         &self,
         fund_source: &str,
         recipients: Value,
@@ -487,14 +456,26 @@ fn run_with_stdout(
         })
 }
 
-/// Must stay aligned with the mint's regtest NU schedule: pre-NU6 at 1,
-/// the NU6.1/6.2/6.3 family at 4, and zebrad's fixed 8232/8230 ports.
+/// `regtest_nuparams` lists NU5 and later, each as its upstream branch id
+/// at the height the mint's `zns_mint::boot::NETWORK` gives it.
 fn zallet_toml(
     zebra_rpc_port: u16,
     zebra_indexer_port: u16,
     zebra_state_dir: &Path,
     zallet_rpc_port: u16,
 ) -> String {
+    let nuparams = [
+        (BranchId::Nu5, NETWORK.nu5),
+        (BranchId::Nu6, NETWORK.nu6),
+        (BranchId::Nu6_1, NETWORK.nu6_1),
+        (BranchId::Nu6_2, NETWORK.nu6_2),
+        (BranchId::Nu6_3, NETWORK.nu6_3),
+    ]
+    .map(|(branch, height)| {
+        let height = height.expect("the regtest network sets every upgrade zallet is told");
+        format!("    \"{:08x}:{}\",", u32::from(branch), u32::from(height))
+    })
+    .join("\n");
     format!(
         r#"backend = "zebra"
 
@@ -504,11 +485,7 @@ fn zallet_toml(
 [consensus]
 network = "regtest"
 regtest_nuparams = [
-    "c2d6d0b4:1",
-    "c8e71055:1",
-    "4dec4df0:4",
-    "5437f330:4",
-    "37a5165b:4",
+{nuparams}
 ]
 
 [database]

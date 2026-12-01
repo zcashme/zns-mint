@@ -16,7 +16,6 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use blake2b_simd::Params as Blake2b;
 use orchard::builder::{Builder as OrchardBuilder, BundleType};
 use orchard::bundle::BundleVersion;
 use rand::rand_core::UnwrapErr;
@@ -41,8 +40,10 @@ use zcash_protocol::consensus::{BlockHeight, BranchId, Parameters};
 use zcash_protocol::local_consensus::LocalNetwork;
 use zcash_protocol::value::{ZatBalance, Zatoshis};
 use zip32::AccountId;
+use zns_mint::boot::NETWORK;
+use zns_mint::mint::MIN_TREASURY_BALANCE;
 
-pub use crate::Zallet;
+pub(crate) use crate::Zallet;
 use crate::Zebrad;
 
 mod phases;
@@ -53,23 +54,15 @@ mod verify;
 pub use phases::{claim, release, update};
 pub use stack::Stack;
 pub use user::User;
-pub use verify::{
-    block_txids, challenge_txid, find_verified_name_note, registration_txid,
-    registry_commitment_keys, wait_for_verified_name_note, VerifiedNameNote, VECTOR_G_D,
-    VECTOR_PK_D,
-};
+pub(crate) use verify::{wait_for_verified_name_note, VerifiedNameNote};
 
-/// Matches `zns-mint::mint::registry::ANCHOR_POOL_SIZE`.
+/// The mainnet ceremony made 40 anchors. This is its own literal, not the
+/// mint's `ANCHOR_POOL_SIZE`, so a change to that constant fails boot here
+/// instead of passing silently.
 pub const ANCHOR_POOL_SIZE: usize = 40;
 
-/// Matches `zns-mint::mint::MIN_TREASURY_BALANCE` (0.002 ZEC).
-pub const MIN_TREASURY_ZATS: u64 = 200_000;
-
 /// Zebra `MIN_TRANSPARENT_COINBASE_MATURITY`.
-pub const COINBASE_MATURITY: u32 = 100;
-
-/// NU6.1/6.2/6.3 activate here on regtest; boot's birthday is 100.
-pub const NU6_3_ACTIVATION_HEIGHT: u32 = 4;
+pub(crate) const COINBASE_MATURITY: u32 = 100;
 
 /// The all-zero seed: canon owns it now (one constant, every harness).
 pub use zns_canon::regtest::DEV_SEED;
@@ -78,26 +71,13 @@ pub use zns_canon::regtest::DEV_SEED;
 /// 200,000-zat Treasury minimum with orders of magnitude to spare.
 pub const TREASURY_PAYMENT_ZATS: u64 = 100_000_000;
 
-/// Same `LocalNetwork` as mint boot's regtest selection.
+/// The mint's regtest network, `zns_mint::boot::NETWORK`. Zebra's and
+/// Zallet's configs are generated from it too.
 pub fn regtest_network() -> LocalNetwork {
-    let one = BlockHeight::from_u32(1);
-    let four = BlockHeight::from_u32(4);
-    LocalNetwork {
-        overwinter: Some(one),
-        sapling: Some(one),
-        blossom: Some(one),
-        heartwood: Some(one),
-        canopy: Some(one),
-        nu5: Some(one),
-        nu6: Some(one),
-        nu6_1: Some(four),
-        nu6_2: Some(four),
-        nu6_3: Some(four),
-        nu7: None,
-    }
+    NETWORK
 }
 
-pub fn account_usk(
+pub(crate) fn account_usk(
     network: &LocalNetwork,
     seed: &[u8; 32],
     account: u32,
@@ -112,7 +92,7 @@ pub fn account_usk(
 
 /// The Treasury's Orchard-only UA (ZIP-32 account 0, j=0 external): where
 /// the user pays request memos.
-pub fn treasury_ua() -> Result<String> {
+pub(crate) fn treasury_ua() -> Result<String> {
     let network = regtest_network();
     let usk = account_usk(&network, &DEV_SEED, 0)?;
     let fvk = orchard::keys::FullViewingKey::from(usk.orchard());
@@ -152,7 +132,7 @@ struct AddressUtxo {
     script: String,
 }
 
-pub struct Coin {
+pub(crate) struct Coin {
     pub outpoint: OutPoint,
     pub coin: transparent::bundle::TxOut,
 }
@@ -162,7 +142,7 @@ pub struct Coin {
 /// confirmation. `getaddressutxos` is itself the unspent set — zebra's
 /// `gettxout` answers null for these non-coinbase outputs, so it is no
 /// use as a liveness re-check here (zebra regtest, observed).
-pub async fn collect_treasury_utxos(zebra: &Zebrad, taddr: &str) -> Result<Vec<Coin>> {
+pub(crate) async fn collect_treasury_utxos(zebra: &Zebrad, taddr: &str) -> Result<Vec<Coin>> {
     let utxos: Vec<AddressUtxo> = serde_json::from_value(
         zebra
             .rpc("getaddressutxos", json!([taddr]))
@@ -204,7 +184,7 @@ pub async fn collect_treasury_utxos(zebra: &Zebrad, taddr: &str) -> Result<Vec<C
 /// Node-side mature-coinbase truth: total value paid to `address` that is
 /// spendable under zebra's inclusive rule, `h + 100 <= tip + 1` — the
 /// same rule the wallet's `transparent.coinbase.spendable` bucket applies.
-pub async fn mature_coinbase_zats(zebra: &Zebrad, address: &str) -> Result<u64> {
+pub(crate) async fn mature_coinbase_zats(zebra: &Zebrad, address: &str) -> Result<u64> {
     let tip = zebra.tip_height().await?;
     let utxos: Vec<serde_json::Value> = serde_json::from_value(
         zebra
@@ -227,7 +207,7 @@ pub async fn mature_coinbase_zats(zebra: &Zebrad, address: &str) -> Result<u64> 
 /// so a shield sees every UTXO and not a mid-scan prefix. Status sync is
 /// not enough: the balance scan trails the sync engine, and the shield
 /// snapshots whatever the wallet has scanned so far.
-pub async fn wait_until_sees_coinbase(
+pub(crate) async fn wait_until_sees_coinbase(
     zallet: &Zallet,
     expected_zats: u64,
     timeout: Duration,
@@ -279,7 +259,7 @@ pub async fn wait_until_shielded(zallet: &Zallet, min_zats: u64, timeout: Durati
 /// Ironwood (NU6.3, ZIP 2005) notes are Orchard-shaped, and funds received
 /// to an Orchard receiver once NU6.3 is active are reported under
 /// `ironwood` — reading `orchard` alone is always zero on this chain.
-pub async fn shielded_spendable_zats(zallet: &Zallet) -> Result<u64> {
+pub(crate) async fn shielded_spendable_zats(zallet: &Zallet) -> Result<u64> {
     let balances = zallet.call("z_getbalanceforaccount", json!([0])).await?;
     let pool = |name: &str| {
         balances
@@ -328,7 +308,7 @@ type UnprovenIronwood = orchard::Bundle<
 /// Sign the transparent inputs, prove+sign the Ironwood bundle, freeze a
 /// v6 tx. Vendored verbatim from `zns-integration-tests` `src/tx.rs` at
 /// f28fabf: one place owns the sign/prove/freeze sequence.
-pub fn assemble_v6_transparent_ironwood<P: Parameters>(
+pub(crate) fn assemble_v6_transparent_ironwood<P: Parameters>(
     network: &P,
     target: BlockHeight,
     expiry: BlockHeight,
@@ -391,7 +371,7 @@ pub fn assemble_v6_transparent_ironwood<P: Parameters>(
 /// The dev ceremony: the Treasury's transparent input becomes 40
 /// zero-value Registry Ironwood anchors plus the Treasury's Ironwood
 /// funding, paying ZIP-317 fees — authored by the Treasury's own keys.
-pub fn build_ceremony_tx(
+pub(crate) fn build_ceremony_tx(
     network: &LocalNetwork,
     treasury_usk: &UnifiedSpendingKey,
     registry_usk: &UnifiedSpendingKey,
@@ -427,9 +407,9 @@ pub fn build_ceremony_tx(
     }
     let treasury_value = Zatoshis::from_u64(input_value.into_u64() - fee.into_u64())
         .expect("input minus fee is in range");
-    if treasury_value.into_u64() < MIN_TREASURY_ZATS {
+    if treasury_value.into_u64() < MIN_TREASURY_BALANCE {
         bail!(
-            "Treasury would be {} zats; mint needs {MIN_TREASURY_ZATS}",
+            "Treasury would be {} zats; mint needs {MIN_TREASURY_BALANCE}",
             treasury_value.into_u64()
         );
     }
@@ -550,21 +530,4 @@ pub fn mint_identity_strings() -> (String, String) {
             .encode(&network)
             .expect("registry UFVK encodes"),
     )
-}
-
-/// The attested identity: `BLAKE2b-512(treasury default shielded address
-/// || "||" || registry UFVK)` — boot's report-data contract, recomputed
-/// from the seed alone, the way an external verifier would.
-pub fn identity_report_data() -> [u8; 64] {
-    let (treasury_addr_str, registry_fvk_str) = mint_identity_strings();
-
-    let mut hasher = Blake2b::new().hash_length(64).to_state();
-    hasher.update(treasury_addr_str.as_bytes());
-    hasher.update(b"||");
-    hasher.update(registry_fvk_str.as_bytes());
-    let hash = hasher.finalize();
-
-    let mut report_data = [0u8; 64];
-    report_data.copy_from_slice(hash.as_bytes());
-    report_data
 }
