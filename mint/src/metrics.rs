@@ -200,7 +200,7 @@ pub fn ceremony(seed_fingerprint: &str, capsule_hash: &str) {
 /// Hardware-attested launch facts, quoted from the mint's own PSP report.
 /// Set once at boot; TEE builds only — non-TEE builds have no report, and
 /// the gauge's absence is the dev-mode signal. A verifier compares the
-/// measurement against the release manifest's `tee_measurement`.
+/// measurement against the upgrade manifest's `to_measurement`.
 pub fn guest(measurement: &str, guest_policy: &str) {
     metrics::gauge!(
         "zns_mint_guest_info",

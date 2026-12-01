@@ -100,7 +100,8 @@ impl Mint {
         self.child.log_text()
     }
 
-    /// Boot finished and the run loop is waiting for tips (`live_from` is set).
+    /// Boot finished and the run loop is waiting for tips: the log says
+    /// `mint awaiting Zebra tips`.
     pub async fn wait_until_live(&mut self) -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(300);
         loop {
