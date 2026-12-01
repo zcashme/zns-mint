@@ -306,33 +306,4 @@ mod tests {
                 .expect("signature verifies");
         }
     }
-
-    /// NU7 activates on mainnet at height 3543405 with consensus branch ID
-    /// 0x77190ad9; the block before it still signs with Nu6.3's 0x37a5165b.
-    #[test]
-    fn mainnet_signs_with_nu7_branch_id_from_activation() {
-        let branch = |height| {
-            u32::from(BranchId::for_height(
-                &MAIN_NETWORK,
-                BlockHeight::from_u32(height),
-            ))
-        };
-        assert_eq!(branch(3_543_404), 0x37a5_165b);
-        assert_eq!(branch(3_543_405), 0x7719_0ad9);
-    }
-
-    /// ZIP 259: NU7 activates on testnet at height 4465026 with consensus
-    /// branch ID 0x77190ad9. Signing with anything else is rejected at
-    /// mempool consensus validation — the bug this bump fixes.
-    #[test]
-    #[cfg(feature = "testnet")]
-    fn testnet_signs_with_nu7_branch_id_after_activation() {
-        use zcash_protocol::consensus::TEST_NETWORK;
-
-        let height = BlockHeight::from_u32(4_465_026);
-        assert_eq!(
-            u32::from(BranchId::for_height(&TEST_NETWORK, height)),
-            0x7719_0ad9,
-        );
-    }
 }

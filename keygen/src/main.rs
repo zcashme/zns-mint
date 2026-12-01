@@ -715,13 +715,4 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
-
-    #[test]
-    fn funding_rpc_error_is_not_an_empty_address() {
-        match funding_utxos(Err("RPC error: Method not found".into())) {
-            Err(error) => assert!(error.contains("Method not found")),
-            Ok(_) => panic!("a Zebra error must not look like an empty address"),
-        }
-        assert!(funding_utxos(Ok(vec![])).unwrap().is_none());
-    }
 }

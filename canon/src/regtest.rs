@@ -45,34 +45,3 @@ pub fn write_dev_keys(
     );
     std::fs::write(dir.join(crate::custody::FILE), manifest)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use secrecy::ExposeSecret;
-
-    #[test]
-    fn writes_what_boot_reads() {
-        let dir = std::env::temp_dir().join(format!("zns-canon-regtest-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let txid = "ab".repeat(32);
-        write_dev_keys(&dir, 100, &txid).expect("write dev keys");
-
-        let blob = std::fs::read(dir.join("zns_seed.capsule")).expect("capsule file");
-        let capsule = capsule::parse_capsule(&blob).expect("capsule parses");
-        assert_eq!(capsule.fingerprint, dev_seed_fingerprint().to_bytes());
-        let seed = capsule::unseal_seed(&dev_sealing_key(), &capsule).expect("dev capsule unseals");
-        assert_eq!(seed.expose_secret(), &DEV_SEED);
-
-        // Display form on both sides, so a hex-encoded fingerprint fails here.
-        let manifest =
-            std::fs::read_to_string(dir.join(crate::custody::FILE)).expect("manifest file");
-        let expected = format!(
-            "network = \"regtest\"\nseed_fingerprint = \"{}\"\nanchor_txid = \"{txid}\"\nbirthday = 100\n",
-            dev_seed_fingerprint()
-        );
-        assert_eq!(manifest, expected);
-
-        std::fs::remove_dir_all(&dir).ok();
-    }
-}

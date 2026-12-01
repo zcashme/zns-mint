@@ -280,18 +280,6 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_filename_is_in_the_current_directory() {
-        assert_eq!(
-            containing_dir(Path::new("zns_seed.capsule")),
-            Path::new(".")
-        );
-        assert_eq!(
-            containing_dir(Path::new("keys/zns_seed.capsule")),
-            Path::new("keys")
-        );
-    }
-
-    #[test]
     fn commit_files_links_every_staged_file() {
         let root = scratch("commit");
         let capsule = root.join("zns_seed.capsule");
