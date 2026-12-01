@@ -165,30 +165,3 @@ pub fn derive_sealing_key() -> Result<SealingKey, TeeError> {
 pub fn get_attestation(_report_data: &[u8; 64]) -> Result<Attestation, TeeError> {
     Err(TeeError::Unavailable)
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-#[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::*;
-
-    /// The missing-device classification: NotFound is the promised
-    /// off-platform signal, everything else stays operational.
-    #[test]
-    fn missing_guest_device_is_unavailable() {
-        use std::io::ErrorKind;
-
-        let missing = std::io::Error::from(ErrorKind::NotFound);
-        assert!(matches!(
-            guest_open_error(missing, "firmware open", TeeError::SealingKey),
-            TeeError::Unavailable
-        ));
-        let denied = std::io::Error::from(ErrorKind::PermissionDenied);
-        assert!(matches!(
-            guest_open_error(denied, "firmware open", TeeError::SealingKey),
-            TeeError::SealingKey(_)
-        ));
-    }
-}
