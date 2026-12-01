@@ -5,18 +5,19 @@
 2026-12-01
 
 An OTP response is refunded, less `CHALLENGE_FEE`, when the mint refuses
-it or returns part of it. Once its code is known to be right, the
-controller the code was relayed to paid it, and the refund now goes
-there. Before, every refund went to the UA in the echo memo, which for
-an update is the new owner: a term-`none` update returned its echo to
-the new owner (#650), and a renewal that moved the name and did not
-cover its price returned the echo to an address that never became the
-owner (#651). The same holds for a reply that arrives before its request
-is in the wallet, a right code that repeats other terms, a transition
-already queued, and a transition the registry refuses. A response whose
-code is wrong, or that arrives while a buy holds the name, still goes
-back to the memo address. A relayed challenge now records its
-controller. Refunds already sent to the new address cannot be recalled.
+it or returns part of it. Once its code is known to be right, the refund
+now goes to the controller the code was relayed to: the mint cannot know
+who paid, only who received the code. Before, every refund went to the
+UA in the echo memo, which for an update is the new owner: a term-`none`
+update returned its echo to the new owner (#650), and a renewal that
+moved the name and did not cover its price returned the echo to an
+address that never became the owner (#651). The same holds for a reply
+that arrives before its request is in the wallet, a right code that
+repeats other terms, and a transition the registry refuses. A response
+whose code is wrong, that arrives while a buy holds the name, or whose
+challenge is no longer live (expired, dropped for another transition on
+the name, or lost to a reorg), still goes back to the memo address. A
+relayed challenge now records its controller. Refunds already sent to the new address cannot be recalled.
 
 ## The unit tests are gone (#640, #642)
 

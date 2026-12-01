@@ -130,7 +130,7 @@ enum ChallengeState {
     Requested,
     /// The node accepted the challenge memo, sent to this controller; an
     /// OTP response may arrive. Only the controller can read the code, so
-    /// a response that carries it was paid by the controller.
+    /// a response that carries it is refunded to the controller.
     Relayed(Box<UnifiedAddress>),
 }
 
