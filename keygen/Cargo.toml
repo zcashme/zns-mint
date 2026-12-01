@@ -37,7 +37,3 @@ zip32 = "0.3"
 rand = "0.10"
 secp256k1 = "0.33"
 zcash_script = "0.6"
-
-[dev-dependencies]
-toml = "1"
-zcash_keys = { version = "0.17", default-features = false, features = ["orchard", "sapling", "transparent-inputs"] }

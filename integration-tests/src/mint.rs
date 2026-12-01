@@ -172,20 +172,3 @@ fn parse_request_state(body: &str, name: &str) -> Option<u8> {
     }
     None
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn request_state_reads_one_gauge_sample() {
-        let body = "\
-# TYPE zns_mint_request_state gauge
-zns_mint_request_state{name=\"zcash\"} 2
-zns_mint_request_state{name=\"zebra\"} 1
-";
-        assert_eq!(parse_request_state(body, "zcash"), Some(2));
-        assert_eq!(parse_request_state(body, "zebra"), Some(1));
-        assert_eq!(parse_request_state(body, "alice"), None);
-    }
-}

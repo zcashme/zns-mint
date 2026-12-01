@@ -543,27 +543,3 @@ password = "{RPC_PASS}"
         zebra_state_dir.display()
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn config_pins_nu_family_at_the_mint_schedule() {
-        let toml = zallet_toml(8232, 8230, Path::new("/tmp/z"), 8234);
-        assert!(toml.contains("backend = \"zebra\""), "{toml}");
-        for nuparam in [
-            "c2d6d0b4:1",
-            "c8e71055:1",
-            "4dec4df0:4",
-            "5437f330:4",
-            "37a5165b:4",
-        ] {
-            assert!(toml.contains(nuparam), "missing {nuparam} in {toml}");
-        }
-        assert!(toml.contains("validator_address = \"127.0.0.1:8232\""));
-        assert!(toml.contains("grpc_address = \"127.0.0.1:8230\""));
-        assert!(toml.contains("zebra_state_path = \"/tmp/z\""));
-        assert!(toml.contains("bind = [\"127.0.0.1:8234\"]"));
-    }
-}

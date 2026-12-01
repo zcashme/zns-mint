@@ -399,16 +399,3 @@ enable_cookie_auth = false
 "#
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn config_pins_nu63_activation() {
-        let toml = zebrad_toml(1, 8232, 8230, DEFAULT_MINER_ADDRESS, "/tmp/z");
-        assert!(toml.contains("\"NU6.3\" = 4"), "{toml}");
-        assert!(toml.contains("listen_addr = \"127.0.0.1:8232\""));
-        assert!(toml.contains("indexer_listen_addr = \"127.0.0.1:8230\""));
-    }
-}

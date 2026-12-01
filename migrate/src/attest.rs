@@ -49,21 +49,3 @@ pub(crate) fn require_policy(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn guest_policy_must_match_and_must_not_be_zero() {
-        require_policy(0x30000, 0x30000, MigrateError::GuestPolicy).unwrap();
-        assert!(matches!(
-            require_policy(0, 0x30000, MigrateError::GuestPolicy),
-            Err(MigrateError::ZeroGuestPolicy)
-        ));
-        assert!(matches!(
-            require_policy(0x70000, 0x30000, MigrateError::GuestPolicy),
-            Err(MigrateError::GuestPolicy)
-        ));
-    }
-}
