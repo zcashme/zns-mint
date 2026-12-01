@@ -107,12 +107,3 @@ orchard = { version = "0.16.0", default-features = false, features = ["unsafe-zn
 shardtree = "0.8"
 metrics = "0.24.6"
 metrics-exporter-prometheus = { version = "0.18.3", default-features = false }
-
-# Upstream ZIP-316 unified test vectors for the key-derivation regression
-# tests (`zcash_address::test_vectors::UNIFIED` is gated behind the crate's
-# `test-dependencies` feature). Dev-only; never part of a release build.
-[dev-dependencies]
-zcash_address = { version = "0.14", features = ["test-dependencies"] }
-# Upstream wallet conformance corpus. Keep this feature out of release builds;
-# both patched cryptography crates must preserve it when their tags change.
-zcash_client_backend = { version = "0.25", default-features = false, features = ["test-dependencies"] }

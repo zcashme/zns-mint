@@ -1,5 +1,17 @@
 # Changelog
 
+## Unit tests that restate the code they test are gone (#640)
+
+2026-12-01
+
+214 of the mint's 218 unit tests are deleted, with the harness that ran
+upstream's wallet scenarios (`wallet::testing`), `OtpCode::for_test`,
+`Market::is_paid`, and the two `test-dependencies` dev-dependencies. The
+workspace goes from 318 unit tests to 104, and `Cargo.lock` loses 239
+lines. Four tests stay because they pin bytes verifiers depend on: the
+two access-code vectors in `presale` and the attestation-commitment and
+genesis-document checks in `boot`. No behaviour of the mint changes.
+
 ## A tree state becomes a ChainState by upstream's conversion (#638)
 
 2026-11-27
