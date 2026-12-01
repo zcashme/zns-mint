@@ -145,8 +145,8 @@ pub struct OtpQueue {
 
 impl OtpQueue {
     /// Opens and returns a challenge for `request`, its code unique among
-    /// those a response could also name. A live one instead takes `txid`,
-    /// so a mined repeat backs a code whose request never landed.
+    /// live challenges. A live one instead takes `txid`, so a mined repeat
+    /// backs a code whose request never landed.
     pub fn admit(&mut self, request: Request, txid: TxId, mtp: Timestamp) -> Option<OtpChallenge> {
         if let Some((_, _, backing)) = self
             .challenges
@@ -156,14 +156,11 @@ impl OtpQueue {
             *backing = txid;
             return None;
         }
+        // A code names at most one live challenge, so a response can
+        // never match two.
         let code = loop {
             let code = OtpCode::generate();
-            if !self.challenges.iter().any(|(challenge, _, _)| {
-                challenge.request.name() == request.name()
-                    && challenge.request.action() == request.action()
-                    && challenge.request.ua() == request.ua()
-                    && challenge.code == code
-            }) {
+            if !self.challenges.iter().any(|(challenge, _, _)| challenge.code == code) {
                 break code;
             }
         };
