@@ -7,7 +7,7 @@ use zcash_primitives::transaction::TxId;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::mint::sale::Ask;
-use crate::mint::{Name, OtpMemo, Request};
+use crate::mint::{Name, OtpMemo, Request, UnifiedAddress};
 
 /// Thirty minutes; §5.3: D_OTP.
 pub const D_OTP: i64 = 1800;
@@ -123,12 +123,14 @@ impl OtpChallenge {
 }
 
 /// Lifecycle state for a pending challenge entry.
-#[derive(Clone, PartialEq, Eq)]
-pub enum ChallengeState {
+#[derive(Clone)]
+enum ChallengeState {
     /// Seen, its challenge memo not yet accepted by the node.
     Requested,
-    /// The node accepted the challenge memo; an OTP response may arrive.
-    Relayed,
+    /// The node accepted the challenge memo, sent to this controller; an
+    /// OTP response may arrive. Only the controller can read the code, so
+    /// a response that carries it was paid by the controller.
+    Relayed(Box<UnifiedAddress>),
 }
 
 /// Issued challenges, in order, each with the txid of the request it
@@ -206,24 +208,26 @@ impl OtpQueue {
         }
     }
 
-    /// The txid a relayed challenge with this code would spend. The
-    /// challenge stays.
-    pub fn backing(&self, response: &OtpMemo) -> Option<TxId> {
+    /// The txid a relayed challenge with this code would spend, and the
+    /// controller the code went to. The challenge stays.
+    pub fn backing(&self, response: &OtpMemo) -> Option<(TxId, &UnifiedAddress)> {
         self.challenges.iter().find_map(|(challenge, state, txid)| {
-            (*state == ChallengeState::Relayed
-                && challenge.request.name() == &response.name
+            let ChallengeState::Relayed(controller) = state else {
+                return None;
+            };
+            (challenge.request.name() == &response.name
                 && challenge.request.action() == response.action
                 && challenge.request.ua() == &response.ua
                 && bool::from(challenge.code.0.ct_eq(&response.code.0)))
-            .then_some(*txid)
+            .then_some((*txid, &**controller))
         })
     }
 
-    /// The node accepted `relayed`'s memo.
-    pub fn challenge_issued(&mut self, relayed: &OtpChallenge) {
+    /// The node accepted `relayed`'s memo, sent to `controller`.
+    pub fn challenge_issued(&mut self, relayed: &OtpChallenge, controller: &UnifiedAddress) {
         for (challenge, state, _) in &mut self.challenges {
             if challenge.request == relayed.request {
-                *state = ChallengeState::Relayed;
+                *state = ChallengeState::Relayed(Box::new(controller.clone()));
             }
         }
     }
@@ -232,7 +236,7 @@ impl OtpQueue {
     pub fn requested(&self) -> Vec<OtpChallenge> {
         self.challenges
             .iter()
-            .filter(|(_, state, _)| *state == ChallengeState::Requested)
+            .filter(|(_, state, _)| matches!(state, ChallengeState::Requested))
             .map(|(challenge, _, _)| challenge.clone())
             .collect()
     }
@@ -244,7 +248,7 @@ impl OtpQueue {
         let mut relayed = Vec::new();
         self.challenges.retain(|(challenge, state, txid)| {
             let live = mtp < challenge.expires_at;
-            if !live && *state == ChallengeState::Relayed {
+            if !live && matches!(state, ChallengeState::Relayed(_)) {
                 relayed.push(*txid);
             }
             live
@@ -259,25 +263,32 @@ impl OtpQueue {
     }
 
     /// The right code, with the terms the challenge names, removes and
-    /// returns its challenge, with the txid of the request it answers.
-    /// A wrong one counts against every challenge the response names.
-    pub fn complete(&mut self, response: &OtpMemo) -> Option<(OtpChallenge, TxId)> {
+    /// returns its challenge, with the controller the code went to.
+    /// A wrong one counts against every relayed challenge the response
+    /// names.
+    pub fn complete(&mut self, response: &OtpMemo) -> Option<(OtpChallenge, UnifiedAddress)> {
         let named = |challenge: &OtpChallenge, state: &ChallengeState| {
-            *state == ChallengeState::Relayed
+            matches!(state, ChallengeState::Relayed(_))
                 && challenge.request.name() == &response.name
                 && challenge.request.action() == response.action
                 && challenge.request.ua() == &response.ua
         };
-        let right = self.challenges.iter().position(|(challenge, state, _)| {
-            named(challenge, state)
-                && bool::from(challenge.code.0.ct_eq(&response.code.0))
-                && challenge.same_terms(response)
-        });
-        if let Some(index) = right {
-            let (mut challenge, _, txid) = self.challenges.remove(index);
-            return challenge
-                .attempt(&response.code)
-                .then_some((challenge, txid));
+        let right =
+            self.challenges
+                .iter()
+                .enumerate()
+                .find_map(|(index, (challenge, state, _))| {
+                    let ChallengeState::Relayed(controller) = state else {
+                        return None;
+                    };
+                    (named(challenge, state)
+                        && bool::from(challenge.code.0.ct_eq(&response.code.0))
+                        && challenge.same_terms(response))
+                    .then(|| (index, (**controller).clone()))
+                });
+        if let Some((index, controller)) = right {
+            let (challenge, _, _) = self.challenges.remove(index);
+            return Some((challenge, controller));
         }
         self.challenges.retain_mut(|(challenge, state, _)| {
             if !named(challenge, state) {
@@ -292,7 +303,7 @@ impl OtpQueue {
     pub fn unrelayed(&self) -> impl Iterator<Item = &Name> {
         self.challenges
             .iter()
-            .filter(|(_, state, _)| *state == ChallengeState::Requested)
+            .filter(|(_, state, _)| matches!(state, ChallengeState::Requested))
             .map(|(challenge, _, _)| challenge.request.name())
     }
 
@@ -300,7 +311,7 @@ impl OtpQueue {
     pub fn relayed(&self) -> impl Iterator<Item = &Name> {
         self.challenges
             .iter()
-            .filter(|(_, state, _)| *state == ChallengeState::Relayed)
+            .filter(|(_, state, _)| matches!(state, ChallengeState::Relayed(_)))
             .map(|(challenge, _, _)| challenge.request.name())
     }
 }

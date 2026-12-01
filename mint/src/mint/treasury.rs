@@ -6,7 +6,7 @@
 mod otp;
 mod refund;
 
-pub use otp::{ChallengeState, OtpChallenge, OtpCode, OtpQueue, D_OTP, MAX_ATTEMPTS};
+pub use otp::{OtpChallenge, OtpCode, OtpQueue, D_OTP, MAX_ATTEMPTS};
 pub use refund::{RefundQueue, RefundRequest, CHALLENGE_FEE};
 
 use std::convert::Infallible;
