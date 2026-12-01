@@ -1,5 +1,18 @@
 # Changelog
 
+## Unit tests that restate the code or the dependency are gone (#642)
+
+2026-12-01
+
+19 unit tests in `zns-keygen`, `zns-migrate` and `zns-canon` are deleted:
+the anchor-confirmation classification, Zebra error-string matching,
+argument parsing, upstream's NU7 branch-ID constants and the regtest key
+writer's round trip (the integration tests boot from it). The default
+build goes from 104 unit tests to 87. The other 88 stay: they are the
+only tests of the attestation, capsule, upgrade and migration checks,
+and of `zns-keygen` and `zns-migrate`, which the regtest suite does not
+run. No behaviour changes.
+
 ## Unit tests that restate the code they test are gone (#640)
 
 2026-12-01
