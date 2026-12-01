@@ -15,9 +15,9 @@ use crate::rpc::json_rpc;
 
 /// The harness drives zebrad over JSON-RPC 8232. The mint hardcodes the
 /// others (mainnet/regtest): indexer gRPC 8230, CompactTxStreamer gRPC 9067.
-pub const ZEBRA_JSON_RPC_PORT: u16 = 8232;
-pub const ZEBRA_INDEXER_PORT: u16 = 8230;
-pub const ZEBRA_LIGHTWALLETD_PORT: u16 = 9067;
+pub(crate) const ZEBRA_JSON_RPC_PORT: u16 = 8232;
+pub(crate) const ZEBRA_INDEXER_PORT: u16 = 8230;
+pub(crate) const ZEBRA_LIGHTWALLETD_PORT: u16 = 9067;
 
 const LOCKBOX_DISBURSEMENT_ADDR: &str = "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v";
 const LOCKBOX_DISBURSEMENT_ZATS: u64 = 1;
@@ -43,17 +43,13 @@ impl Zebrad {
     }
 
     /// Start zebrad paying coinbase to `miner_address` (regtest t-addr).
-    pub async fn start_with_miner(miner_address: &str) -> Result<Self> {
+    pub(crate) async fn start_with_miner(miner_address: &str) -> Result<Self> {
         let bin =
             zebrad_bin().context("zebrad not found — set ZEBRAD_BIN or put zebrad on PATH")?;
         Self::start_with_bin_and_miner(&bin, miner_address).await
     }
 
-    pub async fn start_with_bin(bin: &Path) -> Result<Self> {
-        Self::start_with_bin_and_miner(bin, DEFAULT_MINER_ADDRESS).await
-    }
-
-    pub async fn start_with_bin_and_miner(bin: &Path, miner_address: &str) -> Result<Self> {
+    pub(crate) async fn start_with_bin_and_miner(bin: &Path, miner_address: &str) -> Result<Self> {
         let dir = tempfile::tempdir().context("create zebrad dir")?;
         let net_port = pick_port()?;
         let config_path = dir.path().join("zebrad.toml");
@@ -89,7 +85,7 @@ impl Zebrad {
 
     /// The zebrad state directory. A zallet-zebra backend opens it as a
     /// read-only RocksDB secondary.
-    pub fn state_dir(&self) -> PathBuf {
+    pub(crate) fn state_dir(&self) -> PathBuf {
         self._dir.path().join("state")
     }
 
@@ -115,7 +111,7 @@ impl Zebrad {
         }
     }
 
-    pub async fn rpc(&self, method: &str, params: Value) -> Result<Value> {
+    pub(crate) async fn rpc(&self, method: &str, params: Value) -> Result<Value> {
         json_rpc(&self.rpc_url(), method, params).await
     }
 
@@ -137,22 +133,6 @@ impl Zebrad {
             .and_then(|b| b.as_u64())
             .map(|h| h as u32)
             .ok_or_else(|| anyhow!("getblockchaininfo missing blocks: {info}"))
-    }
-
-    /// Halo2 proving can take long enough that zebrad has exited; reload the
-    /// same `cache_dir` and wait for RPC.
-    pub async fn ensure_rpc(&mut self) -> Result<()> {
-        if self.rpc("getblockchaininfo", json!([])).await.is_ok() {
-            return Ok(());
-        }
-        eprintln!(
-            "zebrad RPC down ({}); restarting with the same state",
-            self.child.exit_detail()
-        );
-        self.child.kill_and_reap();
-        let child = spawn_zebrad(&self.bin, &self.config_path, &self.log_path)?;
-        self.child = ChildProcess::new("zebrad", child, Some(self.log_path.clone()));
-        self.wait_until_rpc_up().await
     }
 
     /// Stop, rewrite `miner_address`, restart with the same chain state.
@@ -186,7 +166,7 @@ impl Zebrad {
     }
 
     /// Canonical block hash at `height` (`getblockhash`).
-    pub async fn block_hash(&self, height: u32) -> Result<String> {
+    pub(crate) async fn block_hash(&self, height: u32) -> Result<String> {
         let hash = self
             .rpc("getblockhash", json!([height]))
             .await
@@ -197,7 +177,7 @@ impl Zebrad {
     }
 
     /// Transaction ids in the block at `height`.
-    pub async fn block_txids(&self, height: u32) -> Result<Vec<String>> {
+    pub(crate) async fn block_txids(&self, height: u32) -> Result<Vec<String>> {
         let block = self
             .rpc("getblock", json!([height.to_string(), 1]))
             .await
@@ -217,7 +197,7 @@ impl Zebrad {
 
     /// Serialized transaction hex. The transaction has to be in a block or
     /// the mempool.
-    pub async fn raw_transaction(&self, txid: &str) -> Result<String> {
+    pub(crate) async fn raw_transaction(&self, txid: &str) -> Result<String> {
         let tx = self
             .rpc("getrawtransaction", json!([txid, 0]))
             .await
@@ -229,7 +209,7 @@ impl Zebrad {
 
     /// Broadcast a signed transaction. Zebra's duplicate-mempool answer,
     /// `transaction already exists in mempool`, is success: the caller mines it.
-    pub async fn submit_raw(&self, raw_hex: &str) -> Result<()> {
+    pub(crate) async fn submit_raw(&self, raw_hex: &str) -> Result<()> {
         match self.rpc("sendrawtransaction", json!([raw_hex])).await {
             Ok(_) => Ok(()),
             Err(error)
@@ -245,7 +225,7 @@ impl Zebrad {
     }
 
     /// Height of `txid` on the best chain in `[from, tip]`, if it is still there.
-    pub async fn find_tx_height(&self, txid: &str, from: u32) -> Result<Option<u32>> {
+    pub(crate) async fn find_tx_height(&self, txid: &str, from: u32) -> Result<Option<u32>> {
         let tip = self.tip_height().await?;
         if from > tip {
             return Ok(None);
@@ -263,7 +243,7 @@ impl Zebrad {
     /// The best chain shortens to `ancestor`. The mint treats that as a
     /// reorg. `ancestor` has to sit inside Zebra's non-finalized window
     /// and at or above the mint birthday; a deeper invalidate fails closed.
-    pub async fn invalidate_above(&mut self, ancestor: u32) -> Result<()> {
+    pub(crate) async fn invalidate_above(&mut self, ancestor: u32) -> Result<()> {
         let tip = self.tip_height().await?;
         if ancestor >= tip {
             bail!("ancestor {ancestor} is not below tip {tip}");
@@ -290,36 +270,12 @@ impl Zebrad {
     /// left behind. zallet-zebra's chain syncer never drops an invalidated
     /// block, and keeps that fork as its best chain until Zebra's chain has
     /// more work, which on regtest means more blocks.
-    pub async fn outgrow_orphaned_forks(&self) -> Result<()> {
+    pub(crate) async fn outgrow_orphaned_forks(&self) -> Result<()> {
         let tip = self.tip_height().await?;
         if tip <= self.orphaned_tip {
             self.generate_blocks(self.orphaned_tip + 1 - tip).await?;
         }
         Ok(())
-    }
-
-    /// Ironwood note-commitment tree root at the current tip.
-    pub async fn ironwood_anchor(&self) -> Result<orchard::Anchor> {
-        let height = self.tip_height().await?;
-        let state = self
-            .rpc("z_gettreestate", json!([height.to_string()]))
-            .await
-            .context("z_gettreestate")?;
-        let hex = state
-            .pointer("/ironwood/commitments/finalState")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow!("z_gettreestate missing ironwood finalState: {state}"))?;
-        if hex.is_empty() {
-            return Ok(orchard::Anchor::empty_tree());
-        }
-        let bytes = hex::decode(hex).context("ironwood finalState hex")?;
-        let tree = zcash_primitives::merkle_tree::read_commitment_tree::<
-            orchard::tree::MerkleHashOrchard,
-            _,
-            32,
-        >(&bytes[..])
-        .context("decode ironwood commitment tree")?;
-        Ok(orchard::Anchor::from(tree.to_frontier().root()))
     }
 }
 

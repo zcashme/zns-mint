@@ -9,7 +9,6 @@ description = "Cross-stack harness for ZNS: zebra, zallet, mint"
 
 [dependencies]
 anyhow = "1"
-blake2b_simd = "1"
 hex = "0.4"
 hmac = "0.13.0"
 rand = "0.10"

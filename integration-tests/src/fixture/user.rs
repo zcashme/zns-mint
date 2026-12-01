@@ -72,7 +72,7 @@ impl User {
     }
 
     /// Spend shielded funds to the Treasury with `memo`; returns the txid.
-    pub async fn pay_treasury(&self, memo: &str) -> Result<String> {
+    pub(crate) async fn pay_treasury(&self, memo: &str) -> Result<String> {
         self.zallet.wait_until_synced(0, SYNC_TIMEOUT).await?;
         let memo_hex: String = memo.bytes().map(|b| format!("{b:02x}")).collect();
         let recipients = json!([
@@ -89,7 +89,7 @@ impl User {
     }
 
     /// Spend `zats` zatoshis to the Treasury with `memo`; returns the txid.
-    pub async fn pay_treasury_zats(&self, memo: &str, zats: u64) -> Result<String> {
+    pub(crate) async fn pay_treasury_zats(&self, memo: &str, zats: u64) -> Result<String> {
         self.zallet.wait_until_synced(0, SYNC_TIMEOUT).await?;
         let memo_hex: String = memo.bytes().map(|b| format!("{b:02x}")).collect();
         let amount = format!("{}.{:08}", zats / 100_000_000, zats % 100_000_000);
@@ -128,7 +128,7 @@ impl User {
     }
 
     /// Spend `zats` zatoshis shielded to `address`; returns the txid.
-    pub async fn pay_ua(&self, address: &str, zats: u64) -> Result<String> {
+    pub(crate) async fn pay_ua(&self, address: &str, zats: u64) -> Result<String> {
         self.zallet.wait_until_synced(0, SYNC_TIMEOUT).await?;
         let amount = format!("{}.{:08}", zats / 100_000_000, zats % 100_000_000);
         let recipients = json!([

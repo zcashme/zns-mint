@@ -132,7 +132,7 @@ impl Mint {
     /// relayed challenge is waiting for the owner's code. `None` — the
     /// name is idle. Refunds are not on this gauge. The value is whatever
     /// the previous pass published.
-    pub async fn request_state(&self, name: &str) -> Result<Option<u8>> {
+    pub(crate) async fn request_state(&self, name: &str) -> Result<Option<u8>> {
         let body = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
             .build()

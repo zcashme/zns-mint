@@ -3,7 +3,7 @@
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-pub async fn json_rpc(url: &str, method: &str, params: Value) -> Result<Value> {
+pub(crate) async fn json_rpc(url: &str, method: &str, params: Value) -> Result<Value> {
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
     let resp = reqwest::Client::new()
         .post(url)

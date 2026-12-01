@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::{Child, ExitStatus};
 
-pub struct ChildProcess {
+pub(crate) struct ChildProcess {
     name: &'static str,
     child: Child,
     stderr_path: Option<PathBuf>,
@@ -11,7 +11,7 @@ pub struct ChildProcess {
 }
 
 impl ChildProcess {
-    pub fn new(name: &'static str, child: Child, stderr_path: Option<PathBuf>) -> Self {
+    pub(crate) fn new(name: &'static str, child: Child, stderr_path: Option<PathBuf>) -> Self {
         Self {
             name,
             child,
@@ -20,7 +20,7 @@ impl ChildProcess {
         }
     }
 
-    pub fn is_running(&mut self) -> bool {
+    pub(crate) fn is_running(&mut self) -> bool {
         if self.exit.is_some() {
             return false;
         }
@@ -34,14 +34,14 @@ impl ChildProcess {
         }
     }
 
-    pub fn log_text(&self) -> String {
+    pub(crate) fn log_text(&self) -> String {
         match &self.stderr_path {
             Some(path) => std::fs::read_to_string(path).unwrap_or_default(),
             None => String::new(),
         }
     }
 
-    pub fn exit_detail(&self) -> String {
+    pub(crate) fn exit_detail(&self) -> String {
         let status = match self.exit {
             Some(s) => s.to_string(),
             None => "still running".to_string(),
@@ -54,7 +54,7 @@ impl ChildProcess {
         }
     }
 
-    pub fn kill_and_reap(&mut self) {
+    pub(crate) fn kill_and_reap(&mut self) {
         let _ = self.child.kill();
         if let Ok(status) = self.child.wait() {
             self.exit = Some(status);
