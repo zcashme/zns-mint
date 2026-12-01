@@ -1,34 +1,27 @@
 # Changelog
 
-## The remaining unit tests are gone (#642)
+## The unit tests are gone (#640, #642)
 
 2026-12-01
 
-All unit tests in `zns-canon`, `zns-keygen`, `zns-migrate` and `zns-mint`
-are deleted, with the five data files under `canon/src/testdata` and
-`migrate/src/testdata` and the `toml` dev-dependency of `zns-keygen`.
-So are the 10 harness tests in `integration-tests/` (log parsers, config
-templates and two key vectors). The repository has no unit tests;
-`cargo test --workspace` runs none, and the regtest suite is the two
-scenario tests in `integration-tests/tests/`.
-Gone with them are the only tests of the attestation, capsule, upgrade
-and migration checks, of `zns-keygen` and `zns-migrate` (the regtest
-suite runs neither), of the access-code derivation, and of the
+214 of the mint's 218 unit tests are deleted (#640), with the harness
+that ran upstream's wallet scenarios (`wallet::testing`),
+`OtpCode::for_test`, `Market::is_paid`, and the two `test-dependencies`
+dev-dependencies; `Cargo.lock` loses 239 lines. The rest follow (#642):
+every unit test in `zns-canon`, `zns-keygen`, `zns-migrate` and
+`zns-mint`, the five data files under `canon/src/testdata` and
+`migrate/src/testdata`, the `toml` dev-dependency of `zns-keygen`, and
+the 10 harness tests in `integration-tests/` (log parsers, config
+templates and two key vectors).
+
+The repository has no unit tests; `cargo test --workspace` runs none, and
+the regtest suite is the two scenario tests in `integration-tests/tests/`.
+Gone with the unit tests are the only tests of the attestation, capsule,
+upgrade and migration checks, of `zns-keygen` and `zns-migrate` (the
+regtest suite runs neither), of the access-code derivation, and of the
 attestation commitment and genesis document the mint writes at boot.
 `mint/tests/fixtures/canon-vectors-v1.json` stays, but nothing now
 regenerates or checks it. No behaviour changes.
-
-## Unit tests that restate the code they test are gone (#640)
-
-2026-12-01
-
-214 of the mint's 218 unit tests are deleted, with the harness that ran
-upstream's wallet scenarios (`wallet::testing`), `OtpCode::for_test`,
-`Market::is_paid`, and the two `test-dependencies` dev-dependencies. The
-workspace goes from 318 unit tests to 104, and `Cargo.lock` loses 239
-lines. Four tests stay because they pin bytes verifiers depend on: the
-two access-code vectors in `presale` and the attestation-commitment and
-genesis-document checks in `boot`. No behaviour of the mint changes.
 
 ## A tree state becomes a ChainState by upstream's conversion (#638)
 
