@@ -7,7 +7,10 @@
 All unit tests in `zns-canon`, `zns-keygen`, `zns-migrate` and `zns-mint`
 are deleted, with the five data files under `canon/src/testdata` and
 `migrate/src/testdata` and the `toml` dev-dependency of `zns-keygen`.
-The workspace has no unit tests; `cargo test --workspace` runs none.
+So are the 10 harness tests in `integration-tests/` (log parsers, config
+templates and two key vectors). The repository has no unit tests;
+`cargo test --workspace` runs none, and the regtest suite is the two
+scenario tests in `integration-tests/tests/`.
 Gone with them are the only tests of the attestation, capsule, upgrade
 and migration checks, of `zns-keygen` and `zns-migrate` (the regtest
 suite runs neither), of the access-code derivation, and of the
