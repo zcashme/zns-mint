@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use tempfile::TempDir;
+use zcash_protocol::consensus::BranchId;
+use zns_mint::boot::NETWORK;
 
 use crate::binaries::zallet_bin;
 use crate::child::ChildProcess;
@@ -487,14 +489,26 @@ fn run_with_stdout(
         })
 }
 
-/// Must stay aligned with the mint's regtest NU schedule: pre-NU6 at 1,
-/// the NU6.1/6.2/6.3 family at 4, and zebrad's fixed 8232/8230 ports.
+/// `regtest_nuparams` lists NU5 and later, each as its upstream branch id
+/// at the height the mint's `zns_mint::boot::NETWORK` gives it.
 fn zallet_toml(
     zebra_rpc_port: u16,
     zebra_indexer_port: u16,
     zebra_state_dir: &Path,
     zallet_rpc_port: u16,
 ) -> String {
+    let nuparams = [
+        (BranchId::Nu5, NETWORK.nu5),
+        (BranchId::Nu6, NETWORK.nu6),
+        (BranchId::Nu6_1, NETWORK.nu6_1),
+        (BranchId::Nu6_2, NETWORK.nu6_2),
+        (BranchId::Nu6_3, NETWORK.nu6_3),
+    ]
+    .map(|(branch, height)| {
+        let height = height.expect("the regtest network sets every upgrade zallet is told");
+        format!("    \"{:08x}:{}\",", u32::from(branch), u32::from(height))
+    })
+    .join("\n");
     format!(
         r#"backend = "zebra"
 
@@ -504,11 +518,7 @@ fn zallet_toml(
 [consensus]
 network = "regtest"
 regtest_nuparams = [
-    "c2d6d0b4:1",
-    "c8e71055:1",
-    "4dec4df0:4",
-    "5437f330:4",
-    "37a5165b:4",
+{nuparams}
 ]
 
 [database]

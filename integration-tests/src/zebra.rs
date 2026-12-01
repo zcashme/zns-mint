@@ -7,13 +7,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
+use zns_mint::boot::NETWORK;
 
 use crate::binaries::zebrad_bin;
 use crate::child::ChildProcess;
 use crate::rpc::json_rpc;
-
-/// NU6.3 activation height; boot's regtest birthday is always past it.
-pub const NU6_3_ACTIVATION_HEIGHT: u32 = 4;
 
 /// The harness drives zebrad over JSON-RPC 8232. The mint hardcodes the
 /// others (mainnet/regtest): indexer gRPC 8230, CompactTxStreamer gRPC 9067.
@@ -347,7 +345,7 @@ pub(crate) fn pick_port() -> Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
-/// Must stay aligned with `zns-mint/regtest-harness` and `boot.rs` `regtest_network()`.
+/// The activation heights are the mint's, from `zns_mint::boot::NETWORK`.
 pub(crate) fn zebrad_toml(
     net_port: u16,
     rpc_port: u16,
@@ -355,7 +353,16 @@ pub(crate) fn zebrad_toml(
     miner_address: &str,
     cache_dir: &str,
 ) -> String {
-    let nu6_3 = NU6_3_ACTIVATION_HEIGHT;
+    let [nu5, nu6, nu6_1, nu6_2, nu6_3] = [
+        NETWORK.nu5,
+        NETWORK.nu6,
+        NETWORK.nu6_1,
+        NETWORK.nu6_2,
+        NETWORK.nu6_3,
+    ]
+    .map(|height| {
+        u32::from(height.expect("the regtest network sets every upgrade zebrad is told"))
+    });
     format!(
         r#"[network]
 network = "Regtest"
@@ -365,10 +372,10 @@ listen_addr = "127.0.0.1:{net_port}"
 disable_pow = true
 
 [network.testnet_parameters.activation_heights]
-NU5 = 1
-NU6 = 1
-"NU6.1" = {nu6_3}
-"NU6.2" = {nu6_3}
+NU5 = {nu5}
+NU6 = {nu6}
+"NU6.1" = {nu6_1}
+"NU6.2" = {nu6_2}
 "NU6.3" = {nu6_3}
 
 [[network.testnet_parameters.funding_streams]]

@@ -41,6 +41,8 @@ use zcash_protocol::consensus::{BlockHeight, BranchId, Parameters};
 use zcash_protocol::local_consensus::LocalNetwork;
 use zcash_protocol::value::{ZatBalance, Zatoshis};
 use zip32::AccountId;
+use zns_mint::boot::NETWORK;
+use zns_mint::mint::MIN_TREASURY_BALANCE;
 
 pub use crate::Zallet;
 use crate::Zebrad;
@@ -59,17 +61,13 @@ pub use verify::{
     VECTOR_PK_D,
 };
 
-/// Matches `zns-mint::mint::registry::ANCHOR_POOL_SIZE`.
+/// The mainnet ceremony made 40 anchors. This is its own literal, not the
+/// mint's `ANCHOR_POOL_SIZE`, so a change to that constant fails boot here
+/// instead of passing silently.
 pub const ANCHOR_POOL_SIZE: usize = 40;
-
-/// Matches `zns-mint::mint::MIN_TREASURY_BALANCE` (0.002 ZEC).
-pub const MIN_TREASURY_ZATS: u64 = 200_000;
 
 /// Zebra `MIN_TRANSPARENT_COINBASE_MATURITY`.
 pub const COINBASE_MATURITY: u32 = 100;
-
-/// NU6.1/6.2/6.3 activate here on regtest; boot's birthday is 100.
-pub const NU6_3_ACTIVATION_HEIGHT: u32 = 4;
 
 /// The all-zero seed: canon owns it now (one constant, every harness).
 pub use zns_canon::regtest::DEV_SEED;
@@ -78,23 +76,10 @@ pub use zns_canon::regtest::DEV_SEED;
 /// 200,000-zat Treasury minimum with orders of magnitude to spare.
 pub const TREASURY_PAYMENT_ZATS: u64 = 100_000_000;
 
-/// Same `LocalNetwork` as mint boot's regtest selection.
+/// The mint's regtest network, `zns_mint::boot::NETWORK`. Zebra's and
+/// Zallet's configs are generated from it too.
 pub fn regtest_network() -> LocalNetwork {
-    let one = BlockHeight::from_u32(1);
-    let four = BlockHeight::from_u32(4);
-    LocalNetwork {
-        overwinter: Some(one),
-        sapling: Some(one),
-        blossom: Some(one),
-        heartwood: Some(one),
-        canopy: Some(one),
-        nu5: Some(one),
-        nu6: Some(one),
-        nu6_1: Some(four),
-        nu6_2: Some(four),
-        nu6_3: Some(four),
-        nu7: None,
-    }
+    NETWORK
 }
 
 pub fn account_usk(
@@ -427,9 +412,9 @@ pub fn build_ceremony_tx(
     }
     let treasury_value = Zatoshis::from_u64(input_value.into_u64() - fee.into_u64())
         .expect("input minus fee is in range");
-    if treasury_value.into_u64() < MIN_TREASURY_ZATS {
+    if treasury_value.into_u64() < MIN_TREASURY_BALANCE {
         bail!(
-            "Treasury would be {} zats; mint needs {MIN_TREASURY_ZATS}",
+            "Treasury would be {} zats; mint needs {MIN_TREASURY_BALANCE}",
             treasury_value.into_u64()
         );
     }
