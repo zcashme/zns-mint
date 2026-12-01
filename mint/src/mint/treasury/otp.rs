@@ -45,11 +45,12 @@ impl OtpCode {
 
     /// Parses six ASCII digits.
     pub fn from_digits(digits: &[u8; 6]) -> Option<Self> {
-        let s = std::str::from_utf8(digits).ok()?;
-        if !s.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        s.parse::<u32>().ok().map(Self)
+        digits
+            .iter()
+            .try_fold(0u32, |n, &b| {
+                b.is_ascii_digit().then(|| n * 10 + u32::from(b - b'0'))
+            })
+            .map(Self)
     }
 }
 
@@ -137,24 +138,12 @@ enum ChallengeState {
 /// answers. Every challenge was issued against its name's current
 /// record: the run loop drops a name's challenges when it admits a
 /// transition for that name.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct OtpQueue {
     challenges: Vec<(OtpChallenge, ChallengeState, TxId)>,
 }
 
-impl Default for OtpQueue {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl OtpQueue {
-    pub fn new() -> Self {
-        Self {
-            challenges: Vec::new(),
-        }
-    }
-
     /// Opens and returns a challenge for `request`, its code unique among
     /// those a response could also name. A live one instead takes `txid`,
     /// so a mined repeat backs a code whose request never landed.

@@ -249,7 +249,7 @@ async fn main() {
             })
             .await
             .expect("FATAL: MTP reconstruction after reorg failed");
-            challenges = OtpQueue::new();
+            challenges = OtpQueue::default();
             market = Market::new();
             name_notes.rewind_to(rewound);
             name_notes.reconcile_seen(&registry);
