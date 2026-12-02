@@ -160,7 +160,11 @@ impl OtpQueue {
         // never match two.
         let code = loop {
             let code = OtpCode::generate();
-            if !self.challenges.iter().any(|(challenge, _, _)| challenge.code == code) {
+            if !self
+                .challenges
+                .iter()
+                .any(|(challenge, _, _)| challenge.code == code)
+            {
                 break code;
             }
         };
