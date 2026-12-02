@@ -24,8 +24,8 @@ use zns_mint::mint::sale::Market;
 use zns_mint::mint::treasury;
 use zns_mint::mint::treasury::OtpQueue;
 use zns_mint::mint::{
-    relay, relay_buy, spends_transparent, MintInbound, Request, Term, REGISTRY_ACCOUNT,
-    TREASURY_ACCOUNT,
+    relay, relay_buy, spends_transparent, MintInbound, Request, Term, UnifiedAddress,
+    REGISTRY_ACCOUNT, TREASURY_ACCOUNT,
 };
 use zns_mint::zcash::{MempoolChangeKind, TipSession, TransportError};
 
@@ -180,7 +180,7 @@ async fn main() {
                 )
                 .await
                 {
-                    challenges.challenge_issued(&pending);
+                    challenges.challenge_issued(&pending, &ua);
                 }
             }
             }
@@ -249,7 +249,7 @@ async fn main() {
             })
             .await
             .expect("FATAL: MTP reconstruction after reorg failed");
-            challenges = OtpQueue::new();
+            challenges = OtpQueue::default();
             market = Market::new();
             name_notes.rewind_to(rewound);
             name_notes.reconcile_seen(&registry);
@@ -392,33 +392,47 @@ async fn main() {
                     }
                     // The right code spends its OTP, and the transition it
                     // authorizes is ruled on at the block that carried it.
-                    // A refused response goes back to the memo address,
-                    // less the refund fee.
+                    // A refused response is refunded, less the refund fee.
+                    // Until its code is known to be right, anyone could have
+                    // sent it, so it goes back to the memo address. Once the
+                    // code is right, the controller it was relayed to paid,
+                    // and it goes back to that controller.
                     MintInbound::Response(response) => {
-                        let mut refund = |amount| {
-                            refunds.admit(txid, &response.ua, &response.name, next_height, amount)
+                        let mut refund = |to: &UnifiedAddress, amount| {
+                            refunds.admit(txid, to, &response.name, next_height, amount)
                         };
                         // A buy holds the name. A code already issued cannot
                         // apply an update, release, list, or delist, and its
                         // payment returns.
                         if !market.allows_transition(&response.name) {
                             challenges.drop_challenges(&response.name);
-                            refund(paid);
+                            refund(&response.ua, paid);
                             continue;
                         }
+                        // The controller of a relayed challenge this code
+                        // answers, whatever terms the response repeats.
+                        let backing = challenges
+                            .backing(&response)
+                            .map(|(request_txid, controller)| (request_txid, controller.clone()));
                         // The code stays until the wallet holds its request.
                         // An earlier reply is refunded.
-                        if challenges.backing(&response).is_some_and(|request_txid| {
-                            !wallet
-                                .get_tx_height(request_txid)
+                        if let Some((request_txid, controller)) = &backing {
+                            if !wallet
+                                .get_tx_height(*request_txid)
                                 .is_ok_and(|height| height.is_some())
-                        }) {
-                            refund(paid);
-                            continue;
+                            {
+                                refund(controller, paid);
+                                continue;
+                            }
                         }
-                        let Some((sent, _)) = challenges.complete(&response) else {
-                            // A wrong code, or no live challenge.
-                            refund(paid);
+                        let Some((sent, controller)) = challenges.complete(&response) else {
+                            // A wrong code, or no live challenge, goes back to
+                            // the memo address; the right code with other
+                            // terms, to its controller.
+                            let to = backing
+                                .as_ref()
+                                .map_or(&response.ua, |(_, controller)| controller);
+                            refund(to, paid);
                             continue;
                         };
                         let name = sent.request.name();
@@ -432,18 +446,9 @@ async fn main() {
                             _ => Some(paid),
                         };
                         let Some(rest) = rest else {
-                            refund(paid);
+                            refund(&controller, paid);
                             continue;
                         };
-                        if name_notes.note_pending(name) {
-                            tracing::debug!(
-                                %txid,
-                                name = %name.as_str(),
-                                "transition already queued; OTP spent"
-                            );
-                            refund(paid);
-                            continue;
-                        }
                         let authorized = match &sent.request {
                             Request::Update { .. } => registry.authorize_update(&sent, block_mtp),
                             Request::Release { .. } => registry.authorize_release(&sent),
@@ -454,9 +459,25 @@ async fn main() {
                             Request::Claim { .. } | Request::Buy { .. } => continue,
                         };
                         let Some(note) = authorized else {
-                            refund(paid);
+                            tracing::debug!(
+                                %txid,
+                                name = %name.as_str(),
+                                queued = name_notes.note_pending(name),
+                                "transition refused; OTP spent"
+                            );
+                            refund(&controller, paid);
                             continue;
                         };
+                        if !name_notes.admit(next_height, note) {
+                            tracing::debug!(
+                                %txid,
+                                name = %name.as_str(),
+                                queued = true,
+                                "transition refused; OTP spent"
+                            );
+                            refund(&controller, paid);
+                            continue;
+                        }
                         // The only durable record that a release was voluntary.
                         if sent.request.action().is_release() {
                             tracing::info!(
@@ -465,12 +486,10 @@ async fn main() {
                                 "voluntary release authorized"
                             );
                         }
-                        if name_notes.admit(next_height, note) {
-                            challenges.drop_challenges(name);
-                            answered.push(sent.request.clone());
-                        }
+                        challenges.drop_challenges(name);
+                        answered.push(sent.request.clone());
                         if rest > Zatoshis::ZERO {
-                            refund(rest);
+                            refund(&controller, rest);
                         }
                     }
                     MintInbound::Unrecognized => {
@@ -667,7 +686,7 @@ async fn main() {
             )
             .await
             {
-                challenges.challenge_issued(&pending);
+                challenges.challenge_issued(&pending, record.ua());
             }
         }
 
