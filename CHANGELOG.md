@@ -1,6 +1,6 @@
 # Changelog
 
-## Canon holds what verifiers recompute, and vector tests check it against the outside
+## Canon holds what verifiers recompute, and vector tests check it against the outside (#658)
 
 2026-12-03
 
