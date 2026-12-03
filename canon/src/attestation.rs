@@ -328,7 +328,13 @@ fn chain_under_pinned_ark(ask: Certificate, vcek: Certificate) -> Result<Chain, 
             return Ok(chain);
         }
     }
-    Err("ASK is not signed by a pinned AMD ARK (Milan, Genoa, or Turin)".into())
+    // `Chain::verify` checks ARK -> ASK -> VCEK; either link can be the one
+    // that failed under every root.
+    Err(
+        "no pinned AMD ARK (Milan, Genoa, or Turin) verifies the chain: the ASK is not \
+         signed by it, or the VCEK is not signed by the ASK"
+            .into(),
+    )
 }
 
 const KDS_ORIGIN: &str = "https://kdsintf.amd.com/vcek/v1";

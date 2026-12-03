@@ -60,6 +60,10 @@ jobs:
 
       - name: Cache cargo registry and target
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            integration-tests -> target
 
       - name: clippy (default)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -73,6 +77,10 @@ jobs:
       - name: docs
         run: cargo doc --locked --workspace --no-deps
 
+      - name: clippy (integration-tests)
+        working-directory: integration-tests
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -85,6 +93,10 @@ jobs:
 
       - name: Cache cargo registry and target
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            integration-tests -> target
 
       - name: test (default)
         run: cargo test --locked --workspace
@@ -97,3 +109,9 @@ jobs:
 
       - name: test (keygen testnet)
         run: cargo test --locked -p zns-keygen --features testnet
+
+      # Every integration test but the chain ones (feature `chain`), which
+      # need zebrad and zallet and run in Daily.
+      - name: test (integration-tests, no chain)
+        working-directory: integration-tests
+        run: cargo test --locked --tests

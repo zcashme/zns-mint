@@ -5,7 +5,7 @@
 | `mint/` | `zns-mint` | The mint, described below |
 | `keygen/` | `zns-keygen` | The ceremony that creates the seed, seals it to the guest, and funds the anchors |
 | `migrate/` | `zns-migrate` | Moves a sealed seed from one guest to the next release's guest |
-| `canon/` | `zns-canon` | Formats and checks all three share: capsule, custody manifest, attestation, upgrade document, access codes |
+| `canon/` | `zns-canon` | Formats and checks all three share: capsule, custody manifest, attestation, identity, genesis and upgrade documents, release identity, access codes |
 | `integration-tests/` | `zns-integration-tests` | Regtest Zebra, a Zallet user and the mint, end to end |
 
 The first four are one Cargo workspace with one `Cargo.lock`. `integration-tests/` sits outside it: it turns on canon's `non-tee`, which a release build must never see.

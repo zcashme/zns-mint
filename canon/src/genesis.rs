@@ -26,6 +26,15 @@ pub enum NetworkId {
     Testnet = 2,
 }
 
+impl From<NetworkId> for crate::Network {
+    fn from(id: NetworkId) -> Self {
+        match id {
+            NetworkId::Mainnet => Self::Mainnet,
+            NetworkId::Testnet => Self::Testnet,
+        }
+    }
+}
+
 /// The genesis facts a later guest must recognize before it adopts the seed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GenesisRecord {
@@ -35,6 +44,26 @@ pub struct GenesisRecord {
     pub capsule_hash: [u8; 32],
     pub anchor_txid: [u8; 32],
     pub birthday: u32,
+}
+
+impl GenesisRecord {
+    /// The record of a finished ceremony. The anchor txid stays in display
+    /// order, as the custody manifest and the published document write it.
+    pub fn new(
+        network: NetworkId,
+        seed_fingerprint: [u8; 32],
+        capsule_hash: [u8; 32],
+        anchor: &Anchor,
+    ) -> Self {
+        Self {
+            version: 1,
+            network,
+            seed_fingerprint,
+            capsule_hash,
+            anchor_txid: anchor.txid,
+            birthday: anchor.birthday,
+        }
+    }
 }
 
 /// Little-endian fixed fields. No length prefixes and no omitted values.
@@ -61,6 +90,23 @@ pub fn genesis_report_data(record: &GenesisRecord) -> [u8; REPORT_DATA_LEN] {
     input.extend_from_slice(GENESIS_DOMAIN);
     input.extend_from_slice(&encoding);
     crate::blake2b::<REPORT_DATA_LEN>(&input)
+}
+
+/// `zns_genesis_record.json`: the record in display form, with the
+/// attestation report that binds [`genesis_report_data`].
+pub fn document(record: &GenesisRecord, report: &[u8]) -> Vec<u8> {
+    let network = crate::Network::from(record.network).label();
+    serde_json::to_vec_pretty(&serde_json::json!({
+        "version": record.version,
+        "network": network,
+        "seed_fingerprint": hex::encode(record.seed_fingerprint),
+        "capsule_hash": hex::encode(record.capsule_hash),
+        // Display order, as the record holds it.
+        "anchor_txid": hex::encode(record.anchor_txid),
+        "birthday": record.birthday,
+        "report": hex::encode(report),
+    }))
+    .expect("a JSON object of strings and numbers serializes")
 }
 
 fn write_bytes(out: &mut [u8], offset: &mut usize, bytes: &[u8]) {

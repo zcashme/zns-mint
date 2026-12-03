@@ -3,7 +3,8 @@
 //! [`capsule`] seals the ZIP-32 seed. [`sealing`] is the TEE seam that
 //! derives the sealing key and requests a report. [`attestation`] verifies
 //! a SEV-SNP report against a pinned AMD ARK. [`custody`] is the manifest
-//! naming the seed the capsule holds.
+//! naming the seed the capsule holds. [`identity`] is the identity the
+//! mint publishes and attests at every boot.
 //!
 //! [`genesis`], [`upgrade`], and [`migration`] are the canonical statements
 //! for a finished ceremony and for moving that seed to a new measurement.
@@ -20,6 +21,7 @@ pub mod attestation;
 pub mod capsule;
 pub mod custody;
 pub mod genesis;
+pub mod identity;
 pub mod migration;
 #[cfg(feature = "non-tee")]
 pub mod regtest;
@@ -27,6 +29,26 @@ pub mod sealing;
 pub mod upgrade;
 
 use blake2b_simd::Params as Blake2bParams;
+
+/// The network a mint, its ceremony and its custody manifest belong to. The
+/// one spelling of each network: the custody manifest's `network` field and
+/// the published identity and genesis documents all write [`Network::label`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Network {
+    Mainnet,
+    Testnet,
+    Regtest,
+}
+
+impl Network {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Mainnet => "mainnet",
+            Self::Testnet => "testnet",
+            Self::Regtest => "regtest",
+        }
+    }
+}
 
 /// BLAKE2b truncated to `N` bytes — the one hashing primitive in this
 /// crate. Domain separation stays at the call sites that define layouts.

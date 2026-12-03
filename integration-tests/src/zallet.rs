@@ -50,7 +50,10 @@ impl Zallet {
     /// [`Zallet::start_daemon`].
     pub(crate) fn init(zebra: &Zebrad) -> Result<Self> {
         let bin = zallet_bin()
-            .context("zallet not found — set ZALLET_BIN or put zallet-zebra on PATH")?;
+            .context(concat!(
+                "zallet not found — set ZALLET_BIN or put zallet-zebra on PATH",
+                " (a test that starts it is a chain test: give it required-features = [\"chain\"] in integration-tests/Cargo.toml, so PR CI, which has neither binary, skips it)"
+            ))?;
         let datadir = tempfile::tempdir().context("create zallet datadir")?;
         let rpc_port = pick_port()?;
         let log_path = datadir.path().join("zallet.log");

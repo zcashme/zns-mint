@@ -1,0 +1,41 @@
+{
+  "contract": "The identity the mint publishes and attests at every boot. External verifiers recompute report_data from the published strings and check it against the report in the document.",
+  "report_data": [
+    {
+      "name": "golden",
+      "source": "The golden vector external verifiers depend on, pinned by the unit test the repository had; mint/src/boot.rs's identity_report_data gave it in the mainnet and testnet hardware builds before these functions moved to zns-canon.",
+      "treasury_ua": "u1treasury",
+      "registry_ufvk": "u1registry",
+      "report_data": "f730323e01e9a258d3973eaf7bb9a0c734cf9fd3013cd65460811926f63372ecf4e78ba21ff78265157f93a9a9a477539ffce08ca821bcc9cd0e95f2344b311c"
+    }
+  ],
+  "document": [
+    {
+      "name": "mainnet hardware",
+      "source": "mint/src/boot.rs's identity_document in the mainnet hardware build, before these functions moved to zns-canon.",
+      "network": "mainnet",
+      "treasury_ua": "u1treasury",
+      "registry_ufvk": "u1registry",
+      "report": "07070707",
+      "document": "{\n  \"mode\": \"hardware\",\n  \"network\": \"mainnet\",\n  \"registry_ufvk\": \"u1registry\",\n  \"report\": \"07070707\",\n  \"treasury_ua\": \"u1treasury\"\n}"
+    },
+    {
+      "name": "testnet hardware",
+      "source": "mint/src/boot.rs's identity_document in the testnet hardware build, before these functions moved to zns-canon.",
+      "network": "testnet",
+      "treasury_ua": "u1treasury",
+      "registry_ufvk": "u1registry",
+      "report": "07070707",
+      "document": "{\n  \"mode\": \"hardware\",\n  \"network\": \"testnet\",\n  \"registry_ufvk\": \"u1registry\",\n  \"report\": \"07070707\",\n  \"treasury_ua\": \"u1treasury\"\n}"
+    },
+    {
+      "name": "regtest dev",
+      "source": "mint/src/boot.rs's dev_identity_document in the regtest build (non-tee, so no report), before these functions moved to zns-canon.",
+      "network": "regtest",
+      "treasury_ua": "u1treasury",
+      "registry_ufvk": "u1registry",
+      "report": null,
+      "document": "{\n  \"mode\": \"dev\",\n  \"network\": \"regtest\",\n  \"registry_ufvk\": \"u1registry\",\n  \"report\": null,\n  \"treasury_ua\": \"u1treasury\"\n}"
+    }
+  ]
+}

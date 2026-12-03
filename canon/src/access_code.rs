@@ -1,6 +1,6 @@
 //! The access-code key: seed-derived, agreed with the issuer.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
@@ -51,4 +51,17 @@ pub fn purpose_key(seed: &[u8; 32]) -> Zeroizing<[u8; 32]> {
         "the issuer public key is not a contributory X25519 point"
     );
     purpose(shared.as_bytes())
+}
+
+/// The six-digit code `name` must present:
+/// `u32_be(HMAC-SHA256(purpose_key, name)[0..4]) mod 1_000_000`.
+/// The issuer's tool derives the same code from the same purpose key.
+pub fn code(purpose_key: &[u8; 32], name: &str) -> u32 {
+    let mut mac =
+        HmacSha256::new_from_slice(purpose_key).expect("HMAC-SHA256 accepts any key length");
+    mac.update(name.as_bytes());
+    let mut digest = mac.finalize().into_bytes();
+    let n = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]);
+    digest.zeroize();
+    n % 1_000_000
 }

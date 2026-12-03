@@ -1,5 +1,79 @@
 # Changelog
 
+## Canon holds what verifiers recompute, and vector tests check it against the outside (#658)
+
+2026-12-03
+
+Four facts an outside verifier recomputes move into `zns-canon` as public,
+ungated code. Their bytes do not change: each new function reproduces what
+the code it replaces wrote, and a vector pins that output.
+
+- `canon::identity::report_data` and `canon::identity::document`: the
+  identity commitment and `zns_mint_identity.json`, from private
+  hardware-only functions in `boot.rs`. The document takes a typed
+  `canon::Network` and an explicit `identity::Mode` (`Hardware { report }`
+  or `Dev`), so a caller cannot publish a misspelled network or the wrong
+  mode by passing a string or an absent report.
+- `canon::Network`: the one spelling of each network (`mainnet`, `testnet`,
+  `regtest`). zns-keygen and the regtest dev keys write it into the custody
+  manifest, boot checks the manifest against it, and the identity and
+  genesis documents publish it. Before, keygen, the dev keys, boot and the
+  genesis document each spelled it themselves. The strings do not change.
+- `canon::genesis::document` and `GenesisRecord::new`:
+  `zns_genesis_record.json` and the record it publishes, both from private
+  hardware-only functions in `boot.rs`. The network label comes from the
+  record's own `NetworkId`, and the anchor txid stays in display order.
+- `canon::access_code::code`: the six digits for a name, from the mint's
+  `AccessCodeDerivationKey::derive`, which now calls it. `zns-mint` drops
+  its `hmac` and `sha2` dependencies, and canon moves to the versions the
+  mint used, `hmac 0.13` and `sha2 0.11` with `zeroize`: the HMAC state,
+  which can stand in for its key, is wiped when dropped. Before, only the
+  mint's own derivation wiped it; now `seed_scalar`, `purpose` and
+  `purpose_key` do too. No output changes.
+- `canon::upgrade::{DEPLOYMENT_REPOSITORY, DEPLOYMENT_WORKFLOW}` and
+  `ZcashmeRelease::deployment`: the release a migration trusts, from
+  constants in `zns-migrate`.
+
+Five vector tests in `integration-tests/tests/` check them, and the verifiers
+canon already held, against something from outside the code. CI runs them
+on every pull request, and clippy now covers `integration-tests`. Each
+contract keeps its cases in `tests/fixtures/<contract>/vectors.json`, read
+strictly, so a mistake fails at load instead of quietly checking less. A
+verifier's file must hold both an accept case and a refuse case, and a refuse
+case is `{"refuse": "<message>"}`, the verifier's whole message, or
+`{"refuse_starting": "<prefix>"}` where the message ends in an upstream
+crate's text; a blank reason or a prefix shorter than our own text does
+not load. An empty list of cases, a key the test does not know, and a case
+without a `source` do not load either.
+
+- `identity`: the documents boot wrote before the move.
+- `genesis`: from the custody manifest's anchor text, through
+  `Anchor::read` and `GenesisRecord::new`, to the document boot wrote before
+  the move and the `report_data` its attestation binds. A swap to internal
+  byte order anywhere on that path fails it.
+- `access_code`: zns-keygen's scalar and public key, the spec's purpose
+  step and its `alice`/`bob` codes, and the independent Python vector from
+  seed to code through the mint's own key. The mint's gate,
+  `AccessCodeDerivationKey::accepts`, takes the right code and refuses one
+  digit off, no code, and another name's code.
+- `attestation`: the real AMD Milan report and VCEK verify; a flipped bit,
+  a VLEK key, a masked signature and a Turin ASK are refused, each for its
+  own reason; the launch check admits only policy `0x30000` at or above each
+  SNP floor. When no pinned ARK verifies the chain, the error now names both
+  links that can fail (ASK under the ARK, VCEK under the ASK) instead of only
+  the first.
+- `release`: the real zns-deployment v0.1.2 release verifies; the real
+  `cli/cli` v2.96.0 release is refused for its source repository.
+
+The five data files come back byte for byte from before the unit tests were
+deleted.
+
+`mint/tests/fixtures/canon-vectors-v1.json` is deleted, and with it
+`mint/tests/`. It was zns-resolver's acceptance file for its own copy of the
+anchor-lineage rule; zns-resolver keeps its vendored copy. The mint's lineage
+is checked on chain by `happy_path` and `reorg`, which read Name Notes with
+zns-verify, never the mint's decoder.
+
 ## The build's network lives at the library root, and everything else reads it (#654)
 
 2026-12-03

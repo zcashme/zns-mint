@@ -37,10 +37,11 @@ pub fn write_dev_keys(
     // through `custody` and `genesis`. Display form, not hex: boot's
     // `FromStr` is bech32.
     let manifest = format!(
-        "network = \"regtest\"\n\
+        "network = \"{}\"\n\
          seed_fingerprint = \"{}\"\n\
          anchor_txid = \"{anchor_txid}\"\n\
          birthday = {birthday}\n",
+        crate::Network::Regtest.label(),
         dev_seed_fingerprint(),
     );
     std::fs::write(dir.join(crate::custody::FILE), manifest)

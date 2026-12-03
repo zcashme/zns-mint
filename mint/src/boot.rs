@@ -109,14 +109,20 @@ pub struct Boot {
     pub guest: GuestInfo,
 }
 
-/// The build's network as the custody manifest and the published
-/// identity and genesis documents name it.
-fn network_label() -> &'static str {
+/// The build's network: the custody manifest's `network` must be its label,
+/// and the identity document publishes it.
+fn network() -> zns_canon::Network {
+    use zns_canon::Network;
     match NETWORK.network_type() {
-        NetworkType::Main => "mainnet",
-        NetworkType::Test => "testnet",
-        NetworkType::Regtest => "regtest",
+        NetworkType::Main => Network::Mainnet,
+        NetworkType::Test => Network::Testnet,
+        NetworkType::Regtest => Network::Regtest,
     }
+}
+
+/// The build's network as the custody manifest and the logs name it.
+fn network_label() -> &'static str {
+    network().label()
 }
 
 /// Ceremony adoption has closed. The live set may sit below standing
@@ -202,11 +208,16 @@ fn read_attestation_report(path: &std::path::Path) -> Vec<u8> {
 /// skip this: no device.
 #[cfg(not(feature = "non-tee"))]
 fn write_genesis_statement(capsule_hash: [u8; 32], fingerprint: [u8; 32], anchor: &Anchor) {
-    let record = genesis_record(genesis_network(), fingerprint, capsule_hash, anchor);
+    let record = zns_canon::genesis::GenesisRecord::new(
+        genesis_network(),
+        fingerprint,
+        capsule_hash,
+        anchor,
+    );
     let report_data = zns_canon::genesis::genesis_report_data(&record);
     let attestation = get_attestation(&report_data)
         .expect("FATAL: failed to obtain the genesis attestation report");
-    let document = genesis_document(&record, anchor, attestation.as_bytes());
+    let document = zns_canon::genesis::document(&record, attestation.as_bytes());
     // One file, like the identity document. A torn write is a partial file.
     std::fs::write(GENESIS_RECORD_FILE, &document)
         .unwrap_or_else(|error| panic!("FATAL: failed to write {GENESIS_RECORD_FILE}: {error}"));
@@ -226,25 +237,6 @@ fn genesis_network() -> zns_canon::genesis::NetworkId {
         NetworkType::Regtest => {
             unreachable!("regtest turns on non-tee, which compiles the genesis statement out")
         }
-    }
-}
-
-/// The genesis facts: what the attestation report will bind.
-#[cfg(not(feature = "non-tee"))]
-fn genesis_record(
-    network: zns_canon::genesis::NetworkId,
-    fingerprint: [u8; 32],
-    capsule_hash: [u8; 32],
-    anchor: &Anchor,
-) -> zns_canon::genesis::GenesisRecord {
-    zns_canon::genesis::GenesisRecord {
-        version: 1,
-        network,
-        seed_fingerprint: fingerprint,
-        capsule_hash,
-        // Display-order bytes, same as the published JSON field.
-        anchor_txid: anchor.txid,
-        birthday: anchor.birthday,
     }
 }
 
@@ -290,24 +282,6 @@ async fn require_anchor_on_chain(
         birthday = u32::from(birthday),
         "boot: ceremony anchor verified on chain"
     );
-}
-
-#[cfg(not(feature = "non-tee"))]
-fn genesis_document(
-    record: &zns_canon::genesis::GenesisRecord,
-    anchor: &Anchor,
-    report: &[u8],
-) -> Vec<u8> {
-    serde_json::to_vec_pretty(&serde_json::json!({
-        "version": record.version,
-        "network": network_label(),
-        "seed_fingerprint": hex::encode(record.seed_fingerprint),
-        "capsule_hash": hex::encode(record.capsule_hash),
-        "anchor_txid": anchor_txid(anchor).to_string(),
-        "birthday": record.birthday,
-        "report": hex::encode(report),
-    }))
-    .expect("FATAL: genesis record serialization")
 }
 
 impl Boot {
@@ -549,17 +523,19 @@ impl Boot {
         let (treasury_address, registry_ufvk) = mint_identity(&treasury_keys, &registry_keys);
         #[cfg(not(feature = "non-tee"))]
         let guest = {
-            let report_data = identity_report_data(&treasury_address, &registry_ufvk);
+            let report_data = zns_canon::identity::report_data(&treasury_address, &registry_ufvk);
             let attestation = get_attestation(&report_data)
                 .expect("FATAL: failed to obtain TEE attestation report");
             let parsed =
                 zns_canon::attestation::stored(attestation.as_bytes().to_vec(), &report_data)
                     .expect("FATAL: failed to verify TEE identity attestation report");
-            let doc = identity_document(
-                network_label(),
+            let doc = zns_canon::identity::document(
+                network(),
                 &treasury_address,
                 &registry_ufvk,
-                attestation.as_bytes(),
+                zns_canon::identity::Mode::Hardware {
+                    report: attestation.as_bytes(),
+                },
             );
             // Regenerated every boot. A torn write is a partial file; a
             // consumer accepts the document only after the report binding checks.
@@ -576,7 +552,12 @@ impl Boot {
         };
         #[cfg(feature = "non-tee")]
         {
-            let doc = dev_identity_document(network_label(), &treasury_address, &registry_ufvk);
+            let doc = zns_canon::identity::document(
+                network(),
+                &treasury_address,
+                &registry_ufvk,
+                zns_canon::identity::Mode::Dev,
+            );
             std::fs::write(IDENTITY_DOC_FILE, &doc)
                 .expect("FATAL: failed to write identity doc to disk");
             tracing::info!(
@@ -816,48 +797,4 @@ fn mint_identity(treasury_keys: &TreasuryKeys, registry_keys: &RegistryKeys) -> 
             .encode(&NETWORK)
             .expect("FATAL: Registry UFVK encoding failed"),
     )
-}
-
-/// Constructs the 64-byte attestation report data: BLAKE2b-512 of
-/// `treasury_ua || "||" || registry_ufvk`.
-///
-/// An external verifier checks this against the published Treasury address
-/// and Registry UFVK, binding the attestation to the mint's identity.
-/// Hardware builds only: `non-tee` builds have no report to bind.
-#[cfg(not(feature = "non-tee"))]
-fn identity_report_data(treasury_ua: &str, registry_ufvk: &str) -> [u8; 64] {
-    let mut hasher = blake2b_simd::State::new();
-    hasher.update(treasury_ua.as_bytes());
-    hasher.update(b"||");
-    hasher.update(registry_ufvk.as_bytes());
-    *hasher.finalize().as_array()
-}
-
-#[cfg(not(feature = "non-tee"))]
-fn identity_document(
-    network: &str,
-    treasury_ua: &str,
-    registry_ufvk: &str,
-    report: &[u8],
-) -> Vec<u8> {
-    serde_json::to_vec_pretty(&serde_json::json!({
-        "network": network,
-        "mode": "hardware",
-        "treasury_ua": treasury_ua,
-        "registry_ufvk": registry_ufvk,
-        "report": hex::encode(report),
-    }))
-    .expect("FATAL: identity document serialization")
-}
-
-#[cfg(feature = "non-tee")]
-fn dev_identity_document(network: &str, treasury_ua: &str, registry_ufvk: &str) -> Vec<u8> {
-    serde_json::to_vec_pretty(&serde_json::json!({
-        "network": network,
-        "mode": "dev",
-        "treasury_ua": treasury_ua,
-        "registry_ufvk": registry_ufvk,
-        "report": null,
-    }))
-    .expect("FATAL: identity document serialization")
 }

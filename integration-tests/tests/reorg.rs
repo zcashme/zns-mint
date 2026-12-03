@@ -4,7 +4,7 @@
 //! Run it with:
 //!
 //! ```sh
-//! cargo test --test reorg -- --nocapture
+//! cargo test --features chain --test reorg -- --nocapture
 //! ```
 //!
 //! The Daily workflow runs that same command at 06:00 UTC.
