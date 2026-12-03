@@ -88,7 +88,24 @@ pub fn hex32(s: &str) -> [u8; 32] {
 #[serde(tag = "expect", rename_all = "lowercase")]
 pub enum Expect {
     Accept,
-    Refuse { error: String },
+    Refuse { error: Reason },
+}
+
+/// The message a refusal must contain. A blank one does not load: every
+/// message contains the empty string, so it would accept any refusal.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "String")]
+pub struct Reason(String);
+
+impl TryFrom<String> for Reason {
+    type Error = &'static str;
+
+    fn try_from(reason: String) -> Result<Self, Self::Error> {
+        if reason.trim().is_empty() {
+            return Err("a refuse case's error is blank");
+        }
+        Ok(Self(reason))
+    }
 }
 
 /// A verifier is only pinned by both sides: a check that refuses
@@ -113,7 +130,7 @@ pub fn verdict<E: Display>(name: &str, expect: &Expect, result: Result<(), E>) {
         (Expect::Refuse { error }, Err(e)) => {
             let message = e.to_string();
             assert!(
-                message.contains(error.as_str()),
+                message.contains(error.0.as_str()),
                 "{name}: refused for another reason: {message} (expected {error:?})"
             );
         }

@@ -36,7 +36,8 @@ on every pull request, and clippy now covers `integration-tests`. Each
 contract keeps its cases in `tests/fixtures/<contract>/vectors.json`. A
 verifier's file must hold both an accept case and a refuse case, and every
 refuse case must name its reason, or the file does not load. An empty list
-of cases does not load either.
+of cases does not load either, and neither does a blank reason, which would
+match any message; the reasons pin each verifier's full message.
 
 - `identity`: the documents boot wrote before the move.
 - `genesis`: from the custody manifest's anchor text, through
