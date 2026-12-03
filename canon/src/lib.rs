@@ -29,24 +29,15 @@ pub mod sealing;
 pub mod upgrade;
 
 use blake2b_simd::Params as Blake2bParams;
+use zcash_protocol::consensus::NetworkType;
 
-/// The network a mint, its ceremony and its custody manifest belong to. The
-/// one spelling of each network: the custody manifest's `network` field and
-/// the published identity and genesis documents all write [`Network::label`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Network {
-    Mainnet,
-    Testnet,
-    Regtest,
-}
-
-impl Network {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Mainnet => "mainnet",
-            Self::Testnet => "testnet",
-            Self::Regtest => "regtest",
-        }
+/// The one spelling of each network: the custody manifest's `network` field
+/// and the published identity and genesis documents all write it.
+pub const fn network_label(network: NetworkType) -> &'static str {
+    match network {
+        NetworkType::Main => "mainnet",
+        NetworkType::Test => "testnet",
+        NetworkType::Regtest => "regtest",
     }
 }
 

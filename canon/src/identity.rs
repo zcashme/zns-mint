@@ -4,7 +4,7 @@
 //! An external verifier recomputes [`report_data`] from the published
 //! strings and checks it against the report inside [`document`].
 
-use crate::Network;
+use zcash_protocol::consensus::NetworkType;
 
 /// The 64-byte attestation `report_data`: BLAKE2b-512 of
 /// `treasury_ua || "||" || registry_ufvk`.
@@ -25,7 +25,7 @@ pub enum Mode<'a> {
 /// `zns_mint_identity.json`: `"mode": "hardware"` with the report in hex,
 /// or `"mode": "dev"` with a null report.
 pub fn document(
-    network: Network,
+    network: NetworkType,
     treasury_ua: &str,
     registry_ufvk: &str,
     mode: Mode<'_>,
@@ -35,7 +35,7 @@ pub fn document(
         Mode::Dev => ("dev", None),
     };
     serde_json::to_vec_pretty(&serde_json::json!({
-        "network": network.label(),
+        "network": crate::network_label(network),
         "mode": mode,
         "treasury_ua": treasury_ua,
         "registry_ufvk": registry_ufvk,

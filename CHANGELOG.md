@@ -1,5 +1,19 @@
 # Changelog
 
+## Canon names networks by upstream's NetworkType, and boot no longer converts it (#660)
+
+2026-12-03
+
+`canon::Network` was a copy of `zcash_protocol::consensus::NetworkType`, and
+boot matched the build's `NETWORK.network_type()` into it, then matched it
+again into the genesis `NetworkId`. Canon now takes `NetworkType` directly:
+`canon::network_label` is the one spelling of each network, and
+`genesis::NetworkId` converts both ways with `NetworkType` (`From` one way,
+`TryFrom` the other, refusing regtest). Boot's `network()` and
+`genesis_network()` are gone. `zns-canon` depends on `zcash_protocol`. No
+value changes: the labels, the genesis byte and the published documents are
+the same, and the identity and genesis vectors pin them.
+
 ## Canon holds what verifiers recompute, and vector tests check it against the outside (#658)
 
 2026-12-03

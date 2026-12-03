@@ -4808,6 +4808,7 @@ dependencies = [
  "tracing",
  "ureq",
  "x25519-dalek",
+ "zcash_protocol",
  "zeroize",
  "zip32",
 ]

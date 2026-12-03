@@ -5,7 +5,7 @@ mod key;
 pub use key::{RegistryKeys, TreasuryKeys};
 
 use secrecy::{ExposeSecret, Secret};
-use zcash_protocol::consensus::{BlockHeight, NetworkType, Parameters as _};
+use zcash_protocol::consensus::{BlockHeight, Parameters as _};
 use zcash_protocol::TxId;
 use zip32::fingerprint::SeedFingerprint;
 
@@ -109,20 +109,9 @@ pub struct Boot {
     pub guest: GuestInfo,
 }
 
-/// The build's network: the custody manifest's `network` must be its label,
-/// and the identity document publishes it.
-fn network() -> zns_canon::Network {
-    use zns_canon::Network;
-    match NETWORK.network_type() {
-        NetworkType::Main => Network::Mainnet,
-        NetworkType::Test => Network::Testnet,
-        NetworkType::Regtest => Network::Regtest,
-    }
-}
-
 /// The build's network as the custody manifest and the logs name it.
 fn network_label() -> &'static str {
-    network().label()
+    zns_canon::network_label(NETWORK.network_type())
 }
 
 /// Ceremony adoption has closed. The live set may sit below standing
@@ -209,7 +198,8 @@ fn read_attestation_report(path: &std::path::Path) -> Vec<u8> {
 #[cfg(not(feature = "non-tee"))]
 fn write_genesis_statement(capsule_hash: [u8; 32], fingerprint: [u8; 32], anchor: &Anchor) {
     let record = zns_canon::genesis::GenesisRecord::new(
-        genesis_network(),
+        zns_canon::genesis::NetworkId::try_from(NETWORK.network_type())
+            .expect("regtest turns on non-tee, which compiles the genesis statement out"),
         fingerprint,
         capsule_hash,
         anchor,
@@ -226,18 +216,6 @@ fn write_genesis_statement(capsule_hash: [u8; 32], fingerprint: [u8; 32], anchor
         birthday = record.birthday,
         "boot: genesis attestation written"
     );
-}
-
-#[cfg(not(feature = "non-tee"))]
-fn genesis_network() -> zns_canon::genesis::NetworkId {
-    use zns_canon::genesis::NetworkId;
-    match NETWORK.network_type() {
-        NetworkType::Main => NetworkId::Mainnet,
-        NetworkType::Test => NetworkId::Testnet,
-        NetworkType::Regtest => {
-            unreachable!("regtest turns on non-tee, which compiles the genesis statement out")
-        }
-    }
 }
 
 /// Reads `keys/zns_custody_manifest.toml`. Missing, malformed, or a non-hex
@@ -530,7 +508,7 @@ impl Boot {
                 zns_canon::attestation::stored(attestation.as_bytes().to_vec(), &report_data)
                     .expect("FATAL: failed to verify TEE identity attestation report");
             let doc = zns_canon::identity::document(
-                network(),
+                NETWORK.network_type(),
                 &treasury_address,
                 &registry_ufvk,
                 zns_canon::identity::Mode::Hardware {
@@ -553,7 +531,7 @@ impl Boot {
         #[cfg(feature = "non-tee")]
         {
             let doc = zns_canon::identity::document(
-                network(),
+                NETWORK.network_type(),
                 &treasury_address,
                 &registry_ufvk,
                 zns_canon::identity::Mode::Dev,

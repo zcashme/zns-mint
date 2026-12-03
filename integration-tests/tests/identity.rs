@@ -3,8 +3,8 @@
 mod support;
 
 use serde::Deserialize;
+use zcash_protocol::consensus::NetworkType;
 use zns_canon::identity::{self, Mode};
-use zns_canon::Network;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,9 +50,9 @@ fn report_data() {
 fn document() {
     for v in support::load::<Vectors>("identity").document {
         let network = match v.network.as_str() {
-            "mainnet" => Network::Mainnet,
-            "testnet" => Network::Testnet,
-            "regtest" => Network::Regtest,
+            "mainnet" => NetworkType::Main,
+            "testnet" => NetworkType::Test,
+            "regtest" => NetworkType::Regtest,
             other => panic!("{}: no network {other}", v.name),
         };
         let report = v.report.map(|r| hex::decode(r).expect("report hex"));
