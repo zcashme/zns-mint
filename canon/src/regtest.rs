@@ -41,7 +41,7 @@ pub fn write_dev_keys(
          seed_fingerprint = \"{}\"\n\
          anchor_txid = \"{anchor_txid}\"\n\
          birthday = {birthday}\n",
-        crate::Network::Regtest.label(),
+        crate::network_label(zcash_protocol::consensus::NetworkType::Regtest),
         dev_seed_fingerprint(),
     );
     std::fs::write(dir.join(crate::custody::FILE), manifest)

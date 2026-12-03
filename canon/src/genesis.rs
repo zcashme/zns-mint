@@ -7,6 +7,7 @@
 
 use serde::Deserialize;
 use thiserror::Error;
+use zcash_protocol::consensus::NetworkType;
 
 use crate::attestation::REPORT_DATA_LEN;
 
@@ -26,11 +27,25 @@ pub enum NetworkId {
     Testnet = 2,
 }
 
-impl From<NetworkId> for crate::Network {
+impl From<NetworkId> for NetworkType {
     fn from(id: NetworkId) -> Self {
         match id {
-            NetworkId::Mainnet => Self::Mainnet,
-            NetworkId::Testnet => Self::Testnet,
+            NetworkId::Mainnet => Self::Main,
+            NetworkId::Testnet => Self::Test,
+        }
+    }
+}
+
+/// Regtest has no id: a regtest mint has no device, so it attests no
+/// genesis. The refused network is the error.
+impl TryFrom<NetworkType> for NetworkId {
+    type Error = NetworkType;
+
+    fn try_from(network: NetworkType) -> Result<Self, Self::Error> {
+        match network {
+            NetworkType::Main => Ok(Self::Mainnet),
+            NetworkType::Test => Ok(Self::Testnet),
+            NetworkType::Regtest => Err(network),
         }
     }
 }
@@ -95,7 +110,7 @@ pub fn genesis_report_data(record: &GenesisRecord) -> [u8; REPORT_DATA_LEN] {
 /// `zns_genesis_record.json`: the record in display form, with the
 /// attestation report that binds [`genesis_report_data`].
 pub fn document(record: &GenesisRecord, report: &[u8]) -> Vec<u8> {
-    let network = crate::Network::from(record.network).label();
+    let network = crate::network_label(record.network.into());
     serde_json::to_vec_pretty(&serde_json::json!({
         "version": record.version,
         "network": network,

@@ -37,14 +37,14 @@ type Network = zcash_protocol::consensus::MainNetwork;
 #[cfg(not(feature = "testnet"))]
 const NETWORK: Network = zcash_protocol::consensus::MAIN_NETWORK;
 #[cfg(not(feature = "testnet"))]
-const NETWORK_LABEL: &str = zns_canon::Network::Mainnet.label();
+const NETWORK_LABEL: &str = zns_canon::network_label(zcash_protocol::consensus::NetworkType::Main);
 
 #[cfg(feature = "testnet")]
 type Network = zcash_protocol::consensus::TestNetwork;
 #[cfg(feature = "testnet")]
 const NETWORK: Network = zcash_protocol::consensus::TEST_NETWORK;
 #[cfg(feature = "testnet")]
-const NETWORK_LABEL: &str = zns_canon::Network::Testnet.label();
+const NETWORK_LABEL: &str = zns_canon::network_label(zcash_protocol::consensus::NetworkType::Test);
 
 const POLL_INTERVAL: Duration = Duration::from_secs(10);
 
