@@ -3,7 +3,7 @@
   "document": [
     {
       "name": "mainnet",
-      "source": "Output of mint/src/boot.rs before these functions moved to zns-canon (mainnet, testnet and regtest builds). report_data: canon's genesis_report_data, which this PR does not change.",
+      "source": "Output of mint/src/boot.rs before these functions moved to zns-canon, in the mainnet and testnet builds (a regtest build never writes a genesis record: non-tee compiles it out). report_data: canon's genesis_report_data, which this PR does not change.",
       "manifest": "anchor_txid = \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"\nbirthday = 4408922\n",
       "network": "mainnet",
       "seed_fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
@@ -14,7 +14,7 @@
     },
     {
       "name": "testnet",
-      "source": "Output of mint/src/boot.rs before these functions moved to zns-canon (mainnet, testnet and regtest builds). report_data: canon's genesis_report_data, which this PR does not change.",
+      "source": "Output of mint/src/boot.rs before these functions moved to zns-canon, in the mainnet and testnet builds (a regtest build never writes a genesis record: non-tee compiles it out). report_data: canon's genesis_report_data, which this PR does not change.",
       "manifest": "anchor_txid = \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"\nbirthday = 4408922\n",
       "network": "testnet",
       "seed_fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
