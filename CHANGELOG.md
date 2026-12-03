@@ -36,8 +36,11 @@ verifier's file must hold both an accept case and a refuse case.
   step and its `alice`/`bob` codes, and the independent Python vector from
   seed to code through the mint's own key.
 - `attestation`: the real AMD Milan report and VCEK verify; a flipped bit,
-  a VLEK key, a masked signature and a Turin ASK are refused; the launch
-  check admits only policy `0x30000` at or above each SNP floor.
+  a VLEK key, a masked signature and a Turin ASK are refused, each for its
+  own reason; the launch check admits only policy `0x30000` at or above each
+  SNP floor. When no pinned ARK verifies the chain, the error now names both
+  links that can fail (ASK under the ARK, VCEK under the ASK) instead of only
+  the first.
 - `release`: the real zns-deployment v0.1.2 release verifies; the real
   `cli/cli` v2.96.0 release is refused for its source repository.
 The five data files come back byte for byte from before the unit tests were

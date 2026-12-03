@@ -17,7 +17,8 @@
         "mask": 128
       },
       "ask": "milan",
-      "expect": "refuse"
+      "expect": "refuse",
+      "error": "VCEK signature verification failed"
     },
     {
       "name": "VLEK signing key",
@@ -37,9 +38,10 @@
     },
     {
       "name": "ASK of another generation",
-      "source": "The genuine report under AMD's pinned Turin ASK.",
+      "source": "AMD's pinned Turin ASK: genuine, and signed by the Turin ARK, but it did not sign this Milan VCEK.",
       "ask": "turin",
-      "expect": "refuse"
+      "expect": "refuse",
+      "error": "no pinned AMD ARK (Milan, Genoa, or Turin) verifies the chain"
     }
   ],
   "launch": [
