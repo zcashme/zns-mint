@@ -60,6 +60,10 @@ jobs:
 
       - name: Cache cargo registry and target
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            integration-tests -> target
 
       - name: clippy (default)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
