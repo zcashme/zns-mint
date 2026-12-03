@@ -109,9 +109,10 @@ pub struct Boot {
     pub guest: GuestInfo,
 }
 
-/// The build's network, as the published identity document names it.
-fn network() -> zns_canon::identity::Network {
-    use zns_canon::identity::Network;
+/// The build's network: the custody manifest's `network` must be its label,
+/// and the identity document publishes it.
+fn network() -> zns_canon::Network {
+    use zns_canon::Network;
     match NETWORK.network_type() {
         NetworkType::Main => Network::Mainnet,
         NetworkType::Test => Network::Testnet,

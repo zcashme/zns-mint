@@ -30,6 +30,26 @@ pub mod upgrade;
 
 use blake2b_simd::Params as Blake2bParams;
 
+/// The network a mint, its ceremony and its custody manifest belong to. The
+/// one spelling of each network: the custody manifest's `network` field and
+/// the published identity and genesis documents all write [`Network::label`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Network {
+    Mainnet,
+    Testnet,
+    Regtest,
+}
+
+impl Network {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Mainnet => "mainnet",
+            Self::Testnet => "testnet",
+            Self::Regtest => "regtest",
+        }
+    }
+}
+
 /// BLAKE2b truncated to `N` bytes — the one hashing primitive in this
 /// crate. Domain separation stays at the call sites that define layouts.
 pub(crate) fn blake2b<const N: usize>(input: &[u8]) -> [u8; N] {

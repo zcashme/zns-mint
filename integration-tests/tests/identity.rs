@@ -3,7 +3,8 @@
 mod support;
 
 use serde::Deserialize;
-use zns_canon::identity::{self, Mode, Network};
+use zns_canon::identity::{self, Mode};
+use zns_canon::Network;
 
 #[derive(Deserialize)]
 struct Vectors {

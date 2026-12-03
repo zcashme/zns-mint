@@ -26,6 +26,15 @@ pub enum NetworkId {
     Testnet = 2,
 }
 
+impl From<NetworkId> for crate::Network {
+    fn from(id: NetworkId) -> Self {
+        match id {
+            NetworkId::Mainnet => Self::Mainnet,
+            NetworkId::Testnet => Self::Testnet,
+        }
+    }
+}
+
 /// The genesis facts a later guest must recognize before it adopts the seed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GenesisRecord {
@@ -86,10 +95,7 @@ pub fn genesis_report_data(record: &GenesisRecord) -> [u8; REPORT_DATA_LEN] {
 /// `zns_genesis_record.json`: the record in display form, with the
 /// attestation report that binds [`genesis_report_data`].
 pub fn document(record: &GenesisRecord, report: &[u8]) -> Vec<u8> {
-    let network = match record.network {
-        NetworkId::Mainnet => "mainnet",
-        NetworkId::Testnet => "testnet",
-    };
+    let network = crate::Network::from(record.network).label();
     serde_json::to_vec_pretty(&serde_json::json!({
         "version": record.version,
         "network": network,

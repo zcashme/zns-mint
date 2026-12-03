@@ -4,29 +4,13 @@
 //! An external verifier recomputes [`report_data`] from the published
 //! strings and checks it against the report inside [`document`].
 
+use crate::Network;
+
 /// The 64-byte attestation `report_data`: BLAKE2b-512 of
 /// `treasury_ua || "||" || registry_ufvk`.
 pub fn report_data(treasury_ua: &str, registry_ufvk: &str) -> [u8; 64] {
     let input = [treasury_ua.as_bytes(), b"||", registry_ufvk.as_bytes()].concat();
     crate::blake2b::<64>(&input)
-}
-
-/// The network a mint serves, as its published documents name it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Network {
-    Mainnet,
-    Testnet,
-    Regtest,
-}
-
-impl Network {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Mainnet => "mainnet",
-            Self::Testnet => "testnet",
-            Self::Regtest => "regtest",
-        }
-    }
 }
 
 /// How the mint vouches for its identity.

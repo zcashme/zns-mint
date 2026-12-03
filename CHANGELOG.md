@@ -11,10 +11,14 @@ the code it replaces wrote, and a vector pins that output.
 - `canon::identity::report_data` and `canon::identity::document`: the
   identity commitment and `zns_mint_identity.json`, from private
   hardware-only functions in `boot.rs`. The document takes a typed
-  `identity::Network` and an explicit `identity::Mode` (`Hardware { report }`
+  `canon::Network` and an explicit `identity::Mode` (`Hardware { report }`
   or `Dev`), so a caller cannot publish a misspelled network or the wrong
-  mode by passing a string or an absent report. Boot derives the network
-  once, and the custody label reads it too.
+  mode by passing a string or an absent report.
+- `canon::Network`: the one spelling of each network (`mainnet`, `testnet`,
+  `regtest`). zns-keygen and the regtest dev keys write it into the custody
+  manifest, boot checks the manifest against it, and the identity and
+  genesis documents publish it. Before, keygen, the dev keys, boot and the
+  genesis document each spelled it themselves. The strings do not change.
 - `canon::genesis::document` and `GenesisRecord::new`:
   `zns_genesis_record.json` and the record it publishes, both from private
   hardware-only functions in `boot.rs`. The network label comes from the
