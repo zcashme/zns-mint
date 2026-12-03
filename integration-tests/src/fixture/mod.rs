@@ -48,13 +48,15 @@ use crate::Zebrad;
 
 mod phases;
 mod stack;
+mod treasury;
 mod user;
 mod verify;
 
 pub use phases::{claim, release, update};
 pub use stack::Stack;
+pub(crate) use treasury::{treasury_payouts_to, Payout};
 pub use user::User;
-pub(crate) use verify::{wait_for_verified_name_note, VerifiedNameNote};
+pub(crate) use verify::{verified_name_notes, wait_for_verified_name_note, VerifiedNameNote};
 
 /// The mainnet ceremony made 40 anchors. This is its own literal, not the
 /// mint's `ANCHOR_POOL_SIZE`, so a change to that constant fails boot here
