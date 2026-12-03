@@ -1,0 +1,124 @@
+{
+  "contract": "The SEV-SNP verifier: a genuine Milan report must verify and every altered one must be refused; the launch check admits only the pinned policy on firmware at or above each product's SNP floor.",
+  "report": "report_milan.hex",
+  "vcek": "vcek_milan.der",
+  "signature": [
+    {
+      "name": "genuine",
+      "source": "A real AMD Milan SEV-SNP report and the VCEK that signed it.",
+      "ask": "milan",
+      "expect": "accept"
+    },
+    {
+      "name": "flipped report bit",
+      "source": "The genuine report with bit 7 of byte 21 flipped.",
+      "flip": {
+        "byte": 21,
+        "mask": 128
+      },
+      "ask": "milan",
+      "expect": "refuse"
+    },
+    {
+      "name": "VLEK signing key",
+      "source": "The genuine report claiming a VLEK signer (key_info bit 2).",
+      "key_info": 4,
+      "ask": "milan",
+      "expect": "refuse",
+      "error": "VCEK"
+    },
+    {
+      "name": "masked signature",
+      "source": "The genuine report claiming a masked chip key (key_info bit 1).",
+      "key_info": 2,
+      "ask": "milan",
+      "expect": "refuse",
+      "error": "masked"
+    },
+    {
+      "name": "ASK of another generation",
+      "source": "The genuine report under AMD's pinned Turin ASK.",
+      "ask": "turin",
+      "expect": "refuse"
+    }
+  ],
+  "launch": [
+    {
+      "name": "pinned policy, Siena at the floor",
+      "source": "AMD SNP ABI: policy 0x30000 allows SMT and forbids debug and a migration agent; 0x1c is the floor zns-canon pins for Genoa.",
+      "policy": "0x30000",
+      "family": "0x19",
+      "model": "0xa0",
+      "snp": "0x1c",
+      "expect": "accept"
+    },
+    {
+      "name": "pinned policy, Milan at the floor",
+      "source": "The SNP firmware floor zns-canon pins for Milan.",
+      "policy": "0x30000",
+      "family": "0x19",
+      "model": "0x01",
+      "snp": "0x1d",
+      "expect": "accept"
+    },
+    {
+      "name": "pinned policy, Turin at the floor",
+      "source": "The SNP firmware floor zns-canon pins for Turin.",
+      "policy": "0x30000",
+      "family": "0x1a",
+      "model": "0x00",
+      "snp": "0x05",
+      "expect": "accept"
+    },
+    {
+      "name": "debug launch",
+      "source": "AMD SNP ABI: policy bit 19 lets the host debug the guest.",
+      "policy": "0xb0000",
+      "family": "0x19",
+      "model": "0xa0",
+      "snp": "0x1c",
+      "expect": "refuse",
+      "error": "guest policy is 0xb0000"
+    },
+    {
+      "name": "migration agent launch",
+      "source": "AMD SNP ABI: policy bit 18 allows a migration agent.",
+      "policy": "0x70000",
+      "family": "0x19",
+      "model": "0xa0",
+      "snp": "0x1c",
+      "expect": "refuse",
+      "error": "guest policy is 0x70000"
+    },
+    {
+      "name": "Siena below the floor",
+      "source": "EPYC 8024P (Siena) is in the Genoa key hierarchy.",
+      "policy": "0x30000",
+      "family": "0x19",
+      "model": "0xa0",
+      "snp": "0x1b",
+      "expect": "refuse",
+      "error": "below the Genoa minimum 0x1c"
+    },
+    {
+      "name": "Milan below the floor",
+      "source": "The SNP firmware floor zns-canon pins for Milan.",
+      "policy": "0x30000",
+      "family": "0x19",
+      "model": "0x01",
+      "snp": "0x1c",
+      "expect": "refuse",
+      "error": "below the Milan minimum 0x1d"
+    },
+    {
+      "name": "Turin below the floor",
+      "source": "The SNP firmware floor zns-canon pins for Turin.",
+      "policy": "0x30000",
+      "family": "0x1a",
+      "model": "0x00",
+      "snp": "0x04",
+      "expect": "refuse",
+      "error": "below the Turin minimum 0x5"
+    }
+  ]
+}

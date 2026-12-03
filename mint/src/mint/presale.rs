@@ -6,7 +6,6 @@ use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use hmac::{Hmac, KeyInit, Mac};
 use http_body_util::{BodyExt, Empty, Limited};
 use hyper::body::Bytes;
 use hyper::header::CONTENT_RANGE;
@@ -15,7 +14,6 @@ use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::client::legacy::{connect::HttpConnector, Client};
 use hyper_util::rt::{TokioExecutor, TokioTimer};
 use serde::{Deserialize, Deserializer};
-use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 use time::format_description::well_known::Rfc3339;
@@ -45,7 +43,6 @@ const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) type HttpsClient = Client<hyper_rustls::HttpsConnector<HttpConnector>, Empty<Bytes>>;
-type HmacSha256 = Hmac<Sha256>;
 
 /// The one client every read goes through, built at boot.
 pub(crate) fn https_client() -> HttpsClient {
@@ -361,15 +358,9 @@ impl AccessCodeDerivationKey {
         Self(purpose_key(seed))
     }
 
-    /// The six-digit code `name` must present:
-    /// `u32_be(HMAC-SHA256(key, name)[0..4]) mod 1_000_000`.
+    /// The six-digit code `name` must present: [`zns_canon::access_code::code`].
     pub fn derive(&self, name: &Name) -> AccessCode {
-        let mut mac = HmacSha256::new_from_slice(self.0.as_ref())
-            .expect("HMAC-SHA256 accepts any key length");
-        mac.update(name.as_str().as_bytes());
-        let digest = mac.finalize().into_bytes();
-        let n = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]);
-        AccessCode(n % 1_000_000)
+        AccessCode(zns_canon::access_code::code(&self.0, name.as_str()))
     }
 
     /// Does `offered` match the code for `name`? Missing never

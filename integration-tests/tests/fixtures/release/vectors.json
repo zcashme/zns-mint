@@ -1,0 +1,25 @@
+{
+  "contract": "Release provenance: a migration trusts only a release that the zns-deployment release workflow signed. A real one must verify, and a real one from another org must be refused even though its signature is valid.",
+  "release": [
+    {
+      "name": "zns-deployment v0.1.2",
+      "source": "The real v0.1.2 release: its SNP measurement file and the bundle `gh attestation download` wrote.",
+      "asset": "zns-deployment-v0.1.2.txt",
+      "bundle": "zns-deployment-v0.1.2.bundle.jsonl",
+      "tag": "v0.1.2",
+      "digest": "fd97164c2798585f391edf4a6445cedceb37b0cec7f1af0136f7846b52ca1e0a",
+      "expect": "accept"
+    },
+    {
+      "name": "cli/cli v2.96.0",
+      "source": "Real SLSA provenance from github.com/cli/cli, offered as if it came from zcashme/cli.",
+      "repository": "cli",
+      "workflow": ".github/workflows/deployment.yml",
+      "bundle": "cli-v2.96.0.bundle.json",
+      "tag": "v2.96.0",
+      "digest": "83d5c2ccad5498f58bf6368acb1ab32588cf43ab3a4b1c301bf36328b1c8bd60",
+      "expect": "refuse",
+      "error": "source repository mismatch"
+    }
+  ]
+}

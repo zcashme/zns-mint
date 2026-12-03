@@ -1,0 +1,46 @@
+{
+  "contract": "Access codes: the mint and the issuer's tool must derive the same six digits for a name.",
+  "seed_scalar": [
+    {
+      "name": "keygen",
+      "source": "zns-keygen pins this vector; a mismatch means the repos diverged.",
+      "seed": "1111111111111111111111111111111111111111111111111111111111111111",
+      "scalar": "cf5784abd38e10d8de32aa90525d15f4f55384dfa5e107e3f1cc265fc372509e",
+      "public": "2a6582c9964d8908f1557412e8b8edd27e94d25126f235c84fbf01b1a8879425"
+    }
+  ],
+  "purpose": [
+    {
+      "name": "spec",
+      "source": "The access-code spec's reference vector: shared secret 00..1f.",
+      "shared": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "purpose": "21086425a6d9ae0eff127a22b8e98bcfb9d1efc94c50eaa1737820de26ffdd8f"
+    }
+  ],
+  "code": [
+    {
+      "name": "spec alice",
+      "source": "The access-code spec's reference vector.",
+      "purpose_key": "21086425a6d9ae0eff127a22b8e98bcfb9d1efc94c50eaa1737820de26ffdd8f",
+      "label": "alice",
+      "code": "575692"
+    },
+    {
+      "name": "spec bob",
+      "source": "The access-code spec's reference vector.",
+      "purpose_key": "21086425a6d9ae0eff127a22b8e98bcfb9d1efc94c50eaa1737820de26ffdd8f",
+      "label": "bob",
+      "code": "577225"
+    }
+  ],
+  "seed_to_code": [
+    {
+      "name": "issuer",
+      "source": "Generated independently in Python: HMAC-SHA256 seed scalar, X25519 against the issuer public key, purpose step, then the code.",
+      "seed": "2222222222222222222222222222222222222222222222222222222222222222",
+      "purpose_key": "782bb536c0a826f28c3732272eb7d0e9fa30a455d338949497bdae72162f485e",
+      "label": "alice",
+      "code": "844038"
+    }
+  ]
+}

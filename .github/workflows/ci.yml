@@ -73,6 +73,10 @@ jobs:
       - name: docs
         run: cargo doc --locked --workspace --no-deps
 
+      - name: clippy (integration-tests)
+        working-directory: integration-tests
+        run: cargo clippy --locked --all-targets -- -D warnings
+
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -85,6 +89,10 @@ jobs:
 
       - name: Cache cargo registry and target
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            integration-tests -> target
 
       - name: test (default)
         run: cargo test --locked --workspace
@@ -97,3 +105,9 @@ jobs:
 
       - name: test (keygen testnet)
         run: cargo test --locked -p zns-keygen --features testnet
+
+      # The vector tests: no chain, seconds to run. happy_path and reorg
+      # need zebrad and zallet and run in Daily.
+      - name: test (integration-tests vectors)
+        working-directory: integration-tests
+        run: cargo test --locked --test canon_vectors --test identity --test genesis --test access_code --test attestation --test release

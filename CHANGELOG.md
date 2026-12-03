@@ -1,5 +1,49 @@
 # Changelog
 
+## Canon holds what verifiers recompute, and vector tests check it against the outside
+
+2026-12-03
+
+Four facts an outside verifier recomputes move into `zns-canon` as public,
+ungated code. Their bytes do not change: each new function reproduces what
+the code it replaces wrote, and a vector pins that output.
+
+- `canon::identity::report_data` and `canon::identity::document`: the
+  identity commitment and `zns_mint_identity.json`, from private
+  hardware-only functions in `boot.rs`. The dev document is the same
+  function with no report.
+- `canon::genesis::document`: `zns_genesis_record.json`, from `boot.rs`.
+  The network label comes from the record's own `NetworkId`.
+- `canon::access_code::code`: the six digits for a name, from the mint's
+  `AccessCodeDerivationKey::derive`, which now calls it. `zns-mint` drops
+  its `hmac` and `sha2` dependencies.
+- `canon::upgrade::{DEPLOYMENT_REPOSITORY, DEPLOYMENT_WORKFLOW}` and
+  `ZcashmeRelease::deployment`: the release a migration trusts, from
+  constants in `zns-migrate`.
+
+Six vector tests in `integration-tests/tests/` check them, and the verifiers
+canon already held, against something from outside the code. CI runs them
+on every pull request, and clippy now covers `integration-tests`. Each
+contract keeps its cases in `tests/fixtures/<contract>/vectors.json`, and a
+verifier's file must hold both an accept case and a refuse case.
+
+- `identity`, `genesis`: the documents boot wrote before the move.
+- `access_code`: zns-keygen's scalar and public key, the spec's purpose
+  step and its `alice`/`bob` codes, and the independent Python vector from
+  seed to code through the mint's own key.
+- `attestation`: the real AMD Milan report and VCEK verify; a flipped bit,
+  a VLEK key, a masked signature and a Turin ASK are refused; the launch
+  check admits only policy `0x30000` at or above each SNP floor.
+- `release`: the real zns-deployment v0.1.2 release verifies; the real
+  `cli/cli` v2.96.0 release is refused for its source repository.
+- `canon_vectors`: the generator and drift check for
+  `canon-vectors-v1.json`, which moves from `mint/tests/fixtures/` to
+  `integration-tests/tests/fixtures/` unchanged. It now regenerates only on
+  `CANON_VECTORS_REGEN=1` and compares the file byte for byte.
+
+The five data files come back byte for byte from before the unit tests were
+deleted. `mint/tests/` is gone.
+
 ## The build's network lives at the library root, and everything else reads it (#654)
 
 2026-12-03

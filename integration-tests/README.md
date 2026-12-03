@@ -26,6 +26,30 @@ both:
 - `tests/happy_path.rs`: claim → update → release.
 - `tests/reorg.rs`: the mint's queues across live reorgs.
 
+## Vector tests
+
+The vector tests need no chain; CI runs them on every pull request. Each
+checks `zns-canon` (and the mint, where it calls canon) against something
+from outside the code. A contract keeps its cases in
+`tests/fixtures/<contract>/vectors.json`, next to the artefacts they name,
+and every case says where it came from.
+
+- `tests/identity.rs`: the identity commitment and `zns_mint_identity.json`.
+- `tests/genesis.rs`: `zns_genesis_record.json`.
+- `tests/access_code.rs`: the vectors zns-keygen, the issuer's tool and the
+  spec pin, from the seed to the six digits.
+- `tests/attestation.rs`: a real AMD Milan report and VCEK, altered copies,
+  and the launch policy and SNP floors.
+- `tests/release.rs`: the real zns-deployment v0.1.2 release, and a real
+  release from another org that must be refused.
+- `tests/canon_vectors.rs`: the anchor-lineage vectors the resolver replays,
+  generated from the Registry. `CANON_VECTORS_REGEN=1` rewrites
+  `tests/fixtures/canon-vectors-v1.json`; otherwise any drift fails.
+
+A verifier's vectors must hold an accept case and a refuse case
+(`support::require_both_sides`): a check that refuses everything would pass
+every refuse case.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

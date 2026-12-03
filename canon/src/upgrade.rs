@@ -82,6 +82,25 @@ pub struct ZcashmeRelease<'a> {
     pub bundle: &'a [u8],
 }
 
+/// The repository inside [`ZCASHME_ORG`] whose release workflow attests
+/// upgrade documents.
+pub const DEPLOYMENT_REPOSITORY: &str = "zns-deployment";
+
+/// The workflow in [`DEPLOYMENT_REPOSITORY`] that signs its releases.
+pub const DEPLOYMENT_WORKFLOW: &str = ".github/workflows/release.yml";
+
+impl<'a> ZcashmeRelease<'a> {
+    /// A release of [`DEPLOYMENT_REPOSITORY`], signed by
+    /// [`DEPLOYMENT_WORKFLOW`]: the only release a migration trusts.
+    pub fn deployment(bundle: &'a [u8]) -> Self {
+        Self {
+            repository: DEPLOYMENT_REPOSITORY,
+            workflow: DEPLOYMENT_WORKFLOW,
+            bundle,
+        }
+    }
+}
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum UpgradeError {
     #[error("repository must be a name inside the zcashme org")]

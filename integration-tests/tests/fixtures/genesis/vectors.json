@@ -1,0 +1,33 @@
+{
+  "contract": "zns_genesis_record.json: the genesis record in display form, with the report that binds it. anchor_txid is not a palindrome, so a swap between display and internal byte order shows.",
+  "document": [
+    {
+      "name": "mainnet",
+      "source": "Output of mint/src/boot.rs before these functions moved to zns-canon (mainnet, testnet and regtest builds).",
+      "record": {
+        "version": 1,
+        "seed_fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+        "capsule_hash": "2222222222222222222222222222222222222222222222222222222222222222",
+        "anchor_txid": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "birthday": 4408922,
+        "network": "mainnet"
+      },
+      "report": "07070707",
+      "document": "{\n  \"anchor_txid\": \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\",\n  \"birthday\": 4408922,\n  \"capsule_hash\": \"2222222222222222222222222222222222222222222222222222222222222222\",\n  \"network\": \"mainnet\",\n  \"report\": \"07070707\",\n  \"seed_fingerprint\": \"1111111111111111111111111111111111111111111111111111111111111111\",\n  \"version\": 1\n}"
+    },
+    {
+      "name": "testnet",
+      "source": "Output of mint/src/boot.rs before these functions moved to zns-canon (mainnet, testnet and regtest builds).",
+      "record": {
+        "version": 1,
+        "seed_fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+        "capsule_hash": "2222222222222222222222222222222222222222222222222222222222222222",
+        "anchor_txid": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "birthday": 4408922,
+        "network": "testnet"
+      },
+      "report": "07070707",
+      "document": "{\n  \"anchor_txid\": \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\",\n  \"birthday\": 4408922,\n  \"capsule_hash\": \"2222222222222222222222222222222222222222222222222222222222222222\",\n  \"network\": \"testnet\",\n  \"report\": \"07070707\",\n  \"seed_fingerprint\": \"1111111111111111111111111111111111111111111111111111111111111111\",\n  \"version\": 1\n}"
+    }
+  ]
+}

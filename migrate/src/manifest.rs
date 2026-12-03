@@ -4,7 +4,7 @@
 //! [`zns_canon::upgrade::canonical_encoding`] of those same fields. Both
 //! sides call [`authorize`] on that document and its Sigstore bundle before
 //! a sealing key is derived. The attestation must come from
-//! [`ATTESTATION_REPOSITORY`] workflow [`ATTESTATION_WORKFLOW`].
+//! [`ZcashmeRelease::deployment`].
 
 use std::fs::{self, File};
 use std::io::Read;
@@ -14,10 +14,6 @@ use serde::Deserialize;
 use zns_canon::upgrade::{self, UpgradeManifest, ZcashmeRelease};
 
 use crate::error::MigrateError;
-
-pub const ATTESTATION_REPOSITORY: &str = "zns-deployment";
-
-pub const ATTESTATION_WORKFLOW: &str = ".github/workflows/release.yml";
 
 const MANIFEST_VERSION: u32 = 1;
 const MAX_BYTES: u64 = 64 * 1024;
@@ -122,12 +118,7 @@ pub fn authorize(
 ) -> Result<(), MigrateError> {
     let document = read_regular(document, MAX_BYTES)?;
     let bundle = read_regular(bundle, MAX_BUNDLE_BYTES)?;
-    let release = ZcashmeRelease {
-        repository: ATTESTATION_REPOSITORY,
-        workflow: ATTESTATION_WORKFLOW,
-        bundle: &bundle,
-    };
-    upgrade::authorize_manifest(manifest, &document, &release)?;
+    upgrade::authorize_manifest(manifest, &document, &ZcashmeRelease::deployment(&bundle))?;
     Ok(())
 }
 

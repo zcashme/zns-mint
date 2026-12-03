@@ -63,6 +63,26 @@ pub fn genesis_report_data(record: &GenesisRecord) -> [u8; REPORT_DATA_LEN] {
     crate::blake2b::<REPORT_DATA_LEN>(&input)
 }
 
+/// `zns_genesis_record.json`: the record in display form, with the
+/// attestation report that binds [`genesis_report_data`].
+pub fn document(record: &GenesisRecord, report: &[u8]) -> Vec<u8> {
+    let network = match record.network {
+        NetworkId::Mainnet => "mainnet",
+        NetworkId::Testnet => "testnet",
+    };
+    serde_json::to_vec_pretty(&serde_json::json!({
+        "version": record.version,
+        "network": network,
+        "seed_fingerprint": hex::encode(record.seed_fingerprint),
+        "capsule_hash": hex::encode(record.capsule_hash),
+        // Display order, as the record holds it.
+        "anchor_txid": hex::encode(record.anchor_txid),
+        "birthday": record.birthday,
+        "report": hex::encode(report),
+    }))
+    .expect("a JSON object of strings and numbers serializes")
+}
+
 fn write_bytes(out: &mut [u8], offset: &mut usize, bytes: &[u8]) {
     let end = *offset + bytes.len();
     out[*offset..end].copy_from_slice(bytes);

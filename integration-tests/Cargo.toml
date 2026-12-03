@@ -48,6 +48,9 @@ zcash_primitives = { git = "https://github.com/zcashme/zns-zcash_primitives.git"
 # Debug Halo2 is too slow for a 42-action Ironwood bundle.
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+# The vector tests build reports and keys with canon's own versions.
+sev = { version = "8.0.0", default-features = false, features = ["snp", "crypto_nossl"] }
+x25519-dalek = { version = "3", features = ["static_secrets", "zeroize"] }
 
 [profile.dev.package.orchard]
 opt-level = 3
