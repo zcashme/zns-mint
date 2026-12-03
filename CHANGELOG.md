@@ -1,5 +1,20 @@
 # Changelog
 
+## The build's network lives at the library root, and everything else reads it (#654)
+
+2026-12-03
+
+`Network` and `NETWORK` move from `boot.rs` to `lib.rs`, beside the
+guard that allows one network per build. Modules import them from the
+crate root (`crate::NETWORK`, `zns_mint::NETWORK`) instead of reaching
+up into `boot`, so `mint` and `zcash` no longer import anything from
+`boot`. The custody label and the genesis `NetworkId` are read from
+`NETWORK.network_type()` instead of switching on the feature flags
+again; the genesis switch names its regtest case, which `non-tee` keeps
+from compiling. No value changes: the label, the genesis byte and the
+consensus parameters are the same in the mainnet, testnet and regtest
+builds.
+
 ## An echo refund goes to the controller the code was sent to (#652)
 
 2026-12-01

@@ -9,7 +9,7 @@ use zcash_primitives::block::{Block, BlockHash};
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::constants::MAX_BLOCK_BYTES;
 
-use crate::boot::NETWORK;
+use crate::NETWORK;
 use zebra_indexer_proto::lightwalletd::{BlockId, ChainSpec, TreeState};
 use zebra_indexer_proto::{
     BlockAndHash, BlockHashAndHeight, BlockRequest, Empty, HashOrHeight, LightwalletdClient,

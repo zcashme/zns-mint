@@ -16,7 +16,7 @@ use zcash_client_backend::data_api::WalletRead as _;
 use zcash_protocol::consensus::BranchId;
 use zcash_protocol::value::Zatoshis;
 
-use zns_mint::boot::{Boot, NETWORK};
+use zns_mint::boot::Boot;
 use zns_mint::mint::note::assemble;
 use zns_mint::mint::presale;
 use zns_mint::mint::pricing::{fetch_round, Oracle};
@@ -28,6 +28,7 @@ use zns_mint::mint::{
     REGISTRY_ACCOUNT, TREASURY_ACCOUNT,
 };
 use zns_mint::zcash::{MempoolChangeKind, TipSession, TransportError};
+use zns_mint::NETWORK;
 
 #[tokio::main]
 async fn main() {

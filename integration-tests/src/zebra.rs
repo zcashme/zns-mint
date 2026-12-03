@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
-use zns_mint::boot::NETWORK;
+use zns_mint::NETWORK;
 
 use crate::binaries::zebrad_bin;
 use crate::child::ChildProcess;
@@ -301,7 +301,7 @@ pub(crate) fn pick_port() -> Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
-/// The activation heights are the mint's, from `zns_mint::boot::NETWORK`.
+/// The activation heights are the mint's, from `zns_mint::NETWORK`.
 pub(crate) fn zebrad_toml(
     net_port: u16,
     rpc_port: u16,
