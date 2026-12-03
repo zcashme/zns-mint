@@ -37,11 +37,12 @@ the code it replaces wrote, and a vector pins that output.
 Five vector tests in `integration-tests/tests/` check them, and the verifiers
 canon already held, against something from outside the code. CI runs them
 on every pull request, and clippy now covers `integration-tests`. Each
-contract keeps its cases in `tests/fixtures/<contract>/vectors.json`. A
-verifier's file must hold both an accept case and a refuse case, and every
-refuse case must name its reason, or the file does not load. An empty list
-of cases does not load either, and neither does a blank reason, which would
-match any message; the reasons pin each verifier's full message.
+contract keeps its cases in `tests/fixtures/<contract>/vectors.json`, read
+strictly, so a mistake fails at load instead of quietly checking less. A
+verifier's file must hold both an accept case and a refuse case, and a refuse
+case is `"expect": {"refuse": "<message>"}`, pinning the verifier's full
+message; a blank one does not load. An empty list of cases, a key the test
+does not know, and a case without a `source` do not load either.
 
 - `identity`: the documents boot wrote before the move.
 - `genesis`: from the custody manifest's anchor text, through

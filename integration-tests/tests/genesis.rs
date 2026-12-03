@@ -6,15 +6,21 @@ use serde::Deserialize;
 use zns_canon::genesis::{self, genesis_report_data, Anchor, GenesisRecord, NetworkId};
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Vectors {
+    /// What the file pins; read by people, not by the test.
+    #[allow(dead_code)]
+    contract: String,
     document: support::Cases<Document>,
 }
 
 /// One finished ceremony, from the custody manifest's anchor to what boot
 /// publishes and attests.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Document {
     name: String,
+    source: String,
     manifest: String,
     network: String,
     seed_fingerprint: String,
@@ -43,16 +49,18 @@ fn document() {
         assert_eq!(
             hex::encode(genesis_report_data(&record)),
             v.report_data,
-            "{}: report_data",
-            v.name
+            "{} ({}): report_data",
+            v.name,
+            v.source
         );
         let report = hex::decode(&v.report).expect("report hex");
         let got = genesis::document(&record, &report);
         assert_eq!(
             String::from_utf8(got).expect("utf-8"),
             v.document,
-            "{}",
-            v.name
+            "{} ({})",
+            v.name,
+            v.source
         );
     }
 }

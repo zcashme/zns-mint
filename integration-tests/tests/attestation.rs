@@ -12,7 +12,11 @@ use zns_canon::attestation::{require_launch, verify_vcek_report};
 const CONTRACT: &str = "attestation";
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Vectors {
+    /// What the file pins; read by people, not by the test.
+    #[allow(dead_code)]
+    contract: String,
     report: String,
     vcek: String,
     signature: support::Cases<Signature>,
@@ -20,29 +24,32 @@ struct Vectors {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Signature {
     name: String,
+    source: String,
     ask: String,
     flip: Option<Flip>,
     key_info: Option<u32>,
-    #[serde(flatten)]
     expect: Expect,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Flip {
     byte: usize,
     mask: u8,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Launch {
     name: String,
+    source: String,
     policy: String,
     family: String,
     model: String,
     snp: String,
-    #[serde(flatten)]
     expect: Expect,
 }
 
@@ -79,7 +86,7 @@ fn signature() {
             report.key_info = KeyInfo::from(bits);
         }
         let result = verify_vcek_report(&report, &ask(&case.ask), &vcek);
-        support::verdict(&case.name, &case.expect, result);
+        support::verdict(&case.name, &case.source, &case.expect, result);
     }
 }
 
@@ -95,6 +102,6 @@ fn launch() {
         report.cpuid_mod_id = Some(number(&case.model) as u8);
         report.reported_tcb.snp = number(&case.snp) as u8;
         let result = require_launch(&report);
-        support::verdict(&case.name, &case.expect, result);
+        support::verdict(&case.name, &case.source, &case.expect, result);
     }
 }

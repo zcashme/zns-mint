@@ -47,12 +47,19 @@ and every case says where it came from.
 
 A verifier's vectors must hold an accept case and a refuse case
 (`support::require_both_sides`): a check that refuses everything would pass
-every refuse case. A refuse case must name the `error` it is refused for
-(`support::Expect::Refuse`); a case without one does not load, so a refusal
-for some other reason cannot pass it. An empty list of cases does not load
-either (`support::Cases`), so a contract cannot pass by checking nothing. A
-blank `error` does not load (`support::Reason`), since every message contains
-the empty string; reasons pin the verifier's full message.
+every refuse case. A case says `"expect": "accept"` or
+`"expect": {"refuse": "<message>"}` (`support::Expect`), so a refusal always
+names the message it must be refused with, and a refusal for some other
+reason fails. Reasons pin the verifier's full message; a blank one does not
+load (`support::Reason`), since every message contains the empty string.
+
+Every file is read strictly, so a mistake in it fails at load instead of
+quietly checking less:
+
+- An empty list of cases does not load (`support::Cases`).
+- A key the test does not know does not load (`deny_unknown_fields`): a
+  misspelled optional key would otherwise drop the check it switches on.
+- Every case needs a `source`, which failures print.
 
 ## License
 

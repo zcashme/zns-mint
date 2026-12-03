@@ -9,7 +9,11 @@ use zns_mint::mint::presale::{AccessCode, AccessCodeDerivationKey};
 use zns_mint::mint::Name;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Vectors {
+    /// What the file pins; read by people, not by the test.
+    #[allow(dead_code)]
+    contract: String,
     seed_scalar: support::Cases<SeedScalar>,
     purpose: support::Cases<Purpose>,
     code: support::Cases<Code>,
@@ -18,31 +22,39 @@ struct Vectors {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SeedScalar {
     name: String,
+    source: String,
     seed: String,
     scalar: String,
     public: String,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Purpose {
     name: String,
+    source: String,
     shared: String,
     purpose: String,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Code {
     name: String,
+    source: String,
     purpose_key: String,
     label: String,
     code: String,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SeedToCode {
     name: String,
+    source: String,
     seed: String,
     purpose_key: String,
     label: String,
@@ -52,8 +64,10 @@ struct SeedToCode {
 /// What the mint's gate decides for a protected name: `offered` is the
 /// code the claim names, or `None` when it names none.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Accepts {
     name: String,
+    source: String,
     seed: String,
     label: String,
     offered: Option<String>,
@@ -68,9 +82,15 @@ fn six_digits(n: u32) -> String {
 fn seed_scalar_and_public_key() {
     for v in support::load::<Vectors>("access_code").seed_scalar {
         let scalar = seed_scalar(&support::hex32(&v.seed));
-        assert_eq!(hex::encode(*scalar), v.scalar, "{}", v.name);
+        assert_eq!(hex::encode(*scalar), v.scalar, "{} ({})", v.name, v.source);
         let public = PublicKey::from(&StaticSecret::from(*scalar));
-        assert_eq!(hex::encode(public.to_bytes()), v.public, "{}", v.name);
+        assert_eq!(
+            hex::encode(public.to_bytes()),
+            v.public,
+            "{} ({})",
+            v.name,
+            v.source
+        );
     }
 }
 
@@ -78,7 +98,7 @@ fn seed_scalar_and_public_key() {
 fn purpose_step() {
     for v in support::load::<Vectors>("access_code").purpose {
         let got = purpose(&support::hex32(&v.shared));
-        assert_eq!(hex::encode(*got), v.purpose, "{}", v.name);
+        assert_eq!(hex::encode(*got), v.purpose, "{} ({})", v.name, v.source);
     }
 }
 
@@ -86,7 +106,7 @@ fn purpose_step() {
 fn code_from_purpose_key() {
     for v in support::load::<Vectors>("access_code").code {
         let got = code(&support::hex32(&v.purpose_key), &v.label);
-        assert_eq!(six_digits(got), v.code, "{}", v.name);
+        assert_eq!(six_digits(got), v.code, "{} ({})", v.name, v.source);
     }
 }
 
@@ -99,14 +119,15 @@ fn code_from_seed() {
         assert_eq!(
             hex::encode(*purpose_key(&seed)),
             v.purpose_key,
-            "{}",
-            v.name
+            "{} ({})",
+            v.name,
+            v.source
         );
         let name = Name::parse(&v.label).expect("valid name");
         let digits = AccessCodeDerivationKey::from_seed(&seed)
             .derive(&name)
             .digits();
-        assert_eq!(digits, v.code.as_bytes(), "{}", v.name);
+        assert_eq!(digits, v.code.as_bytes(), "{} ({})", v.name, v.source);
     }
 }
 
@@ -130,8 +151,9 @@ fn accepts() {
         assert_eq!(
             key.accepts(&name, offered.as_ref()),
             v.accepted,
-            "{}",
-            v.name
+            "{} ({})",
+            v.name,
+            v.source
         );
     }
 }

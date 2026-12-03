@@ -9,22 +9,27 @@ use zns_canon::upgrade::{verify_zcashme_asset, verify_zcashme_digest, ZcashmeRel
 const CONTRACT: &str = "release";
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Vectors {
+    /// What the file pins; read by people, not by the test.
+    #[allow(dead_code)]
+    contract: String,
     release: support::Cases<Release>,
 }
 
 /// A case without `repository` and `workflow` is a release of
 /// [`ZcashmeRelease::deployment`], the one a migration trusts.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Release {
     name: String,
+    source: String,
     asset: Option<String>,
     bundle: String,
     repository: Option<String>,
     workflow: Option<String>,
     tag: String,
     digest: String,
-    #[serde(flatten)]
     expect: Expect,
 }
 
@@ -50,11 +55,12 @@ fn release() {
         let result = match &case.asset {
             // The asset itself: its SHA-256 must be the digest the case pins.
             Some(asset) => {
-                verify_zcashme_asset(&support::fixture(CONTRACT, asset), &release, &case.tag)
-                    .map(|got| assert_eq!(got, digest, "{}: asset digest", case.name))
+                verify_zcashme_asset(&support::fixture(CONTRACT, asset), &release, &case.tag).map(
+                    |got| assert_eq!(got, digest, "{} ({}): asset digest", case.name, case.source),
+                )
             }
             None => verify_zcashme_digest(&digest, &release, &case.tag),
         };
-        support::verdict(&case.name, &case.expect, result);
+        support::verdict(&case.name, &case.source, &case.expect, result);
     }
 }

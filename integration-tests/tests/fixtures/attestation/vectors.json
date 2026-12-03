@@ -17,31 +17,35 @@
         "mask": 128
       },
       "ask": "milan",
-      "expect": "refuse",
-      "error": "VCEK signature verification failed"
+      "expect": {
+        "refuse": "VCEK signature verification failed"
+      }
     },
     {
       "name": "VLEK signing key",
       "source": "The genuine report claiming a VLEK signer (key_info bit 2).",
       "key_info": 4,
       "ask": "milan",
-      "expect": "refuse",
-      "error": "attestation report was not signed by the VCEK"
+      "expect": {
+        "refuse": "attestation report was not signed by the VCEK"
+      }
     },
     {
       "name": "masked signature",
       "source": "The genuine report claiming a masked chip key (key_info bit 1).",
       "key_info": 2,
       "ask": "milan",
-      "expect": "refuse",
-      "error": "attestation report signature is masked"
+      "expect": {
+        "refuse": "attestation report signature is masked"
+      }
     },
     {
       "name": "ASK of another generation",
       "source": "AMD's pinned Turin ASK: genuine, and signed by the Turin ARK, but it did not sign this Milan VCEK.",
       "ask": "turin",
-      "expect": "refuse",
-      "error": "no pinned AMD ARK (Milan, Genoa, or Turin) verifies the chain"
+      "expect": {
+        "refuse": "no pinned AMD ARK (Milan, Genoa, or Turin) verifies the chain"
+      }
     }
   ],
   "launch": [
@@ -79,8 +83,9 @@
       "family": "0x19",
       "model": "0xa0",
       "snp": "0x1c",
-      "expect": "refuse",
-      "error": "attestation guest policy is 0xb0000"
+      "expect": {
+        "refuse": "attestation guest policy is 0xb0000"
+      }
     },
     {
       "name": "migration agent launch",
@@ -89,8 +94,9 @@
       "family": "0x19",
       "model": "0xa0",
       "snp": "0x1c",
-      "expect": "refuse",
-      "error": "attestation guest policy is 0x70000"
+      "expect": {
+        "refuse": "attestation guest policy is 0x70000"
+      }
     },
     {
       "name": "Siena below the floor",
@@ -99,8 +105,9 @@
       "family": "0x19",
       "model": "0xa0",
       "snp": "0x1b",
-      "expect": "refuse",
-      "error": "attestation reported SNP TCB 0x1b is below the Genoa minimum 0x1c"
+      "expect": {
+        "refuse": "attestation reported SNP TCB 0x1b is below the Genoa minimum 0x1c"
+      }
     },
     {
       "name": "Milan below the floor",
@@ -109,8 +116,9 @@
       "family": "0x19",
       "model": "0x01",
       "snp": "0x1c",
-      "expect": "refuse",
-      "error": "attestation reported SNP TCB 0x1c is below the Milan minimum 0x1d"
+      "expect": {
+        "refuse": "attestation reported SNP TCB 0x1c is below the Milan minimum 0x1d"
+      }
     },
     {
       "name": "Turin below the floor",
@@ -119,8 +127,9 @@
       "family": "0x1a",
       "model": "0x00",
       "snp": "0x04",
-      "expect": "refuse",
-      "error": "attestation reported SNP TCB 0x4 is below the Turin minimum 0x5"
+      "expect": {
+        "refuse": "attestation reported SNP TCB 0x4 is below the Turin minimum 0x5"
+      }
     }
   ]
 }

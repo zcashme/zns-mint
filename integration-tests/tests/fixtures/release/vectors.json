@@ -18,8 +18,9 @@
       "bundle": "cli-v2.96.0.bundle.json",
       "tag": "v2.96.0",
       "digest": "83d5c2ccad5498f58bf6368acb1ab32588cf43ab3a4b1c301bf36328b1c8bd60",
-      "expect": "refuse",
-      "error": "source repository mismatch: expected zcashme/cli, found cli/cli"
+      "expect": {
+        "refuse": "source repository mismatch: expected zcashme/cli, found cli/cli"
+      }
     }
   ]
 }
