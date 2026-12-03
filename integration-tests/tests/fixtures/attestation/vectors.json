@@ -26,7 +26,7 @@
       "key_info": 4,
       "ask": "milan",
       "expect": "refuse",
-      "error": "VCEK"
+      "error": "not signed by the VCEK"
     },
     {
       "name": "masked signature",
