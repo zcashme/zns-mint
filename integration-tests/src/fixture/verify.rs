@@ -77,7 +77,11 @@ pub(crate) async fn wait_for_verified_name_note(
             );
         }
         zebra.generate_blocks(1).await?;
-        if let Some(note) = find_verified_name_note(zebra, from_height, name).await? {
+        if let Some(note) = verified_name_notes(zebra, from_height, name)
+            .await?
+            .into_iter()
+            .next()
+        {
             return Ok(note);
         }
         if Instant::now() >= deadline {
@@ -87,21 +91,22 @@ pub(crate) async fn wait_for_verified_name_note(
     }
 }
 
-/// Find a verified Name Note for `name` already in `[from_height, tip]`.
-pub(crate) async fn find_verified_name_note(
+/// Every verified Name Note for `name` in `[from_height, tip]`, oldest first.
+pub(crate) async fn verified_name_notes(
     zebra: &Zebrad,
     from_height: u32,
     name: &str,
-) -> Result<Option<VerifiedNameNote>> {
+) -> Result<Vec<VerifiedNameNote>> {
     let tip = zebra.tip_height().await?;
+    let mut notes = Vec::new();
     for height in from_height..=tip {
         for note in scan_block(zebra, height).await? {
             if note.name == name {
-                return Ok(Some(note));
+                notes.push(note);
             }
         }
     }
-    Ok(None)
+    Ok(notes)
 }
 
 /// Whether a block contains `txid`.
@@ -110,7 +115,7 @@ pub(crate) async fn block_contains_txid(zebra: &Zebrad, height: u32, txid: &str)
     Ok(block.vtx().iter().any(|tx| tx.txid().to_string() == txid))
 }
 
-async fn read_block(zebra: &Zebrad, height: u32) -> Result<Block> {
+pub(super) async fn read_block(zebra: &Zebrad, height: u32) -> Result<Block> {
     let network = regtest_network();
     let hex = zebra
         .rpc("getblock", serde_json::json!([height.to_string(), 0]))

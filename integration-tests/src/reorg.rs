@@ -19,7 +19,10 @@ use anyhow::{bail, Context, Result};
 use hmac::{KeyInit, Mac};
 use serde_json::json;
 
-use crate::fixture::{wait_for_verified_name_note, Stack, VerifiedNameNote};
+use crate::fixture::{
+    treasury_payouts_to, verified_name_notes, wait_for_verified_name_note, Payout, Stack,
+    VerifiedNameNote,
+};
 
 /// The name a reorg is not allowed to drop.
 const KEEP: &str = "zcash";
@@ -31,6 +34,8 @@ const REFUND_NAME: &str = "alice";
 /// 0.1 ZEC: above the withheld refund fee (`CHALLENGE_FEE`, 100,000 zats), and below
 /// [`REFUND_NAME`]'s forever price of $752 while ZEC is under $7,520.
 const REFUND_ZATS: u64 = 10_000_000;
+/// What the Treasury pays back for [`REFUND_ZATS`]: the payment less `CHALLENGE_FEE`.
+const REFUNDED_ZATS: u64 = REFUND_ZATS - 100_000;
 /// 2 ZEC, the fixture's request payment.
 const CLAIM_ZATS: u64 = 200_000_000;
 
@@ -65,8 +70,11 @@ async fn refunds(stack: &mut Stack) -> Result<()> {
         log.contains("payment refund") && log.contains(&txid)
     })
     .await?;
-    if refund_built(&stack.mint.log_text(), &txid) {
-        bail!("refund for {txid} was built while its block was still the tip");
+    wait_rules(stack, height, 0).await?;
+    let ua = stack.user.ua.clone();
+    let paid = treasury_payouts_to(&stack.zebra, &ua, height).await?;
+    if !paid.is_empty() {
+        bail!("{txid} was refunded while its block was still the tip: {paid:?}");
     }
 
     // Payment hex, read while that transaction is still in a block and
@@ -77,8 +85,9 @@ async fn refunds(stack: &mut Stack) -> Result<()> {
     stack.zebra.invalidate_above(ancestor).await?;
     wait_rewind(stack, mark).await?;
     wait_scanned(stack, ancestor, mark).await?;
-    if refund_built(tail(&stack.mint.log_text(), mark), &txid) {
-        bail!("orphaned payment {txid} was refunded");
+    let paid = treasury_payouts_to(&stack.zebra, &ua, height).await?;
+    if !paid.is_empty() {
+        bail!("orphaned payment {txid} was refunded: {paid:?}");
     }
     if stack.zebra.find_tx_height(&txid, height).await?.is_some() {
         bail!("orphaned payment {txid} is still on the best chain");
@@ -95,35 +104,30 @@ async fn refunds(stack: &mut Stack) -> Result<()> {
         tail(log, mark).contains("payment refund") && tail(log, mark).contains(&txid)
     })
     .await?;
-    // Built on the pass after the payment's block. `submitted` is Zebra
-    // accepting that transaction; the next block mines it.
+    // Built on the pass after the payment's block, into Zebra's mempool; the
+    // next block mines it.
     stack.zebra.generate_blocks(1).await?;
-    wait_for(stack, DECIDE_TIMEOUT, "refund replay built", false, |log| {
-        !refund_txids(tail(log, mark), &txid).is_empty()
-    })
-    .await?;
-    let built = refund_txids(tail(&stack.mint.log_text(), mark), &txid);
-    if built.len() != 1 {
+    let paid = wait_payouts(stack, &ua, height).await?;
+    let [refund] = paid.as_slice() else {
+        bail!("{txid} was refunded {} times: {paid:?}", paid.len());
+    };
+    if refund.zats != REFUNDED_ZATS {
         bail!(
-            "refund for {txid} was built {} times: {built:?}",
-            built.len()
+            "{txid} was refunded {} zats, not {REFUNDED_ZATS}",
+            refund.zats
         );
     }
-    let refund_txid = built[0].clone();
-    wait_for(stack, DECIDE_TIMEOUT, "refund submitted", false, |log| {
-        refund_submitted(tail(log, mark), &refund_txid)
-    })
-    .await?;
+    let refund_txid = refund.txid.clone();
     stack.zebra.generate_blocks(1).await?;
     let refund_height = wait_tx_height(stack, &refund_txid).await?;
     let tip = stack.zebra.tip_height().await?;
-    wait_scanned(stack, tip, mark).await?;
+    wait_rules(stack, tip, mark).await?;
     stack.zebra.generate_blocks(1).await?;
     let tip = stack.zebra.tip_height().await?;
-    wait_scanned(stack, tip, mark).await?;
-    let built_again = refund_txids(tail(&stack.mint.log_text(), mark), &txid);
-    if built_again != vec![refund_txid.clone()] {
-        bail!("refund for {txid} was built again: {built_again:?}");
+    wait_rules(stack, tip, mark).await?;
+    let paid = treasury_payouts_to(&stack.zebra, &ua, height).await?;
+    if paid.len() != 1 || paid[0].txid != refund_txid {
+        bail!("{txid} was refunded again: {paid:?}");
     }
     if stack
         .zebra
@@ -324,8 +328,18 @@ async fn otp_wipe(stack: &mut Stack, name: &str) -> Result<()> {
         rules_reached(tail(log, echo_mark), echo_height)
     })
     .await?;
-    if submitted_txid(tail(&stack.mint.log_text(), echo_mark), name, "update").is_some() {
-        bail!("stale OTP authorized an update of {name}");
+    // One block mines whatever that pass sent; the chain says if it was an update.
+    stack.zebra.generate_blocks(1).await?;
+    if let Some(note) = verified_name_notes(&stack.zebra, echo_height, name)
+        .await?
+        .into_iter()
+        .find(|note| note.action == "update")
+    {
+        bail!(
+            "stale OTP authorized an update of {name}: Name Note {} at {}",
+            note.txid,
+            note.height
+        );
     }
 
     let fresh_mark = stack.mint.log_text().len();
@@ -550,6 +564,35 @@ async fn wait_state(
     }
 }
 
+/// Wait until the rules pass at `height` or above, logged past `since`, has
+/// finished. Everything that pass built is in Zebra's mempool by then.
+async fn wait_rules(stack: &mut Stack, height: u32, since: usize) -> Result<()> {
+    wait_for(stack, DECIDE_TIMEOUT, "rules applied", false, |log| {
+        rules_reached(tail(log, since), height)
+    })
+    .await
+}
+
+/// Wait until the Treasury has paid `ua` from `from` on, in a block or the
+/// mempool, and return every such payout.
+async fn wait_payouts(stack: &mut Stack, ua: &str, from: u32) -> Result<Vec<Payout>> {
+    let deadline = Instant::now() + DECIDE_TIMEOUT;
+    loop {
+        ensure_running(stack)?;
+        let paid = treasury_payouts_to(&stack.zebra, ua, from).await?;
+        if !paid.is_empty() {
+            return Ok(paid);
+        }
+        if Instant::now() >= deadline {
+            bail!(
+                "the Treasury paid {ua} nothing from {from} within {DECIDE_TIMEOUT:?}:\n{}",
+                stack.mint.exit_detail()
+            );
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
 async fn wait_for(
     stack: &mut Stack,
     timeout: Duration,
@@ -607,17 +650,6 @@ fn ensure_running(stack: &mut Stack) -> Result<()> {
     }
 }
 
-fn refund_built(log: &str, payment: &str) -> bool {
-    !refund_txids(log, payment).is_empty()
-}
-
-fn refund_submitted(log: &str, txid: &str) -> bool {
-    log.lines().any(|line| {
-        let line = strip_ansi(line);
-        line.contains("submitted") && line.contains(txid) && field_is(&line, "what", "refund")
-    })
-}
-
 /// A rules pass at `height` or above has finished. Name Note submission for
 /// that pass is already in the log.
 fn rules_reached(log: &str, height: u32) -> bool {
@@ -626,18 +658,6 @@ fn rules_reached(log: &str, height: u32) -> bool {
         line.contains("mint rules applied at canonical tip")
             && field_u32(&line, "height").is_some_and(|applied| applied >= height)
     })
-}
-
-/// Refund transaction ids logged for `payment`, one per `refund built` line.
-fn refund_txids(log: &str, payment: &str) -> Vec<String> {
-    log.lines()
-        .filter_map(|line| {
-            let line = strip_ansi(line);
-            (line.contains("refund built") && line.contains(payment))
-                .then(|| field(&line, "txid"))
-                .flatten()
-        })
-        .collect()
 }
 
 fn submitted_txid(log: &str, name: &str, action: &str) -> Option<String> {

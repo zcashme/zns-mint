@@ -4830,6 +4830,7 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "tokio",
+ "zcash_client_backend",
  "zcash_keys",
  "zcash_primitives",
  "zcash_protocol",
