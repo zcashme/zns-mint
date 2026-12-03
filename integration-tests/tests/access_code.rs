@@ -5,7 +5,7 @@ mod support;
 use serde::Deserialize;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zns_canon::access_code::{code, purpose, purpose_key, seed_scalar};
-use zns_mint::mint::presale::AccessCodeDerivationKey;
+use zns_mint::mint::presale::{AccessCode, AccessCodeDerivationKey};
 use zns_mint::mint::Name;
 
 #[derive(Deserialize)]
@@ -14,6 +14,7 @@ struct Vectors {
     purpose: Vec<Purpose>,
     code: Vec<Code>,
     seed_to_code: Vec<SeedToCode>,
+    accepts: Vec<Accepts>,
 }
 
 #[derive(Deserialize)]
@@ -46,6 +47,17 @@ struct SeedToCode {
     purpose_key: String,
     label: String,
     code: String,
+}
+
+/// What the mint's gate decides for a protected name: `offered` is the
+/// code the claim names, or `None` when it names none.
+#[derive(Deserialize)]
+struct Accepts {
+    name: String,
+    seed: String,
+    label: String,
+    offered: Option<String>,
+    accepted: bool,
 }
 
 fn six_digits(n: u32) -> String {
@@ -95,5 +107,31 @@ fn code_from_seed() {
             .derive(&name)
             .digits();
         assert_eq!(digits, v.code.as_bytes(), "{}", v.name);
+    }
+}
+
+/// The gate `main.rs` calls for a protected name. Like a verifier, it is only
+/// pinned by both sides: a gate that refuses everything passes every refuse
+/// case.
+#[test]
+fn accepts() {
+    let cases = support::load::<Vectors>("access_code").accepts;
+    assert!(
+        cases.iter().any(|c| c.accepted) && cases.iter().any(|c| !c.accepted),
+        "access_code: the gate's vectors need an accept case and a refuse case"
+    );
+    for v in cases {
+        let key = AccessCodeDerivationKey::from_seed(&support::hex32(&v.seed));
+        let name = Name::parse(&v.label).expect("valid name");
+        let offered = v
+            .offered
+            .as_deref()
+            .map(|s| AccessCode::parse(s).expect("six digits"));
+        assert_eq!(
+            key.accepts(&name, offered.as_ref()),
+            v.accepted,
+            "{}",
+            v.name
+        );
     }
 }

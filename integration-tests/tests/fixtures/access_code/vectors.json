@@ -42,5 +42,39 @@
       "label": "alice",
       "code": "844038"
     }
+  ],
+  "accepts": [
+    {
+      "name": "right code",
+      "source": "The independent Python vector: seed 0x22.., alice, 844038.",
+      "seed": "2222222222222222222222222222222222222222222222222222222222222222",
+      "label": "alice",
+      "offered": "844038",
+      "accepted": true
+    },
+    {
+      "name": "one digit off",
+      "source": "The Python vector's code with its last digit changed.",
+      "seed": "2222222222222222222222222222222222222222222222222222222222222222",
+      "label": "alice",
+      "offered": "844039",
+      "accepted": false
+    },
+    {
+      "name": "no code",
+      "source": "A protected claim that names no code.",
+      "seed": "2222222222222222222222222222222222222222222222222222222222222222",
+      "label": "alice",
+      "offered": null,
+      "accepted": false
+    },
+    {
+      "name": "another name's code",
+      "source": "alice's code offered for bob.",
+      "seed": "2222222222222222222222222222222222222222222222222222222222222222",
+      "label": "bob",
+      "offered": "844038",
+      "accepted": false
+    }
   ]
 }

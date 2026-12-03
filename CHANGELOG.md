@@ -44,7 +44,9 @@ refuse case must name its reason, or the file does not load.
   byte order anywhere on that path fails it.
 - `access_code`: zns-keygen's scalar and public key, the spec's purpose
   step and its `alice`/`bob` codes, and the independent Python vector from
-  seed to code through the mint's own key.
+  seed to code through the mint's own key. The mint's gate,
+  `AccessCodeDerivationKey::accepts`, takes the right code and refuses one
+  digit off, no code, and another name's code.
 - `attestation`: the real AMD Milan report and VCEK verify; a flipped bit,
   a VLEK key, a masked signature and a Turin ASK are refused, each for its
   own reason; the launch check admits only policy `0x30000` at or above each
