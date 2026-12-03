@@ -79,7 +79,7 @@ jobs:
 
       - name: clippy (integration-tests)
         working-directory: integration-tests
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
   test:
     name: Test
@@ -110,8 +110,8 @@ jobs:
       - name: test (keygen testnet)
         run: cargo test --locked -p zns-keygen --features testnet
 
-      # The vector tests: no chain, seconds to run. happy_path and reorg
+      # Every integration test but the chain ones (feature `chain`), which
       # need zebrad and zallet and run in Daily.
-      - name: test (integration-tests vectors)
+      - name: test (integration-tests, no chain)
         working-directory: integration-tests
-        run: cargo test --locked --test identity --test genesis --test access_code --test attestation --test release
+        run: cargo test --locked --tests

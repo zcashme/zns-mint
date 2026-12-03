@@ -20,7 +20,8 @@ at `target/release/zallet-zebra`. Use the zebrad release and zallet commit
 that `.github/actions/e2e-setup/action.yml` pins. The user pays requests through
 `z_sendfromaccount`.
 
-Both tests are built on the `fixture` module, and the Daily workflow runs
+Both tests are built on the `fixture` module and need the `chain` feature
+(`cargo test --features chain --test happy_path`). The Daily workflow runs
 both:
 
 - `tests/happy_path.rs`: claim → update → release.
