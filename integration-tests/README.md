@@ -47,11 +47,17 @@ and every case says where it came from.
 
 A verifier's vectors must hold an accept case and a refuse case
 (`support::require_both_sides`): a check that refuses everything would pass
-every refuse case. A case says `"expect": "accept"` or
-`"expect": {"refuse": "<message>"}` (`support::Expect`), so a refusal always
-names the message it must be refused with, and a refusal for some other
-reason fails. Reasons pin the verifier's full message; a blank one does not
-load (`support::Reason`), since every message contains the empty string.
+every refuse case. A case says `"expect": "accept"`,
+`"expect": {"refuse": "<message>"}` or
+`"expect": {"refuse_starting": "<prefix>"}` (`support::Expect`):
+
+- `refuse` must equal the verifier's whole message, so a refusal by any
+  other check, or with other words, fails. A blank one does not load
+  (`support::Reason`).
+- `refuse_starting` is only for a message that ends with an upstream crate's
+  text, such as `sev`'s signature error, which this repository does not pin.
+  The prefix must be all of our own text, ending with the `": "` where it
+  hands over (`support::Prefix`); a shorter one does not load.
 
 Every file is read strictly, so a mistake in it fails at load instead of
 quietly checking less:

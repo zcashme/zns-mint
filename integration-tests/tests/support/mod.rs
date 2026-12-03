@@ -81,14 +81,22 @@ pub fn hex32(s: &str) -> [u8; 32] {
         .unwrap_or_else(|| panic!("not 32 bytes of hex: {s}"))
 }
 
-/// What a verifier must do with a case: `"expect": "accept"`, or
-/// `"expect": {"refuse": "<the message it must refuse with>"}`. A refusal
-/// without its reason does not load, so it cannot pass for any reason.
+/// What a verifier must do with a case:
+///
+/// - `"accept"`;
+/// - `{"refuse": "<message>"}`: refuse with exactly this message;
+/// - `{"refuse_starting": "<prefix>"}`: refuse with a message that starts with
+///   this, for a message whose end comes from an upstream crate (such as
+///   `sev`'s signature error), which this repository does not pin.
+///
+/// A refusal without its reason does not load, so it cannot pass for any
+/// reason.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase", deny_unknown_fields)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Expect {
     Accept,
     Refuse(Reason),
+    RefuseStarting(Prefix),
 }
 
 /// The message a refusal must contain. A blank one does not load: every
@@ -108,6 +116,24 @@ impl TryFrom<String> for Reason {
     }
 }
 
+/// Our own text of a message whose end comes from an upstream crate. It must
+/// end with `": "`, where our `format!("...: {e}")` hands over: a shorter
+/// prefix would leave part of our own message unchecked.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "String")]
+pub struct Prefix(String);
+
+impl TryFrom<String> for Prefix {
+    type Error = &'static str;
+
+    fn try_from(prefix: String) -> Result<Self, Self::Error> {
+        if !prefix.ends_with(": ") || prefix.trim_end_matches(": ").trim().is_empty() {
+            return Err("a refuse_starting prefix must be our whole text, ending with \": \"");
+        }
+        Ok(Self(prefix))
+    }
+}
+
 /// A verifier is only pinned by both sides: a check that refuses
 /// everything passes every refuse case, and one that accepts everything
 /// passes every accept case.
@@ -115,7 +141,9 @@ pub fn require_both_sides<'a>(contract: &str, expects: impl IntoIterator<Item = 
     let expects: Vec<&Expect> = expects.into_iter().collect();
     assert!(
         expects.iter().any(|e| matches!(e, Expect::Accept))
-            && expects.iter().any(|e| matches!(e, Expect::Refuse(_))),
+            && expects
+                .iter()
+                .any(|e| matches!(e, Expect::Refuse(_) | Expect::RefuseStarting(_))),
         "{contract}: a verifier's vectors need an accept case and a refuse case"
     );
 }
@@ -129,12 +157,23 @@ pub fn verdict<E: Display>(name: &str, source: &str, expect: &Expect, result: Re
         (Expect::Accept, Err(e)) => {
             panic!("{name} ({source}): refused, expected accept: {e}")
         }
-        (Expect::Refuse(_), Ok(())) => panic!("{name} ({source}): accepted, expected refuse"),
+        (Expect::Refuse(_) | Expect::RefuseStarting(_), Ok(())) => {
+            panic!("{name} ({source}): accepted, expected refuse")
+        }
         (Expect::Refuse(error), Err(e)) => {
             let message = e.to_string();
             assert!(
-                message.contains(error.0.as_str()),
-                "{name} ({source}): refused for another reason: {message} (expected {error:?})"
+                message == error.0,
+                "{name} ({source}): refused with another message: {message:?} (expected exactly {:?})",
+                error.0
+            );
+        }
+        (Expect::RefuseStarting(prefix), Err(e)) => {
+            let message = e.to_string();
+            assert!(
+                message.starts_with(prefix.0.as_str()),
+                "{name} ({source}): refused with another message: {message:?} (expected it to start with {:?})",
+                prefix.0
             );
         }
     }

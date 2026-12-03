@@ -11,14 +11,14 @@
     },
     {
       "name": "flipped report bit",
-      "source": "The genuine report with bit 7 of byte 21 flipped.",
+      "source": "The genuine report with bit 7 of byte 21 flipped. The message ends with sev's own signature error, which this repository does not pin.",
       "flip": {
         "byte": 21,
         "mask": 128
       },
       "ask": "milan",
       "expect": {
-        "refuse": "VCEK signature verification failed"
+        "refuse_starting": "VCEK signature verification failed: "
       }
     },
     {
@@ -44,7 +44,7 @@
       "source": "AMD's pinned Turin ASK: genuine, and signed by the Turin ARK, but it did not sign this Milan VCEK.",
       "ask": "turin",
       "expect": {
-        "refuse": "no pinned AMD ARK (Milan, Genoa, or Turin) verifies the chain"
+        "refuse": "no pinned AMD ARK (Milan, Genoa, or Turin) verifies the chain: the ASK is not signed by it, or the VCEK is not signed by the ASK"
       }
     }
   ],
