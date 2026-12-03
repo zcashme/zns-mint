@@ -60,7 +60,8 @@ pub fn code(purpose_key: &[u8; 32], name: &str) -> u32 {
     let mut mac =
         HmacSha256::new_from_slice(purpose_key).expect("HMAC-SHA256 accepts any key length");
     mac.update(name.as_bytes());
-    let digest = mac.finalize().into_bytes();
+    let mut digest = mac.finalize().into_bytes();
     let n = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]);
+    digest.zeroize();
     n % 1_000_000
 }
