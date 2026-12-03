@@ -37,6 +37,26 @@ pub struct GenesisRecord {
     pub birthday: u32,
 }
 
+impl GenesisRecord {
+    /// The record of a finished ceremony. The anchor txid stays in display
+    /// order, as the custody manifest and the published document write it.
+    pub fn new(
+        network: NetworkId,
+        seed_fingerprint: [u8; 32],
+        capsule_hash: [u8; 32],
+        anchor: &Anchor,
+    ) -> Self {
+        Self {
+            version: 1,
+            network,
+            seed_fingerprint,
+            capsule_hash,
+            anchor_txid: anchor.txid,
+            birthday: anchor.birthday,
+        }
+    }
+}
+
 /// Little-endian fixed fields. No length prefixes and no omitted values.
 pub fn canonical_encoding(record: &GenesisRecord) -> [u8; GENESIS_ENCODING_LEN] {
     let mut out = [0u8; GENESIS_ENCODING_LEN];

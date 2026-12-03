@@ -3,53 +3,51 @@
 mod support;
 
 use serde::Deserialize;
-use zns_canon::genesis::{self, GenesisRecord, NetworkId};
+use zns_canon::genesis::{self, genesis_report_data, Anchor, GenesisRecord, NetworkId};
 
 #[derive(Deserialize)]
 struct Vectors {
     document: Vec<Document>,
 }
 
+/// One finished ceremony, from the custody manifest's anchor to what boot
+/// publishes and attests.
 #[derive(Deserialize)]
 struct Document {
     name: String,
-    record: Record,
-    report: String,
-    document: String,
-}
-
-#[derive(Deserialize)]
-struct Record {
-    version: u32,
+    manifest: String,
     network: String,
     seed_fingerprint: String,
     capsule_hash: String,
-    anchor_txid: String,
-    birthday: u32,
-}
-
-impl Record {
-    fn parse(&self) -> GenesisRecord {
-        GenesisRecord {
-            version: self.version,
-            network: match self.network.as_str() {
-                "mainnet" => NetworkId::Mainnet,
-                "testnet" => NetworkId::Testnet,
-                other => panic!("no genesis network {other}"),
-            },
-            seed_fingerprint: support::hex32(&self.seed_fingerprint),
-            capsule_hash: support::hex32(&self.capsule_hash),
-            anchor_txid: support::hex32(&self.anchor_txid),
-            birthday: self.birthday,
-        }
-    }
+    report: String,
+    report_data: String,
+    document: String,
 }
 
 #[test]
 fn document() {
     for v in support::load::<Vectors>("genesis").document {
+        let anchor = Anchor::read(&v.manifest)
+            .unwrap_or_else(|e| panic!("{}: manifest anchor: {e}", v.name));
+        let network = match v.network.as_str() {
+            "mainnet" => NetworkId::Mainnet,
+            "testnet" => NetworkId::Testnet,
+            other => panic!("{}: no genesis network {other}", v.name),
+        };
+        let record = GenesisRecord::new(
+            network,
+            support::hex32(&v.seed_fingerprint),
+            support::hex32(&v.capsule_hash),
+            &anchor,
+        );
+        assert_eq!(
+            hex::encode(genesis_report_data(&record)),
+            v.report_data,
+            "{}: report_data",
+            v.name
+        );
         let report = hex::decode(&v.report).expect("report hex");
-        let got = genesis::document(&v.record.parse(), &report);
+        let got = genesis::document(&record, &report);
         assert_eq!(
             String::from_utf8(got).expect("utf-8"),
             v.document,

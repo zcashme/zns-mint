@@ -36,7 +36,8 @@ from outside the code. A contract keeps its cases in
 and every case says where it came from.
 
 - `tests/identity.rs`: the identity commitment and `zns_mint_identity.json`.
-- `tests/genesis.rs`: `zns_genesis_record.json`.
+- `tests/genesis.rs`: `zns_genesis_record.json` and its `report_data`,
+  from the custody manifest's anchor text.
 - `tests/access_code.rs`: the vectors zns-keygen, the issuer's tool and the
   spec pin, from the seed to the six digits.
 - `tests/attestation.rs`: a real AMD Milan report and VCEK, altered copies,

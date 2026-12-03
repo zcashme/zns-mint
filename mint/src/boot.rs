@@ -207,7 +207,12 @@ fn read_attestation_report(path: &std::path::Path) -> Vec<u8> {
 /// skip this: no device.
 #[cfg(not(feature = "non-tee"))]
 fn write_genesis_statement(capsule_hash: [u8; 32], fingerprint: [u8; 32], anchor: &Anchor) {
-    let record = genesis_record(genesis_network(), fingerprint, capsule_hash, anchor);
+    let record = zns_canon::genesis::GenesisRecord::new(
+        genesis_network(),
+        fingerprint,
+        capsule_hash,
+        anchor,
+    );
     let report_data = zns_canon::genesis::genesis_report_data(&record);
     let attestation = get_attestation(&report_data)
         .expect("FATAL: failed to obtain the genesis attestation report");
@@ -231,25 +236,6 @@ fn genesis_network() -> zns_canon::genesis::NetworkId {
         NetworkType::Regtest => {
             unreachable!("regtest turns on non-tee, which compiles the genesis statement out")
         }
-    }
-}
-
-/// The genesis facts: what the attestation report will bind.
-#[cfg(not(feature = "non-tee"))]
-fn genesis_record(
-    network: zns_canon::genesis::NetworkId,
-    fingerprint: [u8; 32],
-    capsule_hash: [u8; 32],
-    anchor: &Anchor,
-) -> zns_canon::genesis::GenesisRecord {
-    zns_canon::genesis::GenesisRecord {
-        version: 1,
-        network,
-        seed_fingerprint: fingerprint,
-        capsule_hash,
-        // Display-order bytes, same as the published JSON field.
-        anchor_txid: anchor.txid,
-        birthday: anchor.birthday,
     }
 }
 

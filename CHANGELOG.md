@@ -15,8 +15,10 @@ the code it replaces wrote, and a vector pins that output.
   or `Dev`), so a caller cannot publish a misspelled network or the wrong
   mode by passing a string or an absent report. Boot derives the network
   once, and the custody label reads it too.
-- `canon::genesis::document`: `zns_genesis_record.json`, from `boot.rs`.
-  The network label comes from the record's own `NetworkId`.
+- `canon::genesis::document` and `GenesisRecord::new`:
+  `zns_genesis_record.json` and the record it publishes, both from private
+  hardware-only functions in `boot.rs`. The network label comes from the
+  record's own `NetworkId`, and the anchor txid stays in display order.
 - `canon::access_code::code`: the six digits for a name, from the mint's
   `AccessCodeDerivationKey::derive`, which now calls it. `zns-mint` drops
   its `hmac` and `sha2` dependencies, and canon moves to the versions the
@@ -34,7 +36,11 @@ on every pull request, and clippy now covers `integration-tests`. Each
 contract keeps its cases in `tests/fixtures/<contract>/vectors.json`, and a
 verifier's file must hold both an accept case and a refuse case.
 
-- `identity`, `genesis`: the documents boot wrote before the move.
+- `identity`: the documents boot wrote before the move.
+- `genesis`: from the custody manifest's anchor text, through
+  `Anchor::read` and `GenesisRecord::new`, to the document boot wrote before
+  the move and the `report_data` its attestation binds. A swap to internal
+  byte order anywhere on that path fails it.
 - `access_code`: zns-keygen's scalar and public key, the spec's purpose
   step and its `alice`/`bob` codes, and the independent Python vector from
   seed to code through the mint's own key.
