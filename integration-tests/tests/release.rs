@@ -24,14 +24,14 @@ struct Release {
     workflow: Option<String>,
     tag: String,
     digest: String,
+    #[serde(flatten)]
     expect: Expect,
-    error: Option<String>,
 }
 
 #[test]
 fn release() {
     let v: Vectors = support::load(CONTRACT);
-    support::require_both_sides(CONTRACT, v.release.iter().map(|c| c.expect));
+    support::require_both_sides(CONTRACT, v.release.iter().map(|c| &c.expect));
     for case in &v.release {
         let bundle = support::fixture(CONTRACT, &case.bundle);
         let release = match (&case.repository, &case.workflow) {
@@ -55,6 +55,6 @@ fn release() {
             }
             None => verify_zcashme_digest(&digest, &release, &case.tag),
         };
-        support::verdict(&case.name, case.expect, case.error.as_deref(), result);
+        support::verdict(&case.name, &case.expect, result);
     }
 }

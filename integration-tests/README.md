@@ -47,7 +47,9 @@ and every case says where it came from.
 
 A verifier's vectors must hold an accept case and a refuse case
 (`support::require_both_sides`): a check that refuses everything would pass
-every refuse case.
+every refuse case. A refuse case must name the `error` it is refused for
+(`support::Expect::Refuse`); a case without one does not load, so a refusal
+for some other reason cannot pass it.
 
 ## License
 

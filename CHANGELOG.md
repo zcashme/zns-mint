@@ -33,8 +33,9 @@ the code it replaces wrote, and a vector pins that output.
 Five vector tests in `integration-tests/tests/` check them, and the verifiers
 canon already held, against something from outside the code. CI runs them
 on every pull request, and clippy now covers `integration-tests`. Each
-contract keeps its cases in `tests/fixtures/<contract>/vectors.json`, and a
-verifier's file must hold both an accept case and a refuse case.
+contract keeps its cases in `tests/fixtures/<contract>/vectors.json`. A
+verifier's file must hold both an accept case and a refuse case, and every
+refuse case must name its reason, or the file does not load.
 
 - `identity`: the documents boot wrote before the move.
 - `genesis`: from the custody manifest's anchor text, through

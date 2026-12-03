@@ -25,8 +25,8 @@ struct Signature {
     ask: String,
     flip: Option<Flip>,
     key_info: Option<u32>,
+    #[serde(flatten)]
     expect: Expect,
-    error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -42,8 +42,8 @@ struct Launch {
     family: String,
     model: String,
     snp: String,
+    #[serde(flatten)]
     expect: Expect,
-    error: Option<String>,
 }
 
 fn number(s: &str) -> u64 {
@@ -67,7 +67,7 @@ fn ask(generation: &str) -> Certificate {
 #[test]
 fn signature() {
     let v: Vectors = support::load(CONTRACT);
-    support::require_both_sides(CONTRACT, v.signature.iter().map(|c| c.expect));
+    support::require_both_sides(CONTRACT, v.signature.iter().map(|c| &c.expect));
     let vcek = Certificate::from_der(&support::fixture(CONTRACT, &v.vcek)).expect("VCEK");
     for case in &v.signature {
         let mut bytes = report_bytes(&v);
@@ -79,14 +79,14 @@ fn signature() {
             report.key_info = KeyInfo::from(bits);
         }
         let result = verify_vcek_report(&report, &ask(&case.ask), &vcek);
-        support::verdict(&case.name, case.expect, case.error.as_deref(), result);
+        support::verdict(&case.name, &case.expect, result);
     }
 }
 
 #[test]
 fn launch() {
     let v: Vectors = support::load(CONTRACT);
-    support::require_both_sides(CONTRACT, v.launch.iter().map(|c| c.expect));
+    support::require_both_sides(CONTRACT, v.launch.iter().map(|c| &c.expect));
     let bytes = report_bytes(&v);
     for case in &v.launch {
         let mut report = AttestationReport::from_bytes(&bytes).expect("report parses");
@@ -95,6 +95,6 @@ fn launch() {
         report.cpuid_mod_id = Some(number(&case.model) as u8);
         report.reported_tcb.snp = number(&case.snp) as u8;
         let result = require_launch(&report);
-        support::verdict(&case.name, case.expect, case.error.as_deref(), result);
+        support::verdict(&case.name, &case.expect, result);
     }
 }

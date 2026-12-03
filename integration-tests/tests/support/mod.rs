@@ -38,40 +38,41 @@ pub fn hex32(s: &str) -> [u8; 32] {
         .unwrap_or_else(|| panic!("not 32 bytes of hex: {s}"))
 }
 
-/// What a verifier must do with a case.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+/// What a verifier must do with a case: `"expect": "accept"`, or
+/// `"expect": "refuse"` with the `"error"` it must refuse for. A refusal
+/// without its reason does not load, so it cannot pass for any reason.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(tag = "expect", rename_all = "lowercase")]
 pub enum Expect {
     Accept,
-    Refuse,
+    Refuse { error: String },
 }
 
 /// A verifier is only pinned by both sides: a check that refuses
 /// everything passes every refuse case, and one that accepts everything
 /// passes every accept case.
-pub fn require_both_sides(contract: &str, expects: impl IntoIterator<Item = Expect>) {
-    let expects: Vec<Expect> = expects.into_iter().collect();
+pub fn require_both_sides<'a>(contract: &str, expects: impl IntoIterator<Item = &'a Expect>) {
+    let expects: Vec<&Expect> = expects.into_iter().collect();
     assert!(
-        expects.contains(&Expect::Accept) && expects.contains(&Expect::Refuse),
+        expects.iter().any(|e| matches!(e, Expect::Accept))
+            && expects.iter().any(|e| matches!(e, Expect::Refuse { .. })),
         "{contract}: a verifier's vectors need an accept case and a refuse case"
     );
 }
 
-/// Compare a verdict with the case. A refusal must give the expected reason
-/// when the case names one, so a refusal for some other reason fails.
-pub fn verdict<E: Display>(name: &str, expect: Expect, error: Option<&str>, result: Result<(), E>) {
+/// Compare a verdict with the case. A refusal must give the case's reason,
+/// so a refusal for some other reason fails.
+pub fn verdict<E: Display>(name: &str, expect: &Expect, result: Result<(), E>) {
     match (expect, result) {
         (Expect::Accept, Ok(())) => {}
         (Expect::Accept, Err(e)) => panic!("{name}: refused, expected accept: {e}"),
-        (Expect::Refuse, Ok(())) => panic!("{name}: accepted, expected refuse"),
-        (Expect::Refuse, Err(e)) => {
-            if let Some(reason) = error {
-                let message = e.to_string();
-                assert!(
-                    message.contains(reason),
-                    "{name}: refused for another reason: {message} (expected {reason:?})"
-                );
-            }
+        (Expect::Refuse { .. }, Ok(())) => panic!("{name}: accepted, expected refuse"),
+        (Expect::Refuse { error }, Err(e)) => {
+            let message = e.to_string();
+            assert!(
+                message.contains(error.as_str()),
+                "{name}: refused for another reason: {message} (expected {error:?})"
+            );
         }
     }
 }
