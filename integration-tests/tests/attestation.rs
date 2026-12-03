@@ -46,16 +46,11 @@ struct Flip {
 struct Launch {
     name: String,
     source: String,
-    policy: String,
-    family: String,
-    model: String,
-    snp: String,
+    policy: support::HexU64,
+    family: support::HexU8,
+    model: support::HexU8,
+    snp: support::HexU8,
     expect: Expect,
-}
-
-fn number(s: &str) -> u64 {
-    u64::from_str_radix(s.trim_start_matches("0x"), 16)
-        .unwrap_or_else(|e| panic!("not a hex number {s}: {e}"))
 }
 
 fn report_bytes(v: &Vectors) -> Vec<u8> {
@@ -97,10 +92,10 @@ fn launch() {
     let bytes = report_bytes(&v);
     for case in &v.launch {
         let mut report = AttestationReport::from_bytes(&bytes).expect("report parses");
-        report.policy = GuestPolicy::from(number(&case.policy));
-        report.cpuid_fam_id = Some(number(&case.family) as u8);
-        report.cpuid_mod_id = Some(number(&case.model) as u8);
-        report.reported_tcb.snp = number(&case.snp) as u8;
+        report.policy = GuestPolicy::from(case.policy.0);
+        report.cpuid_fam_id = Some(case.family.0);
+        report.cpuid_mod_id = Some(case.model.0);
+        report.reported_tcb.snp = case.snp.0;
         let result = require_launch(&report);
         support::verdict(&case.name, &case.source, &case.expect, result);
     }

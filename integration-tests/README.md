@@ -66,6 +66,9 @@ quietly checking less:
 - A key the test does not know does not load (`deny_unknown_fields`): a
   misspelled optional key would otherwise drop the check it switches on.
 - Every case needs a `source`, which failures print.
+- A hex field is read into exactly its width (`support::HexU8`,
+  `support::HexU64`): `"0x11c"` for an 8-bit field does not load instead of
+  being cut down to `0x1c`.
 
 ## License
 

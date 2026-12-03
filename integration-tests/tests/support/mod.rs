@@ -74,6 +74,48 @@ impl<'a, T> IntoIterator for &'a Cases<T> {
     }
 }
 
+/// A `0x`-prefixed hex number, read into exactly the width it has: one that
+/// does not fit fails at load instead of being cut down to its low bits.
+fn hex_number(s: &str, bits: u32) -> Result<u64, String> {
+    let digits = s
+        .strip_prefix("0x")
+        .ok_or_else(|| format!("{s:?} is not a 0x-prefixed hex number"))?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("{s:?} is not a 0x-prefixed hex number"));
+    }
+    let n = u64::from_str_radix(digits, 16).map_err(|_| format!("{s} does not fit in 64 bits"))?;
+    if bits < 64 && n >> bits != 0 {
+        return Err(format!("{s} does not fit in {bits} bits"));
+    }
+    Ok(n)
+}
+
+/// An 8-bit field written in hex, such as a CPUID family or an SNP TCB.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(try_from = "String")]
+pub struct HexU8(pub u8);
+
+impl TryFrom<String> for HexU8 {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        Ok(Self(hex_number(&s, 8)? as u8))
+    }
+}
+
+/// A 64-bit field written in hex, such as an SNP guest policy.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(try_from = "String")]
+pub struct HexU64(pub u64);
+
+impl TryFrom<String> for HexU64 {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        Ok(Self(hex_number(&s, 64)?))
+    }
+}
+
 pub fn hex32(s: &str) -> [u8; 32] {
     hex::decode(s)
         .ok()
