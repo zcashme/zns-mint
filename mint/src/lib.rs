@@ -10,6 +10,51 @@ compile_error!(
 #[cfg(all(feature = "testnet", feature = "regtest"))]
 compile_error!("testnet and regtest are mutually exclusive network features");
 
+#[cfg(not(feature = "regtest"))]
+#[cfg(not(feature = "testnet"))]
+use zcash_protocol::consensus::MainNetwork;
+#[cfg(all(feature = "testnet", not(feature = "regtest")))]
+use zcash_protocol::consensus::TestNetwork;
+#[cfg(feature = "regtest")]
+use zcash_protocol::{consensus::BlockHeight, local_consensus::LocalNetwork};
+
+/// The build-selected network type; exactly one per build.
+#[cfg(not(feature = "regtest"))]
+#[cfg(not(feature = "testnet"))]
+pub type Network = MainNetwork;
+/// The build-selected network type; exactly one per build.
+#[cfg(all(feature = "testnet", not(feature = "regtest")))]
+pub type Network = TestNetwork;
+/// The build-selected network type; exactly one per build.
+#[cfg(feature = "regtest")]
+pub type Network = LocalNetwork;
+
+/// The one network value this build serves. Everything else that depends
+/// on the network reads it from here.
+#[cfg(not(feature = "regtest"))]
+#[cfg(not(feature = "testnet"))]
+pub const NETWORK: Network = zcash_protocol::consensus::MAIN_NETWORK;
+/// The one network value this build serves. Everything else that depends
+/// on the network reads it from here.
+#[cfg(all(feature = "testnet", not(feature = "regtest")))]
+pub const NETWORK: Network = zcash_protocol::consensus::TEST_NETWORK;
+/// The one network value this build serves. Everything else that depends
+/// on the network reads it from here.
+#[cfg(feature = "regtest")]
+pub const NETWORK: Network = LocalNetwork {
+    overwinter: Some(BlockHeight::from_u32(1)),
+    sapling: Some(BlockHeight::from_u32(1)),
+    blossom: Some(BlockHeight::from_u32(1)),
+    heartwood: Some(BlockHeight::from_u32(1)),
+    canopy: Some(BlockHeight::from_u32(1)),
+    nu5: Some(BlockHeight::from_u32(1)),
+    nu6: Some(BlockHeight::from_u32(1)),
+    nu6_1: Some(BlockHeight::from_u32(4)),
+    nu6_2: Some(BlockHeight::from_u32(4)),
+    nu6_3: Some(BlockHeight::from_u32(4)),
+    nu7: None,
+};
+
 pub mod boot;
 pub use boot::{RegistryKeys, TreasuryKeys};
 pub mod metrics;

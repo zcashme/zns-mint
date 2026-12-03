@@ -39,9 +39,9 @@ use zcash_protocol::value::{BalanceError, Zatoshis};
 use zcash_protocol::ShieldedPool;
 use zip321::{Payment, TransactionRequest};
 
-use crate::boot::{Network, NETWORK};
 use crate::mint::{Name, Request, TREASURY_ACCOUNT};
 use crate::wallet::Wallet;
+use crate::{Network, NETWORK};
 
 type TreasuryProposalError = ProposeTransferErrT<
     Wallet<Network>,

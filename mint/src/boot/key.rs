@@ -7,8 +7,8 @@ use zcash_client_backend::data_api::wallet::SpendingKeys;
 use zcash_keys::keys::{UnifiedFullViewingKey, UnifiedSpendingKey};
 use zip32::AccountId;
 
-use super::NETWORK;
 use crate::mint::{REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
+use crate::NETWORK;
 
 mod sealed {
     pub trait Sealed {}

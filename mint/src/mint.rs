@@ -27,12 +27,12 @@ use sapling::circuit::{OutputParameters, SpendParameters};
 use std::str::Split;
 use tokio::sync::mpsc;
 
-use crate::boot::{Network, NETWORK};
 use crate::wallet::Wallet;
 use crate::zcash::{
     CanonicalBlockSource, ChainClient, MempoolChangeKind, MempoolSession, TransportError,
 };
 use crate::TreasuryKeys;
+use crate::{Network, NETWORK};
 
 use presale::AccessCode;
 use treasury::OtpCode;

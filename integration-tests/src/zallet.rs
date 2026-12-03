@@ -16,7 +16,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use zcash_protocol::consensus::BranchId;
-use zns_mint::boot::NETWORK;
+use zns_mint::NETWORK;
 
 use crate::binaries::zallet_bin;
 use crate::child::ChildProcess;
@@ -457,7 +457,7 @@ fn run_with_stdout(
 }
 
 /// `regtest_nuparams` lists NU5 and later, each as its upstream branch id
-/// at the height the mint's `zns_mint::boot::NETWORK` gives it.
+/// at the height the mint's `zns_mint::NETWORK` gives it.
 fn zallet_toml(
     zebra_rpc_port: u16,
     zebra_indexer_port: u16,

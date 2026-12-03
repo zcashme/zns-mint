@@ -17,11 +17,11 @@ use zip32::AccountId;
 
 pub mod assemble;
 
-use crate::boot::NETWORK;
 use crate::mint::registry::Registry;
 use crate::mint::sale::{decode_terms, encode_terms, Listing};
 use crate::mint::{Action, Name, NameCommitment, JULIAN_YEAR, TREASURY_ACCOUNT};
 use crate::RegistryKeys;
+use crate::NETWORK;
 
 /// A Name transition (§3.2), typed so every action carries exactly its
 /// legal fields.

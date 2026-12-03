@@ -40,8 +40,8 @@ use zcash_protocol::consensus::{BlockHeight, BranchId, Parameters};
 use zcash_protocol::local_consensus::LocalNetwork;
 use zcash_protocol::value::{ZatBalance, Zatoshis};
 use zip32::AccountId;
-use zns_mint::boot::NETWORK;
 use zns_mint::mint::MIN_TREASURY_BALANCE;
+use zns_mint::NETWORK;
 
 pub(crate) use crate::Zallet;
 use crate::Zebrad;
@@ -71,7 +71,7 @@ pub use zns_canon::regtest::DEV_SEED;
 /// 200,000-zat Treasury minimum with orders of magnitude to spare.
 pub const TREASURY_PAYMENT_ZATS: u64 = 100_000_000;
 
-/// The mint's regtest network, `zns_mint::boot::NETWORK`. Zebra's and
+/// The mint's regtest network, `zns_mint::NETWORK`. Zebra's and
 /// Zallet's configs are generated from it too.
 pub fn regtest_network() -> LocalNetwork {
     NETWORK

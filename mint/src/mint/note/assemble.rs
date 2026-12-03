@@ -14,9 +14,9 @@ use zcash_protocol::consensus::BlockHeight;
 use zcash_protocol::value::Zatoshis;
 
 use super::NameNote;
-use crate::boot::{Network, NETWORK};
 use crate::mint::{REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 use crate::wallet::{TreeError, Wallet};
+use crate::{Network, NETWORK};
 use crate::{RegistryKeys, TreasuryKeys};
 
 /// Why a Name Note transaction was not built. The caller retries next tip.

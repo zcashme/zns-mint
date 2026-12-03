@@ -5,14 +5,8 @@ mod key;
 pub use key::{RegistryKeys, TreasuryKeys};
 
 use secrecy::{ExposeSecret, Secret};
-#[cfg(not(feature = "regtest"))]
-#[cfg(not(feature = "testnet"))]
-use zcash_protocol::consensus::MainNetwork;
-#[cfg(all(feature = "testnet", not(feature = "regtest")))]
-use zcash_protocol::consensus::TestNetwork;
-#[cfg(feature = "regtest")]
-use zcash_protocol::local_consensus::LocalNetwork;
-use zcash_protocol::{consensus::BlockHeight, TxId};
+use zcash_protocol::consensus::{BlockHeight, NetworkType, Parameters as _};
+use zcash_protocol::TxId;
 use zip32::fingerprint::SeedFingerprint;
 
 use std::str::FromStr;
@@ -27,6 +21,7 @@ use crate::mint::treasury::{OtpQueue, RefundQueue, RequestQueue};
 use crate::mint::{MIN_TREASURY_BALANCE, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 use crate::wallet::Wallet;
 use crate::zcash::{self, CanonicalBlockSource, ChainClient};
+use crate::{Network, NETWORK};
 use sapling::circuit::{OutputParameters, SpendParameters};
 use zcash_client_backend::data_api::chain::ChainState;
 use zcash_client_backend::data_api::WalletRead as _;
@@ -114,50 +109,15 @@ pub struct Boot {
     pub guest: GuestInfo,
 }
 
-/// Network label for logging.
-#[cfg(not(feature = "regtest"))]
-#[cfg(not(feature = "testnet"))]
-const NETWORK_LABEL: &str = "mainnet";
-
-#[cfg(all(feature = "testnet", not(feature = "regtest")))]
-const NETWORK_LABEL: &str = "testnet";
-
-#[cfg(feature = "regtest")]
-const NETWORK_LABEL: &str = "regtest";
-
-/// The build-selected network type; exactly one per binary.
-#[cfg(not(feature = "regtest"))]
-#[cfg(not(feature = "testnet"))]
-pub type Network = MainNetwork;
-/// The build-selected network type; exactly one per binary.
-#[cfg(all(feature = "testnet", not(feature = "regtest")))]
-pub type Network = TestNetwork;
-/// The build-selected network type; exactly one per binary.
-#[cfg(feature = "regtest")]
-pub type Network = LocalNetwork;
-
-/// The one network value this build serves.
-#[cfg(not(feature = "regtest"))]
-#[cfg(not(feature = "testnet"))]
-pub const NETWORK: Network = zcash_protocol::consensus::MAIN_NETWORK;
-/// The one network value this build serves.
-#[cfg(all(feature = "testnet", not(feature = "regtest")))]
-pub const NETWORK: Network = zcash_protocol::consensus::TEST_NETWORK;
-/// The one network value this build serves.
-#[cfg(feature = "regtest")]
-pub const NETWORK: Network = LocalNetwork {
-    overwinter: Some(BlockHeight::from_u32(1)),
-    sapling: Some(BlockHeight::from_u32(1)),
-    blossom: Some(BlockHeight::from_u32(1)),
-    heartwood: Some(BlockHeight::from_u32(1)),
-    canopy: Some(BlockHeight::from_u32(1)),
-    nu5: Some(BlockHeight::from_u32(1)),
-    nu6: Some(BlockHeight::from_u32(1)),
-    nu6_1: Some(BlockHeight::from_u32(4)),
-    nu6_2: Some(BlockHeight::from_u32(4)),
-    nu6_3: Some(BlockHeight::from_u32(4)),
-    nu7: None,
-};
+/// The build's network as the custody manifest and the published
+/// identity and genesis documents name it.
+fn network_label() -> &'static str {
+    match NETWORK.network_type() {
+        NetworkType::Main => "mainnet",
+        NetworkType::Test => "testnet",
+        NetworkType::Regtest => "regtest",
+    }
+}
 
 /// Ceremony adoption has closed. The live set may sit below standing
 /// size after a Registry spend that seated no successor.
@@ -171,9 +131,10 @@ fn require_established_ceremony(registry: &Registry) {
 fn require_ceremony_network(custody: &custody::Custody) {
     assert_eq!(
         custody.network,
-        NETWORK_LABEL,
-        "FATAL: {} network does not match {NETWORK_LABEL} build",
-        custody::PATH
+        network_label(),
+        "FATAL: {} network does not match {} build",
+        custody::PATH,
+        network_label()
     );
 }
 
@@ -259,13 +220,12 @@ fn write_genesis_statement(capsule_hash: [u8; 32], fingerprint: [u8; 32], anchor
 #[cfg(not(feature = "non-tee"))]
 fn genesis_network() -> zns_canon::genesis::NetworkId {
     use zns_canon::genesis::NetworkId;
-    #[cfg(feature = "testnet")]
-    {
-        NetworkId::Testnet
-    }
-    #[cfg(not(feature = "testnet"))]
-    {
-        NetworkId::Mainnet
+    match NETWORK.network_type() {
+        NetworkType::Main => NetworkId::Mainnet,
+        NetworkType::Test => NetworkId::Testnet,
+        NetworkType::Regtest => {
+            unreachable!("regtest turns on non-tee, which compiles the genesis statement out")
+        }
     }
 }
 
@@ -340,7 +300,7 @@ fn genesis_document(
 ) -> Vec<u8> {
     serde_json::to_vec_pretty(&serde_json::json!({
         "version": record.version,
-        "network": NETWORK_LABEL,
+        "network": network_label(),
         "seed_fingerprint": hex::encode(record.seed_fingerprint),
         "capsule_hash": hex::encode(record.capsule_hash),
         "anchor_txid": anchor_txid(anchor).to_string(),
@@ -596,7 +556,7 @@ impl Boot {
                 zns_canon::attestation::stored(attestation.as_bytes().to_vec(), &report_data)
                     .expect("FATAL: failed to verify TEE identity attestation report");
             let doc = identity_document(
-                NETWORK_LABEL,
+                network_label(),
                 &treasury_address,
                 &registry_ufvk,
                 attestation.as_bytes(),
@@ -616,7 +576,7 @@ impl Boot {
         };
         #[cfg(feature = "non-tee")]
         {
-            let doc = dev_identity_document(NETWORK_LABEL, &treasury_address, &registry_ufvk);
+            let doc = dev_identity_document(network_label(), &treasury_address, &registry_ufvk);
             std::fs::write(IDENTITY_DOC_FILE, &doc)
                 .expect("FATAL: failed to write identity doc to disk");
             tracing::info!(
@@ -626,7 +586,7 @@ impl Boot {
         }
 
         tracing::info!(
-            network = NETWORK_LABEL,
+            network = network_label(),
             "boot: complete at tip {}",
             u32::from(wallet.tip().block_height())
         );
