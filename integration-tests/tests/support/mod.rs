@@ -31,6 +31,49 @@ pub fn fixture(contract: &str, file: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
+/// A contract's list of cases. An empty list does not load: a test that
+/// loops over no cases passes without checking anything.
+#[derive(Deserialize)]
+#[serde(try_from = "Vec<T>")]
+pub struct Cases<T>(Vec<T>);
+
+impl<T> TryFrom<Vec<T>> for Cases<T> {
+    type Error = &'static str;
+
+    fn try_from(cases: Vec<T>) -> Result<Self, Self::Error> {
+        if cases.is_empty() {
+            return Err("a list of cases is empty");
+        }
+        Ok(Self(cases))
+    }
+}
+
+impl<T> std::ops::Deref for Cases<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.0
+    }
+}
+
+impl<T> IntoIterator for Cases<T> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Cases<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 pub fn hex32(s: &str) -> [u8; 32] {
     hex::decode(s)
         .ok()

@@ -15,8 +15,8 @@ const CONTRACT: &str = "attestation";
 struct Vectors {
     report: String,
     vcek: String,
-    signature: Vec<Signature>,
-    launch: Vec<Launch>,
+    signature: support::Cases<Signature>,
+    launch: support::Cases<Launch>,
 }
 
 #[derive(Deserialize)]

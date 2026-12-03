@@ -7,7 +7,7 @@ use zns_canon::genesis::{self, genesis_report_data, Anchor, GenesisRecord, Netwo
 
 #[derive(Deserialize)]
 struct Vectors {
-    document: Vec<Document>,
+    document: support::Cases<Document>,
 }
 
 /// One finished ceremony, from the custody manifest's anchor to what boot

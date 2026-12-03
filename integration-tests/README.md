@@ -49,7 +49,8 @@ A verifier's vectors must hold an accept case and a refuse case
 (`support::require_both_sides`): a check that refuses everything would pass
 every refuse case. A refuse case must name the `error` it is refused for
 (`support::Expect::Refuse`); a case without one does not load, so a refusal
-for some other reason cannot pass it.
+for some other reason cannot pass it. An empty list of cases does not load
+either (`support::Cases`), so a contract cannot pass by checking nothing.
 
 ## License
 

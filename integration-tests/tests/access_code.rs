@@ -10,11 +10,11 @@ use zns_mint::mint::Name;
 
 #[derive(Deserialize)]
 struct Vectors {
-    seed_scalar: Vec<SeedScalar>,
-    purpose: Vec<Purpose>,
-    code: Vec<Code>,
-    seed_to_code: Vec<SeedToCode>,
-    accepts: Vec<Accepts>,
+    seed_scalar: support::Cases<SeedScalar>,
+    purpose: support::Cases<Purpose>,
+    code: support::Cases<Code>,
+    seed_to_code: support::Cases<SeedToCode>,
+    accepts: support::Cases<Accepts>,
 }
 
 #[derive(Deserialize)]

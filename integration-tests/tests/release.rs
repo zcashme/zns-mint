@@ -10,7 +10,7 @@ const CONTRACT: &str = "release";
 
 #[derive(Deserialize)]
 struct Vectors {
-    release: Vec<Release>,
+    release: support::Cases<Release>,
 }
 
 /// A case without `repository` and `workflow` is a release of

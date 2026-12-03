@@ -7,8 +7,8 @@ use zns_canon::identity::{self, Mode, Network};
 
 #[derive(Deserialize)]
 struct Vectors {
-    report_data: Vec<ReportData>,
-    document: Vec<Document>,
+    report_data: support::Cases<ReportData>,
+    document: support::Cases<Document>,
 }
 
 #[derive(Deserialize)]
