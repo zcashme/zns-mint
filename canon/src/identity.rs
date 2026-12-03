@@ -7,11 +7,8 @@
 /// The 64-byte attestation `report_data`: BLAKE2b-512 of
 /// `treasury_ua || "||" || registry_ufvk`.
 pub fn report_data(treasury_ua: &str, registry_ufvk: &str) -> [u8; 64] {
-    let mut hasher = blake2b_simd::State::new();
-    hasher.update(treasury_ua.as_bytes());
-    hasher.update(b"||");
-    hasher.update(registry_ufvk.as_bytes());
-    *hasher.finalize().as_array()
+    let input = [treasury_ua.as_bytes(), b"||", registry_ufvk.as_bytes()].concat();
+    crate::blake2b::<64>(&input)
 }
 
 /// The network a mint serves, as its published documents name it.
