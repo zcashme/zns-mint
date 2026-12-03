@@ -45,7 +45,10 @@ impl Zebrad {
     /// Start zebrad paying coinbase to `miner_address` (regtest t-addr).
     pub(crate) async fn start_with_miner(miner_address: &str) -> Result<Self> {
         let bin =
-            zebrad_bin().context("zebrad not found — set ZEBRAD_BIN or put zebrad on PATH")?;
+            zebrad_bin().context(concat!(
+                "zebrad not found — set ZEBRAD_BIN or put zebrad on PATH",
+                " (a test that starts it is a chain test: give it required-features = [\"chain\"] in integration-tests/Cargo.toml, so PR CI, which has neither binary, skips it)"
+            ))?;
         Self::start_with_bin_and_miner(&bin, miner_address).await
     }
 
