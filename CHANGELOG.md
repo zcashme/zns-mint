@@ -16,7 +16,11 @@ the code it replaces wrote, and a vector pins that output.
   The network label comes from the record's own `NetworkId`.
 - `canon::access_code::code`: the six digits for a name, from the mint's
   `AccessCodeDerivationKey::derive`, which now calls it. `zns-mint` drops
-  its `hmac` and `sha2` dependencies.
+  its `hmac` and `sha2` dependencies, and canon moves to the versions the
+  mint used, `hmac 0.13` and `sha2 0.11` with `zeroize`: the HMAC state,
+  which can stand in for its key, is wiped when dropped. Before, only the
+  mint's own derivation wiped it; now `seed_scalar`, `purpose` and
+  `purpose_key` do too. No output changes.
 - `canon::upgrade::{DEPLOYMENT_REPOSITORY, DEPLOYMENT_WORKFLOW}` and
   `ZcashmeRelease::deployment`: the release a migration trusts, from
   constants in `zns-migrate`.
