@@ -21,7 +21,7 @@ the code it replaces wrote, and a vector pins that output.
   `ZcashmeRelease::deployment`: the release a migration trusts, from
   constants in `zns-migrate`.
 
-Six vector tests in `integration-tests/tests/` check them, and the verifiers
+Five vector tests in `integration-tests/tests/` check them, and the verifiers
 canon already held, against something from outside the code. CI runs them
 on every pull request, and clippy now covers `integration-tests`. Each
 contract keeps its cases in `tests/fixtures/<contract>/vectors.json`, and a
@@ -36,13 +36,14 @@ verifier's file must hold both an accept case and a refuse case.
   check admits only policy `0x30000` at or above each SNP floor.
 - `release`: the real zns-deployment v0.1.2 release verifies; the real
   `cli/cli` v2.96.0 release is refused for its source repository.
-- `canon_vectors`: the generator and drift check for
-  `canon-vectors-v1.json`, which moves from `mint/tests/fixtures/` to
-  `integration-tests/tests/fixtures/` unchanged. It now regenerates only on
-  `CANON_VECTORS_REGEN=1` and compares the file byte for byte.
-
 The five data files come back byte for byte from before the unit tests were
-deleted. `mint/tests/` is gone.
+deleted.
+
+`mint/tests/fixtures/canon-vectors-v1.json` is deleted, and with it
+`mint/tests/`. It was zns-resolver's acceptance file for its own copy of the
+anchor-lineage rule; zns-resolver keeps its vendored copy. The mint's lineage
+is checked on chain by `happy_path` and `reorg`, which read Name Notes with
+zns-verify, never the mint's decoder.
 
 ## The build's network lives at the library root, and everything else reads it (#654)
 

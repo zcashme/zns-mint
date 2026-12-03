@@ -2,13 +2,10 @@
 //! that currently confer claim authority.
 //!
 //! Mint-internal: how the Registry stores its anchor state is its own
-//! affair — the cross-repo contract is the canon fixture
-//! (`integration-tests/tests/fixtures/canon-vectors-v1.json`), the same
-//! rules as events and snapshots, not this type. The pool stays a pure
-//! function of chain history either way: the ceremony's zero-value
-//! Registry outputs, adopted in canonical scan order until the pool
-//! first reaches standing size, and a successor joins only through the
-//! retirement of a live anchor — one-for-one.
+//! affair. The pool is a pure function of chain history: the ceremony's
+//! zero-value Registry outputs, adopted in canonical scan order until the
+//! pool first reaches standing size, and a successor joins only through
+//! the retirement of a live anchor — one-for-one.
 
 use std::collections::{BTreeMap, BTreeSet};
 

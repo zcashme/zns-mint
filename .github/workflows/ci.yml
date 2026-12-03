@@ -110,4 +110,4 @@ jobs:
       # need zebrad and zallet and run in Daily.
       - name: test (integration-tests vectors)
         working-directory: integration-tests
-        run: cargo test --locked --test canon_vectors --test identity --test genesis --test access_code --test attestation --test release
+        run: cargo test --locked --test identity --test genesis --test access_code --test attestation --test release
