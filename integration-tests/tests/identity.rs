@@ -3,7 +3,7 @@
 mod support;
 
 use serde::Deserialize;
-use zns_canon::identity;
+use zns_canon::identity::{self, Mode, Network};
 
 #[derive(Deserialize)]
 struct Vectors {
@@ -40,13 +40,18 @@ fn report_data() {
 #[test]
 fn document() {
     for v in support::load::<Vectors>("identity").document {
+        let network = match v.network.as_str() {
+            "mainnet" => Network::Mainnet,
+            "testnet" => Network::Testnet,
+            "regtest" => Network::Regtest,
+            other => panic!("{}: no network {other}", v.name),
+        };
         let report = v.report.map(|r| hex::decode(r).expect("report hex"));
-        let got = identity::document(
-            &v.network,
-            &v.treasury_ua,
-            &v.registry_ufvk,
-            report.as_deref(),
-        );
+        let mode = match &report {
+            Some(report) => Mode::Hardware { report },
+            None => Mode::Dev,
+        };
+        let got = identity::document(network, &v.treasury_ua, &v.registry_ufvk, mode);
         assert_eq!(
             String::from_utf8(got).expect("utf-8"),
             v.document,

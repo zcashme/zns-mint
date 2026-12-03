@@ -109,14 +109,19 @@ pub struct Boot {
     pub guest: GuestInfo,
 }
 
-/// The build's network as the custody manifest and the published
-/// identity and genesis documents name it.
-fn network_label() -> &'static str {
+/// The build's network, as the published identity document names it.
+fn network() -> zns_canon::identity::Network {
+    use zns_canon::identity::Network;
     match NETWORK.network_type() {
-        NetworkType::Main => "mainnet",
-        NetworkType::Test => "testnet",
-        NetworkType::Regtest => "regtest",
+        NetworkType::Main => Network::Mainnet,
+        NetworkType::Test => Network::Testnet,
+        NetworkType::Regtest => Network::Regtest,
     }
+}
+
+/// The build's network as the custody manifest and the logs name it.
+fn network_label() -> &'static str {
+    network().label()
 }
 
 /// Ceremony adoption has closed. The live set may sit below standing
@@ -538,10 +543,12 @@ impl Boot {
                 zns_canon::attestation::stored(attestation.as_bytes().to_vec(), &report_data)
                     .expect("FATAL: failed to verify TEE identity attestation report");
             let doc = zns_canon::identity::document(
-                network_label(),
+                network(),
                 &treasury_address,
                 &registry_ufvk,
-                Some(attestation.as_bytes()),
+                zns_canon::identity::Mode::Hardware {
+                    report: attestation.as_bytes(),
+                },
             );
             // Regenerated every boot. A torn write is a partial file; a
             // consumer accepts the document only after the report binding checks.
@@ -559,10 +566,10 @@ impl Boot {
         #[cfg(feature = "non-tee")]
         {
             let doc = zns_canon::identity::document(
-                network_label(),
+                network(),
                 &treasury_address,
                 &registry_ufvk,
-                None,
+                zns_canon::identity::Mode::Dev,
             );
             std::fs::write(IDENTITY_DOC_FILE, &doc)
                 .expect("FATAL: failed to write identity doc to disk");

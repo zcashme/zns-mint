@@ -10,8 +10,11 @@ the code it replaces wrote, and a vector pins that output.
 
 - `canon::identity::report_data` and `canon::identity::document`: the
   identity commitment and `zns_mint_identity.json`, from private
-  hardware-only functions in `boot.rs`. The dev document is the same
-  function with no report.
+  hardware-only functions in `boot.rs`. The document takes a typed
+  `identity::Network` and an explicit `identity::Mode` (`Hardware { report }`
+  or `Dev`), so a caller cannot publish a misspelled network or the wrong
+  mode by passing a string or an absent report. Boot derives the network
+  once, and the custody label reads it too.
 - `canon::genesis::document`: `zns_genesis_record.json`, from `boot.rs`.
   The network label comes from the record's own `NetworkId`.
 - `canon::access_code::code`: the six digits for a name, from the mint's
