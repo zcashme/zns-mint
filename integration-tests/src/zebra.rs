@@ -11,7 +11,6 @@ use zns_mint::NETWORK;
 
 use crate::binaries::zebrad_bin;
 use crate::child::ChildProcess;
-use crate::rpc::json_rpc;
 
 /// The harness drives zebrad over JSON-RPC 8232. The mint hardcodes the
 /// others (mainnet/regtest): indexer gRPC 8230, CompactTxStreamer gRPC 9067.
@@ -114,8 +113,21 @@ impl Zebrad {
         }
     }
 
+    /// One JSON-RPC call: `result`, or the `error` zebrad answered with.
     pub(crate) async fn rpc(&self, method: &str, params: Value) -> Result<Value> {
-        json_rpc(&self.rpc_url(), method, params).await
+        let url = self.rpc_url();
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        let resp = reqwest::Client::new()
+            .post(&url)
+            .json(&body)
+            .send()
+            .await
+            .with_context(|| format!("{method} POST {url}"))?;
+        let envelope: Value = resp.json().await.context("decode json-rpc response")?;
+        if let Some(err) = envelope.get("error").filter(|e| !e.is_null()) {
+            bail!("json-rpc error from {method}: {err}");
+        }
+        Ok(envelope.get("result").cloned().unwrap_or(Value::Null))
     }
 
     pub async fn generate_blocks(&self, n: u32) -> Result<()> {

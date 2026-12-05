@@ -5,7 +5,6 @@ mod child;
 pub mod fixture;
 mod mint;
 mod reorg;
-mod rpc;
 mod zallet;
 mod zebra;
 

@@ -1,13 +1,13 @@
-//! The SEV-SNP verifier: `tests/fixtures/attestation/vectors.json`.
+//! The SEV-SNP verifier: `vectors/attestation/vectors.json`.
 
-mod support;
+use zns_vectors as vectors;
 
 use serde::Deserialize;
 use sev::certs::snp::{builtin, Certificate};
 use sev::firmware::guest::{AttestationReport, GuestPolicy, KeyInfo};
 use sev::parser::ByteParser;
-use support::Expect;
 use zns_canon::attestation::{require_launch, verify_vcek_report};
+use zns_vectors::Expect;
 
 const CONTRACT: &str = "attestation";
 
@@ -19,8 +19,8 @@ struct Vectors {
     contract: String,
     report: String,
     vcek: String,
-    signature: support::Cases<Signature>,
-    launch: support::Cases<Launch>,
+    signature: vectors::Cases<Signature>,
+    launch: vectors::Cases<Launch>,
 }
 
 #[derive(Deserialize)]
@@ -46,15 +46,15 @@ struct Flip {
 struct Launch {
     name: String,
     source: String,
-    policy: support::HexU64,
-    family: support::HexU8,
-    model: support::HexU8,
-    snp: support::HexU8,
+    policy: vectors::HexU64,
+    family: vectors::HexU8,
+    model: vectors::HexU8,
+    snp: vectors::HexU8,
     expect: Expect,
 }
 
 fn report_bytes(v: &Vectors) -> Vec<u8> {
-    hex::decode(support::fixture(CONTRACT, &v.report)).expect("report hex")
+    hex::decode(vectors::artefact(CONTRACT, &v.report)).expect("report hex")
 }
 
 fn ask(generation: &str) -> Certificate {
@@ -68,9 +68,9 @@ fn ask(generation: &str) -> Certificate {
 
 #[test]
 fn signature() {
-    let v: Vectors = support::load(CONTRACT);
-    support::require_both_sides(CONTRACT, v.signature.iter().map(|c| &c.expect));
-    let vcek = Certificate::from_der(&support::fixture(CONTRACT, &v.vcek)).expect("VCEK");
+    let v: Vectors = vectors::load(CONTRACT);
+    vectors::require_both_sides(CONTRACT, v.signature.iter().map(|c| &c.expect));
+    let vcek = Certificate::from_der(&vectors::artefact(CONTRACT, &v.vcek)).expect("VCEK");
     for case in &v.signature {
         let mut bytes = report_bytes(&v);
         if let Some(flip) = &case.flip {
@@ -81,14 +81,14 @@ fn signature() {
             report.key_info = KeyInfo::from(bits);
         }
         let result = verify_vcek_report(&report, &ask(&case.ask), &vcek);
-        support::verdict(&case.name, &case.source, &case.expect, result);
+        vectors::verdict(&case.name, &case.source, &case.expect, result);
     }
 }
 
 #[test]
 fn launch() {
-    let v: Vectors = support::load(CONTRACT);
-    support::require_both_sides(CONTRACT, v.launch.iter().map(|c| &c.expect));
+    let v: Vectors = vectors::load(CONTRACT);
+    vectors::require_both_sides(CONTRACT, v.launch.iter().map(|c| &c.expect));
     let bytes = report_bytes(&v);
     for case in &v.launch {
         let mut report = AttestationReport::from_bytes(&bytes).expect("report parses");
@@ -97,6 +97,6 @@ fn launch() {
         report.cpuid_mod_id = Some(case.model.0);
         report.reported_tcb.snp = case.snp.0;
         let result = require_launch(&report);
-        support::verdict(&case.name, &case.source, &case.expect, result);
+        vectors::verdict(&case.name, &case.source, &case.expect, result);
     }
 }

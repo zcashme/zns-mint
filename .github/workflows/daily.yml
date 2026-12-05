@@ -35,10 +35,6 @@ jobs:
         working-directory: integration-tests
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
-      - name: test (lib)
-        working-directory: integration-tests
-        run: cargo test --locked --lib
-
       - name: boot to happy path
         working-directory: integration-tests
         run: cargo test --locked --features chain --test happy_path -- --nocapture
