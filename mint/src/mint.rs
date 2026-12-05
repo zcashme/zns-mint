@@ -65,6 +65,16 @@ pub(crate) fn decode_controller_ua<P: Parameters>(
     (ua.unknown().is_empty() && (ua.has_orchard() || ua.has_sapling())).then_some(ua)
 }
 
+/// The `<name>:<ua>` pair every request names.
+pub(crate) fn decode_name_and_ua<P: Parameters>(
+    network: &P,
+    fields: &mut Split<'_, char>,
+) -> Option<(Name, UnifiedAddress)> {
+    let name = Name::parse(fields.next()?)?;
+    let ua = decode_controller_ua(network, fields.next()?)?;
+    Some((name, ua))
+}
+
 /// ZNS action kinds.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Action {
@@ -243,7 +253,15 @@ impl Request {
     /// - `ZNS:delist:<name>:<ua>`
     /// - `ZNS:buy:<name>:<ua>`
     pub(crate) fn decode<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Request> {
-        decode_zns(memo, |verb, fields| match verb {
+        let Memo::Text(text) = Memo::try_from(memo).ok()? else {
+            return None;
+        };
+        let fields = &mut text.split(':');
+        if fields.next()? != "ZNS" {
+            return None;
+        }
+        let verb = fields.next()?;
+        let request = match verb {
             // Claims may lead with a pre-sale code; the discriminator is
             // whether the next field is a term.
             "claim" => {
@@ -259,71 +277,45 @@ impl Request {
                     return None;
                 }
                 let (name, ua) = decode_name_and_ua(network, fields)?;
-                Some(Request::Claim {
+                Request::Claim {
                     name,
                     ua,
                     term,
                     code,
-                })
+                }
             }
             "update" => {
                 let term = Term::parse(fields.next()?)?;
                 let (name, ua) = decode_name_and_ua(network, fields)?;
-                Some(Request::Update { name, ua, term })
+                Request::Update { name, ua, term }
             }
             "release" => {
-                decode_name_and_ua(network, fields).map(|(name, ua)| Request::Release { name, ua })
+                let (name, ua) = decode_name_and_ua(network, fields)?;
+                Request::Release { name, ua }
             }
             "list" | "auction" => {
                 let (name, ua) = decode_name_and_ua(network, fields)?;
                 let (pay_to, ask) = sale::decode_terms(network, Action::parse(verb)?, fields)?;
-                Some(Request::List(sale::Listing {
+                Request::List(sale::Listing {
                     name,
                     ua,
                     pay_to,
                     ask,
-                }))
+                })
             }
             "delist" => {
-                decode_name_and_ua(network, fields).map(|(name, ua)| Request::Delist { name, ua })
+                let (name, ua) = decode_name_and_ua(network, fields)?;
+                Request::Delist { name, ua }
             }
             "buy" => {
-                decode_name_and_ua(network, fields).map(|(name, ua)| Request::Buy { name, ua })
+                let (name, ua) = decode_name_and_ua(network, fields)?;
+                Request::Buy { name, ua }
             }
-            _ => None,
-        })
+            _ => return None,
+        };
+        // A field left unread refuses the memo.
+        fields.next().is_none().then_some(request)
     }
-}
-
-/// Runs `parse` on the verb and the fields after it in a `ZNS:<verb>:…`
-/// text memo. A field `parse` leaves unread refuses the memo.
-pub(crate) fn decode_zns<T>(
-    memo: &MemoBytes,
-    parse: impl FnOnce(&str, &mut Split<'_, char>) -> Option<T>,
-) -> Option<T> {
-    let Memo::Text(text) = Memo::try_from(memo).ok()? else {
-        return None;
-    };
-    let mut fields = text.split(':');
-    if fields.next()? != "ZNS" {
-        return None;
-    }
-    let verb = fields.next()?;
-    let value = parse(verb, &mut fields)?;
-    fields.next().is_none().then_some(value)
-}
-
-/// The `<name>:<ua>` pair every request names.
-pub(crate) fn decode_name_and_ua<P: Parameters>(
-    network: &P,
-    fields: &mut Split<'_, char>,
-) -> Option<(Name, UnifiedAddress)> {
-    let name = Name::parse(fields.next()?)?;
-    let ua = fields.next()?;
-    if ua.is_empty() {
-        return None;
-    }
-    Some((name, decode_controller_ua(network, ua)?))
 }
 
 /// A mint-issued challenge to a wallet, proving that the wallet controls a name via shielded-memos.
