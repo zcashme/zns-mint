@@ -10,9 +10,9 @@ use super::{
 };
 use crate::Zebrad;
 
-/// ZEC per request payment. Deliberately overpays the oracle-priced fees:
-/// intake is fail-closed and an underpay is a dead attempt.
-const PAYMENT_ZEC: f64 = 2.0;
+/// Zatoshis per request payment, 2 ZEC. Deliberately overpays the
+/// oracle-priced fees: intake is fail-closed and an underpay is a dead attempt.
+pub(crate) const PAYMENT_ZATS: u64 = 200_000_000;
 
 const SYNC_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -73,19 +73,7 @@ impl User {
 
     /// Spend shielded funds to the Treasury with `memo`; returns the txid.
     pub(crate) async fn pay_treasury(&self, memo: &str) -> Result<String> {
-        self.zallet.wait_until_synced(0, SYNC_TIMEOUT).await?;
-        let memo_hex: String = memo.bytes().map(|b| format!("{b:02x}")).collect();
-        let recipients = json!([
-            {
-                "address": treasury_ua()?,
-                "amount": PAYMENT_ZEC,
-                "memo": memo_hex,
-            }
-        ]);
-        self.zallet
-            .send_from_account("orchard", recipients, "FullPrivacy")
-            .await
-            .context("user pays treasury")
+        self.pay_treasury_zats(memo, PAYMENT_ZATS).await
     }
 
     /// Spend `zats` zatoshis to the Treasury with `memo`; returns the txid.
@@ -103,7 +91,7 @@ impl User {
         self.zallet
             .send_from_account("orchard", recipients, "FullPrivacy")
             .await
-            .context("user pays treasury (arbitrary amount)")
+            .context("user pays treasury")
     }
 
     /// A second wallet on the node, funded by a shielded transfer from
