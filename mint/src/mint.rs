@@ -16,7 +16,6 @@ pub use zcash_keys::address::UnifiedAddress;
 
 use transparent::address::TransparentAddress;
 use zcash_address::unified::{Container as _, Encoding};
-use zcash_primitives::transaction::fees::zip317::FeeRule;
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::{Memo, MemoBytes};
@@ -686,7 +685,6 @@ pub async fn relay(
     treasury_keys: &TreasuryKeys,
     spend_prover: &SpendParameters,
     output_prover: &OutputParameters,
-    fee_rule: &FeeRule,
     controller_ua: &UnifiedAddress,
     source: &CanonicalBlockSource,
     challenge: &OtpMemo,
@@ -712,7 +710,6 @@ pub async fn relay(
         treasury_keys,
         spend_prover,
         output_prover,
-        fee_rule,
         controller_ua,
         memo,
     ) {
@@ -757,7 +754,6 @@ pub async fn relay_buy(
     treasury_keys: &TreasuryKeys,
     spend_prover: &SpendParameters,
     output_prover: &OutputParameters,
-    fee_rule: &FeeRule,
     source: &CanonicalBlockSource,
     otp: &sale::BuyOtp,
 ) -> bool {
@@ -776,7 +772,6 @@ pub async fn relay_buy(
         treasury_keys,
         spend_prover,
         output_prover,
-        fee_rule,
         &otp.ua,
         memo,
     ) {

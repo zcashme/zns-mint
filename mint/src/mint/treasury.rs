@@ -124,9 +124,9 @@ pub fn issue_refund(
     treasury_keys: &crate::TreasuryKeys,
     spend_prover: &sapling::circuit::SpendParameters,
     output_prover: &sapling::circuit::OutputParameters,
-    fee_rule: &FeeRule,
     refund: &RefundRequest,
 ) -> Result<Option<Transaction>, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
+    let fee_rule = fee_rule();
     let to = Address::Unified(Box::new(refund.recipient().clone()));
     let payment = match refund.note() {
         Some(text) => {
@@ -270,9 +270,9 @@ pub fn sweep_to_vault(
     treasury_keys: &crate::TreasuryKeys,
     spend_prover: &sapling::circuit::SpendParameters,
     output_prover: &sapling::circuit::OutputParameters,
-    fee_rule: &FeeRule,
 ) -> Result<Option<Transaction>, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
-    let Some(proposal) = propose_vault_sweep(wallet, fee_rule)? else {
+    let fee_rule = fee_rule();
+    let Some(proposal) = propose_vault_sweep(wallet, &fee_rule)? else {
         return Ok(None);
     };
 
@@ -306,18 +306,17 @@ pub fn sweep_to_vault(
 /// Proposes, builds, and records a Treasury payment carrying an OTP challenge
 /// memo to the controller. Inputs and change use Ironwood when the controller
 /// has an Orchard receiver, otherwise Sapling. The challenge carries no value.
-/// Build failures are returned to the relay lane, which logs them and tries
-/// again on a later tip.
-#[allow(clippy::too_many_arguments)]
+/// Build failures are returned to `relay`, which logs them and tries again
+/// on a later tip.
 pub fn challenge(
     wallet: &mut Wallet<Network>,
     treasury_keys: &crate::TreasuryKeys,
     spend_prover: &sapling::circuit::SpendParameters,
     output_prover: &sapling::circuit::OutputParameters,
-    fee_rule: &FeeRule,
     controller: &zcash_keys::address::UnifiedAddress,
     memo: MemoBytes,
 ) -> Result<Transaction, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
+    let fee_rule = fee_rule();
     let payment = Payment::new(
         Address::Unified(Box::new(controller.clone())).to_zcash_address(&NETWORK),
         Some(CHALLENGE_RELAY_VALUE),

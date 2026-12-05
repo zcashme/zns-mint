@@ -65,7 +65,6 @@ async fn main() {
         #[cfg(not(feature = "non-tee"))]
         guest,
     } = Boot::start().await;
-    let fee_rule = treasury::fee_rule();
 
     zns_mint::metrics::install();
     zns_mint::metrics::identity(&treasury_address, &registry_ufvk);
@@ -173,7 +172,6 @@ async fn main() {
                     &treasury_keys,
                     &sapling_spend,
                     &sapling_output,
-                    &fee_rule,
                     &ua,
                     &source,
                     &pending.memo(),
@@ -679,7 +677,6 @@ async fn main() {
                 &treasury_keys,
                 &sapling_spend,
                 &sapling_output,
-                &fee_rule,
                 record.ua(),
                 &source,
                 &pending.memo(),
@@ -697,7 +694,6 @@ async fn main() {
                 &treasury_keys,
                 &sapling_spend,
                 &sapling_output,
-                &fee_rule,
                 &source,
                 &otp,
             )
@@ -794,7 +790,6 @@ async fn main() {
                 &registry_keys,
                 &sapling_spend,
                 &sapling_output,
-                &fee_rule,
                 note.clone(),
                 authority_nf,
                 tip,
@@ -857,7 +852,6 @@ async fn main() {
                 &treasury_keys,
                 &sapling_spend,
                 &sapling_output,
-                &fee_rule,
                 &refund,
             ) {
                 Ok(Some(tx)) => {
@@ -885,7 +879,6 @@ async fn main() {
                 &treasury_keys,
                 &sapling_spend,
                 &sapling_output,
-                &fee_rule,
             ) {
                 Ok(Some(tx)) => {
                     source.submit(&tx, "vault sweep").await;
