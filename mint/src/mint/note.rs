@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 
 use time::Timestamp;
-use zcash_address::unified::Encoding;
 use zcash_client_backend::data_api::DecryptedTransaction;
 use zcash_client_backend::{decrypt_transaction, TransferType};
 use zcash_keys::address::UnifiedAddress;
@@ -345,8 +344,9 @@ impl NameNote {
     /// Accepts exactly the canonical encoding: trailing-zero stripping, the
     /// six-field grammar (a list or an auction puts its terms before the
     /// predecessor), canonical decimal or `none` expiry, 64-char lowercase
-    /// hex predecessor, action-consistent fields (release: a valid UA and `none`
-    /// expiry; claim: zero predecessor; every other verb: nonzero predecessor),
+    /// hex predecessor, a UA a request could name, action-consistent fields
+    /// (release: `none` expiry; claim: zero predecessor; every other verb:
+    /// nonzero predecessor),
     /// and a re-encode that reproduces the input byte-for-byte.
     pub fn decode<P: Parameters>(params: &P, memo: &[u8; 512]) -> Option<Self> {
         let end = memo.iter().position(|&b| b == 0).unwrap_or(memo.len());
@@ -375,15 +375,7 @@ impl NameNote {
         }
 
         let name = Name::parse(parts[2])?;
-        let ua_str = parts[3];
-        let ua = {
-            let (net, revision, container) =
-                zcash_address::unified::Address::decode(ua_str).ok()?;
-            if net != params.network_type() || revision != zcash_address::unified::Revision::R0 {
-                return None;
-            }
-            UnifiedAddress::try_from(container).ok()?
-        };
+        let ua = super::decode_controller_ua(params, parts[3])?;
         let expires_at = Expiry::parse(parts[4])?;
 
         let mut prev_bytes = [0u8; 32];
@@ -399,7 +391,7 @@ impl NameNote {
         let note = match action {
             Action::List | Action::Auction => {
                 let (pay_to, ask) = terms?;
-                if prev_bytes == [0u8; 32] || ua_str.is_empty() {
+                if prev_bytes == [0u8; 32] {
                     return None;
                 }
                 NameNote::List {
@@ -414,7 +406,7 @@ impl NameNote {
                 }
             }
             Action::Delist => {
-                if prev_bytes == [0u8; 32] || ua_str.is_empty() {
+                if prev_bytes == [0u8; 32] {
                     return None;
                 }
                 NameNote::Delist {
@@ -425,7 +417,7 @@ impl NameNote {
                 }
             }
             Action::Claim => {
-                if prev_bytes != [0u8; 32] || ua_str.is_empty() {
+                if prev_bytes != [0u8; 32] {
                     return None;
                 }
                 NameNote::Claim {
@@ -435,7 +427,7 @@ impl NameNote {
                 }
             }
             Action::Update => {
-                if prev_bytes == [0u8; 32] || ua_str.is_empty() {
+                if prev_bytes == [0u8; 32] {
                     return None;
                 }
                 NameNote::Update {
@@ -446,7 +438,7 @@ impl NameNote {
                 }
             }
             Action::Sale => {
-                if prev_bytes == [0u8; 32] || ua_str.is_empty() {
+                if prev_bytes == [0u8; 32] {
                     return None;
                 }
                 NameNote::Sale {
@@ -459,7 +451,7 @@ impl NameNote {
             // A release MUST retain the released UA and encode the exact value
             // `none` for its expiry.
             Action::Release => {
-                if ua_str.is_empty() || expires_at != Expiry::Never || prev_bytes == [0u8; 32] {
+                if expires_at != Expiry::Never || prev_bytes == [0u8; 32] {
                     return None;
                 }
                 NameNote::Release {
