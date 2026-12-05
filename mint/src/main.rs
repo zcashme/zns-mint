@@ -24,7 +24,7 @@ use zns_mint::mint::sale::Market;
 use zns_mint::mint::treasury;
 use zns_mint::mint::treasury::OtpQueue;
 use zns_mint::mint::{
-    relay, relay_buy, spends_transparent, MintInbound, Request, Term, UnifiedAddress,
+    relay, spends_transparent, Action, MintInbound, Request, Term, UnifiedAddress,
     REGISTRY_ACCOUNT, TREASURY_ACCOUNT,
 };
 use zns_mint::zcash::{MempoolChangeKind, TipSession, TransportError};
@@ -172,10 +172,11 @@ async fn main() {
                     &treasury_keys,
                     &sapling_spend,
                     &sapling_output,
-                    &ua,
                     &source,
-                    &pending.memo(),
-                    "mempool",
+                    &ua,
+                    pending.memo().encode(&NETWORK),
+                    pending.request.name(),
+                    pending.request.action(),
                 )
                 .await
                 {
@@ -677,10 +678,11 @@ async fn main() {
                 &treasury_keys,
                 &sapling_spend,
                 &sapling_output,
-                record.ua(),
                 &source,
-                &pending.memo(),
-                "tip",
+                record.ua(),
+                pending.memo().encode(&NETWORK),
+                pending.request.name(),
+                pending.request.action(),
             )
             .await
             {
@@ -689,13 +691,16 @@ async fn main() {
         }
 
         for otp in market.unrelayed() {
-            if relay_buy(
+            if relay(
                 &mut wallet,
                 &treasury_keys,
                 &sapling_spend,
                 &sapling_output,
                 &source,
-                &otp,
+                &otp.ua,
+                otp.encode(&NETWORK),
+                &otp.name,
+                Action::Sale,
             )
             .await
             {

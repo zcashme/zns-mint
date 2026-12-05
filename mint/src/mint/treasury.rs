@@ -303,11 +303,9 @@ pub fn sweep_to_vault(
     ))
 }
 
-/// Proposes, builds, and records a Treasury payment carrying an OTP challenge
-/// memo to the controller. Inputs and change use Ironwood when the controller
-/// has an Orchard receiver, otherwise Sapling. The challenge carries no value.
-/// Build failures are returned to `relay`, which logs them and tries again
-/// on a later tip.
+/// Builds and records a zero-value Treasury payment carrying an OTP memo.
+/// Inputs and change are Ironwood when the recipient has an Orchard
+/// receiver, otherwise Sapling.
 pub fn challenge(
     wallet: &mut Wallet<Network>,
     treasury_keys: &crate::TreasuryKeys,

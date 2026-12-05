@@ -201,7 +201,7 @@ async fn poll_submitted_note(
     Ok(Some(note))
 }
 
-/// Wait for the mint's `controller challenged` line for `name` and
+/// Wait for the mint's `OTP sent` line for `name` and
 /// `action` after `mark`; returns the challenge txid. With `poke`, one block
 /// is mined if nothing came after 90 s. The happy path does not poke: the
 /// mint has to challenge from the block that carries the request.
