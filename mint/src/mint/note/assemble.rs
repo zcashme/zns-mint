@@ -49,7 +49,7 @@ pub enum PrepareError {
 
 /// Builds a Name Note transaction and its fee without recording a send.
 /// `authority_nf` is the claim anchor or the predecessor; Treasury fee
-/// notes cover the fee at `fee_rule`.
+/// notes cover the fee at the Treasury's fixed fee rule.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare(
     wallet: &mut Wallet<Network>,
@@ -57,12 +57,12 @@ pub fn prepare(
     registry_keys: &RegistryKeys,
     spend_prover: &sapling::circuit::SpendParameters,
     output_prover: &sapling::circuit::OutputParameters,
-    fee_rule: &FeeRule,
     note: NameNote,
     authority_nf: orchard::note::Nullifier,
     tip: BlockHeight,
     target_height: BlockHeight,
 ) -> Result<(Transaction, Zatoshis), PrepareError> {
+    let fee_rule = crate::mint::treasury::fee_rule();
     let authority = wallet
         .unspent_ironwood_note_by_nullifier(
             REGISTRY_ACCOUNT,
@@ -89,7 +89,7 @@ pub fn prepare(
     let mut fee_funding = Zatoshis::ZERO;
     let transaction_fee = loop {
         let action_count = (fixed_spends + fee_notes.len()).max(fixed_outputs).max(2);
-        let f = fee(fee_rule, target_height, action_count)?;
+        let f = fee(&fee_rule, target_height, action_count)?;
         if fee_funding >= f {
             break f;
         }
@@ -187,7 +187,7 @@ pub fn prepare(
             rand::rand_core::UnwrapErr(rand::rngs::SysRng),
             spend_prover,
             output_prover,
-            fee_rule,
+            &fee_rule,
         )
         .map_err(PrepareError::Builder)?;
     Ok((built.transaction().clone(), transaction_fee))

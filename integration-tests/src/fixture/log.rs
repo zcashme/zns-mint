@@ -64,9 +64,9 @@ pub(crate) fn name_notes_sent(log: &str, name: &str, action: &str) -> Vec<String
     txids(log, "NameNote order sent", name, action)
 }
 
-/// The txid of the latest `controller challenged` for `name` and `action`.
+/// The txid of the latest `OTP sent` for `name` and `action`.
 pub(crate) fn challenge_relayed(log: &str, name: &str, action: &str) -> Option<String> {
-    txids(log, "controller challenged", name, action).pop()
+    txids(log, "OTP sent", name, action).pop()
 }
 
 fn txids(log: &str, message: &str, name: &str, action: &str) -> Vec<String> {

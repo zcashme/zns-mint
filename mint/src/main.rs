@@ -24,7 +24,7 @@ use zns_mint::mint::sale::Market;
 use zns_mint::mint::treasury;
 use zns_mint::mint::treasury::OtpQueue;
 use zns_mint::mint::{
-    relay, relay_buy, spends_transparent, MintInbound, Request, Term, UnifiedAddress,
+    relay, spends_transparent, Action, MintInbound, Request, Term, UnifiedAddress,
     REGISTRY_ACCOUNT, TREASURY_ACCOUNT,
 };
 use zns_mint::zcash::{MempoolChangeKind, TipSession, TransportError};
@@ -65,7 +65,6 @@ async fn main() {
         #[cfg(not(feature = "non-tee"))]
         guest,
     } = Boot::start().await;
-    let fee_rule = treasury::fee_rule();
 
     zns_mint::metrics::install();
     zns_mint::metrics::identity(&treasury_address, &registry_ufvk);
@@ -173,11 +172,11 @@ async fn main() {
                     &treasury_keys,
                     &sapling_spend,
                     &sapling_output,
-                    &fee_rule,
-                    &ua,
                     &source,
-                    &pending.memo(),
-                    "mempool",
+                    &ua,
+                    pending.memo().encode(&NETWORK),
+                    pending.request.name(),
+                    pending.request.action(),
                 )
                 .await
                 {
@@ -679,11 +678,11 @@ async fn main() {
                 &treasury_keys,
                 &sapling_spend,
                 &sapling_output,
-                &fee_rule,
-                record.ua(),
                 &source,
-                &pending.memo(),
-                "tip",
+                record.ua(),
+                pending.memo().encode(&NETWORK),
+                pending.request.name(),
+                pending.request.action(),
             )
             .await
             {
@@ -692,14 +691,16 @@ async fn main() {
         }
 
         for otp in market.unrelayed() {
-            if relay_buy(
+            if relay(
                 &mut wallet,
                 &treasury_keys,
                 &sapling_spend,
                 &sapling_output,
-                &fee_rule,
                 &source,
-                &otp,
+                &otp.ua,
+                otp.encode(&NETWORK),
+                &otp.name,
+                Action::Sale,
             )
             .await
             {
@@ -794,7 +795,6 @@ async fn main() {
                 &registry_keys,
                 &sapling_spend,
                 &sapling_output,
-                &fee_rule,
                 note.clone(),
                 authority_nf,
                 tip,
@@ -857,7 +857,6 @@ async fn main() {
                 &treasury_keys,
                 &sapling_spend,
                 &sapling_output,
-                &fee_rule,
                 &refund,
             ) {
                 Ok(Some(tx)) => {
@@ -885,7 +884,6 @@ async fn main() {
                 &treasury_keys,
                 &sapling_spend,
                 &sapling_output,
-                &fee_rule,
             ) {
                 Ok(Some(tx)) => {
                     source.submit(&tx, "vault sweep").await;

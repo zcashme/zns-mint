@@ -16,7 +16,6 @@ pub use zcash_keys::address::UnifiedAddress;
 
 use transparent::address::TransparentAddress;
 use zcash_address::unified::{Container as _, Encoding};
-use zcash_primitives::transaction::fees::zip317::FeeRule;
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::{Memo, MemoBytes};
@@ -675,126 +674,59 @@ pub fn apply_block(
 }
 
 // ===========================================================================
-// OtpMemo submission
+// OTP submission
 // ===========================================================================
 
-/// Builds and submits a controller challenge. Returns false when Treasury
-/// funds or node acceptance defer it.
+/// Builds a payment carrying `memo` to `to` and submits it. Returns false
+/// when the memo did not encode, the Treasury cannot fund it yet, or the
+/// node refuses it.
 #[allow(clippy::too_many_arguments)]
 pub async fn relay(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
     spend_prover: &SpendParameters,
     output_prover: &OutputParameters,
-    fee_rule: &FeeRule,
-    controller_ua: &UnifiedAddress,
     source: &CanonicalBlockSource,
-    challenge: &OtpMemo,
-    lane: &'static str,
+    to: &UnifiedAddress,
+    memo: Option<MemoBytes>,
+    name: &Name,
+    action: Action,
 ) -> bool {
-    let memo = match challenge.encode(&NETWORK) {
-        Some(memo) => memo,
-        None if challenge.action.is_claim() => {
-            unreachable!("claims never enter the controller challenge relay")
-        }
-        None => {
-            tracing::error!(
-                lane,
-                name = %challenge.name.as_str(),
-                action = challenge.action.as_str(),
-                "controller challenge memo exceeds the ZIP-302 512-byte limit"
-            );
-            return false;
-        }
+    let Some(memo) = memo else {
+        tracing::error!(
+            name = %name.as_str(),
+            action = action.as_str(),
+            "OTP memo exceeds the memo size limit"
+        );
+        return false;
     };
-    let transaction = match treasury::challenge(
-        wallet,
-        treasury_keys,
-        spend_prover,
-        output_prover,
-        fee_rule,
-        controller_ua,
-        memo,
-    ) {
-        Ok(transaction) => transaction,
-        Err(error) => {
-            tracing::warn!(
-                lane,
-                %error,
-                name = %challenge.name.as_str(),
-                action = challenge.action.as_str(),
-                "controller challenge not built"
-            );
-            return false;
-        }
-    };
-    if source.submit(&transaction, "controller challenge").await {
+    let transaction =
+        match treasury::challenge(wallet, treasury_keys, spend_prover, output_prover, to, memo) {
+            Ok(transaction) => transaction,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    name = %name.as_str(),
+                    action = action.as_str(),
+                    "OTP not built"
+                );
+                return false;
+            }
+        };
+    if source.submit(&transaction, "otp").await {
         tracing::info!(
-            lane,
             txid = %transaction.txid(),
-            name = %challenge.name.as_str(),
-            action = challenge.action.as_str(),
-            "controller challenged"
+            name = %name.as_str(),
+            action = action.as_str(),
+            "OTP sent"
         );
         true
     } else {
         tracing::debug!(
-            lane,
-            name = %challenge.name.as_str(),
-            action = challenge.action.as_str(),
-            "controller challenge rejected — deferred"
+            name = %name.as_str(),
+            action = action.as_str(),
+            "OTP rejected — deferred"
         );
-        false
-    }
-}
-
-/// Submits the buy OTP. The memo verb is `buyotp`, so it cannot be
-/// read as an update or release challenge. Returns false when Treasury
-/// funds or node acceptance defer it.
-#[allow(clippy::too_many_arguments)]
-pub async fn relay_buy(
-    wallet: &mut Wallet<Network>,
-    treasury_keys: &TreasuryKeys,
-    spend_prover: &SpendParameters,
-    output_prover: &OutputParameters,
-    fee_rule: &FeeRule,
-    source: &CanonicalBlockSource,
-    otp: &sale::BuyOtp,
-) -> bool {
-    let memo = match otp.encode(&NETWORK) {
-        Some(memo) => memo,
-        None => {
-            tracing::error!(
-                name = %otp.name.as_str(),
-                "buy OTP memo exceeds the ZIP-302 512-byte limit"
-            );
-            return false;
-        }
-    };
-    let transaction = match treasury::challenge(
-        wallet,
-        treasury_keys,
-        spend_prover,
-        output_prover,
-        fee_rule,
-        &otp.ua,
-        memo,
-    ) {
-        Ok(transaction) => transaction,
-        Err(error) => {
-            tracing::warn!(%error, name = %otp.name.as_str(), "buy OTP not built");
-            return false;
-        }
-    };
-    if source.submit(&transaction, "buy otp").await {
-        tracing::info!(
-            txid = %transaction.txid(),
-            name = %otp.name.as_str(),
-            "buy OTP sent"
-        );
-        true
-    } else {
-        tracing::debug!(name = %otp.name.as_str(), "buy OTP rejected — deferred");
         false
     }
 }
