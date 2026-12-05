@@ -1,6 +1,6 @@
-//! Access codes: `tests/fixtures/access_code/vectors.json`.
+//! Access codes: `vectors/access_code/vectors.json`.
 
-mod support;
+use zns_vectors as vectors;
 
 use serde::Deserialize;
 use x25519_dalek::{PublicKey, StaticSecret};
@@ -14,11 +14,11 @@ struct Vectors {
     /// What the file pins; read by people, not by the test.
     #[allow(dead_code)]
     contract: String,
-    seed_scalar: support::Cases<SeedScalar>,
-    purpose: support::Cases<Purpose>,
-    code: support::Cases<Code>,
-    seed_to_code: support::Cases<SeedToCode>,
-    accepts: support::Cases<Accepts>,
+    seed_scalar: vectors::Cases<SeedScalar>,
+    purpose: vectors::Cases<Purpose>,
+    code: vectors::Cases<Code>,
+    seed_to_code: vectors::Cases<SeedToCode>,
+    accepts: vectors::Cases<Accepts>,
 }
 
 #[derive(Deserialize)]
@@ -80,8 +80,8 @@ fn six_digits(n: u32) -> String {
 
 #[test]
 fn seed_scalar_and_public_key() {
-    for v in support::load::<Vectors>("access_code").seed_scalar {
-        let scalar = seed_scalar(&support::hex32(&v.seed));
+    for v in vectors::load::<Vectors>("access_code").seed_scalar {
+        let scalar = seed_scalar(&vectors::hex32(&v.seed));
         assert_eq!(hex::encode(*scalar), v.scalar, "{} ({})", v.name, v.source);
         let public = PublicKey::from(&StaticSecret::from(*scalar));
         assert_eq!(
@@ -96,16 +96,16 @@ fn seed_scalar_and_public_key() {
 
 #[test]
 fn purpose_step() {
-    for v in support::load::<Vectors>("access_code").purpose {
-        let got = purpose(&support::hex32(&v.shared));
+    for v in vectors::load::<Vectors>("access_code").purpose {
+        let got = purpose(&vectors::hex32(&v.shared));
         assert_eq!(hex::encode(*got), v.purpose, "{} ({})", v.name, v.source);
     }
 }
 
 #[test]
 fn code_from_purpose_key() {
-    for v in support::load::<Vectors>("access_code").code {
-        let got = code(&support::hex32(&v.purpose_key), &v.label);
+    for v in vectors::load::<Vectors>("access_code").code {
+        let got = code(&vectors::hex32(&v.purpose_key), &v.label);
         assert_eq!(six_digits(got), v.code, "{} ({})", v.name, v.source);
     }
 }
@@ -114,8 +114,8 @@ fn code_from_purpose_key() {
 /// key, so the mint cannot judge codes with anything canon does not.
 #[test]
 fn code_from_seed() {
-    for v in support::load::<Vectors>("access_code").seed_to_code {
-        let seed = support::hex32(&v.seed);
+    for v in vectors::load::<Vectors>("access_code").seed_to_code {
+        let seed = vectors::hex32(&v.seed);
         assert_eq!(
             hex::encode(*purpose_key(&seed)),
             v.purpose_key,
@@ -136,13 +136,13 @@ fn code_from_seed() {
 /// case.
 #[test]
 fn accepts() {
-    let cases = support::load::<Vectors>("access_code").accepts;
+    let cases = vectors::load::<Vectors>("access_code").accepts;
     assert!(
         cases.iter().any(|c| c.accepted) && cases.iter().any(|c| !c.accepted),
         "access_code: the gate's vectors need an accept case and a refuse case"
     );
     for v in cases {
-        let key = AccessCodeDerivationKey::from_seed(&support::hex32(&v.seed));
+        let key = AccessCodeDerivationKey::from_seed(&vectors::hex32(&v.seed));
         let name = Name::parse(&v.label).expect("valid name");
         let offered = v
             .offered

@@ -1,6 +1,6 @@
-//! The genesis document: `tests/fixtures/genesis/vectors.json`.
+//! The genesis document: `vectors/genesis/vectors.json`.
 
-mod support;
+use zns_vectors as vectors;
 
 use serde::Deserialize;
 use zns_canon::genesis::{self, genesis_report_data, Anchor, GenesisRecord, NetworkId};
@@ -11,7 +11,7 @@ struct Vectors {
     /// What the file pins; read by people, not by the test.
     #[allow(dead_code)]
     contract: String,
-    document: support::Cases<Document>,
+    document: vectors::Cases<Document>,
 }
 
 /// One finished ceremony, from the custody manifest's anchor to what boot
@@ -32,7 +32,7 @@ struct Document {
 
 #[test]
 fn document() {
-    for v in support::load::<Vectors>("genesis").document {
+    for v in vectors::load::<Vectors>("genesis").document {
         let anchor = Anchor::read(&v.manifest)
             .unwrap_or_else(|e| panic!("{}: manifest anchor: {e}", v.name));
         let network = match v.network.as_str() {
@@ -42,8 +42,8 @@ fn document() {
         };
         let record = GenesisRecord::new(
             network,
-            support::hex32(&v.seed_fingerprint),
-            support::hex32(&v.capsule_hash),
+            vectors::hex32(&v.seed_fingerprint),
+            vectors::hex32(&v.capsule_hash),
             &anchor,
         );
         assert_eq!(

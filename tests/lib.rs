@@ -1,9 +1,11 @@
-//! Shared by the vector tests. Each contract keeps its cases in
-//! `tests/fixtures/<contract>/vectors.json`, next to the artefacts they
+//! The vector tests' loader. Each contract keeps its cases in
+//! `vectors/<contract>/vectors.json`, next to the artefacts they
 //! name. A case says where it came from; the test only replays it.
-
-// Each test binary uses part of this module.
-#![allow(dead_code)]
+//!
+//! Every file is read strictly, so a mistake in it fails at load instead of
+//! quietly checking less. Each test's case types deny unknown keys, since a
+//! misspelled optional key would drop the check it switches on, and require
+//! a `source`, which failures print.
 
 use std::fmt::Display;
 use std::path::PathBuf;
@@ -13,11 +15,11 @@ use serde::Deserialize;
 
 fn dir(contract: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
+        .join("vectors")
         .join(contract)
 }
 
-/// `tests/fixtures/<contract>/vectors.json`.
+/// `vectors/<contract>/vectors.json`.
 pub fn load<T: DeserializeOwned>(contract: &str) -> T {
     let path = dir(contract).join("vectors.json");
     let text =
@@ -26,7 +28,7 @@ pub fn load<T: DeserializeOwned>(contract: &str) -> T {
 }
 
 /// An artefact a case names, from the contract's own folder.
-pub fn fixture(contract: &str, file: &str) -> Vec<u8> {
+pub fn artefact(contract: &str, file: &str) -> Vec<u8> {
     let path = dir(contract).join(file);
     std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }

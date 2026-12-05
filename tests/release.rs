@@ -1,10 +1,10 @@
-//! Release provenance: `tests/fixtures/release/vectors.json`.
+//! Release provenance: `vectors/release/vectors.json`.
 
-mod support;
+use zns_vectors as vectors;
 
 use serde::Deserialize;
-use support::Expect;
 use zns_canon::upgrade::{verify_zcashme_asset, verify_zcashme_digest, ZcashmeRelease};
+use zns_vectors::Expect;
 
 const CONTRACT: &str = "release";
 
@@ -14,7 +14,7 @@ struct Vectors {
     /// What the file pins; read by people, not by the test.
     #[allow(dead_code)]
     contract: String,
-    release: support::Cases<Release>,
+    release: vectors::Cases<Release>,
 }
 
 /// A case without `repository` and `workflow` is a release of
@@ -35,10 +35,10 @@ struct Release {
 
 #[test]
 fn release() {
-    let v: Vectors = support::load(CONTRACT);
-    support::require_both_sides(CONTRACT, v.release.iter().map(|c| &c.expect));
+    let v: Vectors = vectors::load(CONTRACT);
+    vectors::require_both_sides(CONTRACT, v.release.iter().map(|c| &c.expect));
     for case in &v.release {
-        let bundle = support::fixture(CONTRACT, &case.bundle);
+        let bundle = vectors::artefact(CONTRACT, &case.bundle);
         let release = match (&case.repository, &case.workflow) {
             (Some(repository), Some(workflow)) => ZcashmeRelease {
                 repository,
@@ -51,16 +51,16 @@ fn release() {
                 case.name
             ),
         };
-        let digest = support::hex32(&case.digest);
+        let digest = vectors::hex32(&case.digest);
         let result = match &case.asset {
             // The asset itself: its SHA-256 must be the digest the case pins.
             Some(asset) => {
-                verify_zcashme_asset(&support::fixture(CONTRACT, asset), &release, &case.tag).map(
+                verify_zcashme_asset(&vectors::artefact(CONTRACT, asset), &release, &case.tag).map(
                     |got| assert_eq!(got, digest, "{} ({}): asset digest", case.name, case.source),
                 )
             }
             None => verify_zcashme_digest(&digest, &release, &case.tag),
         };
-        support::verdict(&case.name, &case.source, &case.expect, result);
+        vectors::verdict(&case.name, &case.source, &case.expect, result);
     }
 }

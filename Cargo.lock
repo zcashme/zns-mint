@@ -4901,3 +4901,17 @@ dependencies = [
  "zip321",
  "zns-canon",
 ]
+
+[[package]]
+name = "zns-vectors"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sev",
+ "x25519-dalek",
+ "zcash_protocol",
+ "zns-canon",
+ "zns-mint",
+]

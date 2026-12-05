@@ -109,9 +109,3 @@ jobs:
 
       - name: test (keygen testnet)
         run: cargo test --locked -p zns-keygen --features testnet
-
-      # Every integration test but the chain ones (feature `chain`), which
-      # need zebrad and zallet and run in Daily.
-      - name: test (integration-tests, no chain)
-        working-directory: integration-tests
-        run: cargo test --locked --tests

@@ -1,0 +1,47 @@
+[package]
+name = "zns-vectors"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+description = "zns-canon and the mint checked against real outside data"
+# The tests sit beside lib.rs, not in a tests/ subfolder.
+autotests = false
+
+[lib]
+path = "lib.rs"
+
+# The loader.
+[dependencies]
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# What the tests check, and the upstream types they build inputs with.
+# Dev-only: resolver 2 keeps their features out of every release build.
+[dev-dependencies]
+zns-canon = { path = "../canon" }
+zns-mint = { path = "../mint" }
+zcash_protocol = { version = "0.11", default-features = false }
+sev = { version = "8.0.0", default-features = false, features = ["snp", "crypto_nossl"] }
+x25519-dalek = { version = "3", features = ["static_secrets", "zeroize"] }
+
+[[test]]
+name = "access_code"
+path = "access_code.rs"
+
+[[test]]
+name = "attestation"
+path = "attestation.rs"
+
+[[test]]
+name = "genesis"
+path = "genesis.rs"
+
+[[test]]
+name = "identity"
+path = "identity.rs"
+
+[[test]]
+name = "release"
+path = "release.rs"

@@ -1,6 +1,6 @@
-//! The mint's published identity: `tests/fixtures/identity/vectors.json`.
+//! The mint's published identity: `vectors/identity/vectors.json`.
 
-mod support;
+use zns_vectors as vectors;
 
 use serde::Deserialize;
 use zcash_protocol::consensus::NetworkType;
@@ -12,8 +12,8 @@ struct Vectors {
     /// What the file pins; read by people, not by the test.
     #[allow(dead_code)]
     contract: String,
-    report_data: support::Cases<ReportData>,
-    document: support::Cases<Document>,
+    report_data: vectors::Cases<ReportData>,
+    document: vectors::Cases<Document>,
 }
 
 #[derive(Deserialize)]
@@ -40,7 +40,7 @@ struct Document {
 
 #[test]
 fn report_data() {
-    for v in support::load::<Vectors>("identity").report_data {
+    for v in vectors::load::<Vectors>("identity").report_data {
         let got = identity::report_data(&v.treasury_ua, &v.registry_ufvk);
         assert_eq!(hex::encode(got), v.report_data, "{} ({})", v.name, v.source);
     }
@@ -48,7 +48,7 @@ fn report_data() {
 
 #[test]
 fn document() {
-    for v in support::load::<Vectors>("identity").document {
+    for v in vectors::load::<Vectors>("identity").document {
         let network = match v.network.as_str() {
             "mainnet" => NetworkType::Main,
             "testnet" => NetworkType::Test,
