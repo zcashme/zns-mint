@@ -34,11 +34,24 @@ impl ChildProcess {
         }
     }
 
+    /// The log so far.
+    ///
+    /// A character the child is still writing when the read lands is left
+    /// out until a later read, and any other invalid byte is replaced. So
+    /// every read starts with the text of the one before, and a length
+    /// taken from one read is a mark into every later one.
     pub(crate) fn log_text(&self) -> String {
-        match &self.stderr_path {
-            Some(path) => std::fs::read_to_string(path).unwrap_or_default(),
-            None => String::new(),
+        let Some(path) = &self.stderr_path else {
+            return String::new();
+        };
+        let mut bytes = std::fs::read(path).unwrap_or_default();
+        // `error_len() == None`: the read cut off a character at its end.
+        if let Err(error) = std::str::from_utf8(&bytes) {
+            if error.error_len().is_none() {
+                bytes.truncate(error.valid_up_to());
+            }
         }
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 
     pub(crate) fn exit_detail(&self) -> String {

@@ -109,12 +109,6 @@ pub(crate) async fn verified_name_notes(
     Ok(notes)
 }
 
-/// Whether a block contains `txid`.
-pub(crate) async fn block_contains_txid(zebra: &Zebrad, height: u32, txid: &str) -> Result<bool> {
-    let block = read_block(zebra, height).await?;
-    Ok(block.vtx().iter().any(|tx| tx.txid().to_string() == txid))
-}
-
 pub(super) async fn read_block(zebra: &Zebrad, height: u32) -> Result<Block> {
     let network = regtest_network();
     let hex = zebra
@@ -190,62 +184,4 @@ async fn scan_block(zebra: &Zebrad, height: u32) -> Result<Vec<VerifiedNameNote>
         }
     }
     Ok(found)
-}
-
-/// `txid=` on the mint line that reports the Name Note was submitted.
-pub(crate) fn registration_txid(log: &str, name: &str) -> Option<String> {
-    for line in log.lines() {
-        let line = strip_ansi(line);
-        let submitted = line.contains("NameNote order sent")
-            || line.contains("NameNote order in flight")
-            || line.contains("registration in flight");
-        if !(submitted && line.contains(name)) {
-            continue;
-        }
-        return extract_txid(&line);
-    }
-    None
-}
-
-/// The mint's controller-challenge line for `name`/`action`, if relayed.
-pub(crate) fn challenge_txid(log: &str, name: &str, action: &str) -> Option<String> {
-    for line in log.lines() {
-        let line = strip_ansi(line);
-        if !(line.contains("controller challenged") && line.contains(name) && line.contains(action))
-        {
-            continue;
-        }
-        return extract_txid(&line);
-    }
-    None
-}
-
-/// The hex `txid=` value on a line, if present and well-formed.
-fn extract_txid(line: &str) -> Option<String> {
-    let rest = line.split("txid=").nth(1)?;
-    let txid = rest
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .next()?
-        .trim_matches('"');
-    (txid.len() == 64 && txid.bytes().all(|b| b.is_ascii_hexdigit())).then(|| txid.to_string())
-}
-
-/// Strip ANSI CSI sequences — mint logs carry color escapes when the
-/// environment forces them (e.g. `COLORTERM`), which otherwise splits the
-/// `txid=` field separator.
-fn strip_ansi(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' {
-            for c2 in chars.by_ref() {
-                if c2.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }

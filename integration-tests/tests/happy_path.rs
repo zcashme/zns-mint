@@ -113,7 +113,8 @@ async fn boot_then_claim_update_release() -> Result<()> {
     let mint = Stack::launch_mint(&mut zebra, mint_bin, birthday, &anchor_txid).await?;
     let mut stack = Stack { zebra, mint, user };
 
-    let claim_note = claim(&mut stack).await?;
+    // Unprotected, so the claim needs no access code.
+    let claim_note = claim(&mut stack, "alice").await?;
     let update_note = update(&mut stack, &claim_note, &new_owner.ua).await?;
     // The name is the second wallet's now. The mint relays the release
     // challenge to it, and only its wallet can read the code.

@@ -17,11 +17,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use hmac::{KeyInit, Mac};
-use serde_json::json;
 
+use crate::fixture::log::{self, field_u32, name_notes_sent, strip_ansi, tail};
 use crate::fixture::{
-    treasury_payouts_to, verified_name_notes, wait_for_verified_name_note, Payout, Stack,
-    VerifiedNameNote,
+    read_otp, treasury_payouts_to, verified_name_notes, wait_for_challenge,
+    wait_for_verified_name_note, Payout, Stack, VerifiedNameNote, PAYMENT_ZATS,
 };
 
 /// The name a reorg is not allowed to drop.
@@ -36,8 +36,6 @@ const REFUND_NAME: &str = "alice";
 const REFUND_ZATS: u64 = 10_000_000;
 /// What the Treasury pays back for [`REFUND_ZATS`]: the payment less `CHALLENGE_FEE`.
 const REFUNDED_ZATS: u64 = REFUND_ZATS - 100_000;
-/// 2 ZEC, the fixture's request payment.
-const CLAIM_ZATS: u64 = 200_000_000;
 
 const SCAN_TIMEOUT: Duration = Duration::from_secs(120);
 const DECIDE_TIMEOUT: Duration = Duration::from_secs(180);
@@ -67,7 +65,7 @@ async fn refunds(stack: &mut Stack) -> Result<()> {
     stack.zebra.generate_blocks(1).await?;
     let height = wait_tx_height(stack, &txid).await?;
     wait_for(stack, DECIDE_TIMEOUT, "refund admit", false, |log| {
-        log.contains("payment refund") && log.contains(&txid)
+        log::refund(log, &txid).is_some()
     })
     .await?;
     wait_rules(stack, height, 0).await?;
@@ -101,7 +99,7 @@ async fn refunds(stack: &mut Stack) -> Result<()> {
     }
     eprintln!("refund rebroadcast {txid} at {replayed}");
     wait_for(stack, DECIDE_TIMEOUT, "refund replay admit", false, |log| {
-        tail(log, mark).contains("payment refund") && tail(log, mark).contains(&txid)
+        log::refund(tail(log, mark), &txid).is_some()
     })
     .await?;
     // Built on the pass after the payment's block, into Zebra's mempool; the
@@ -150,7 +148,7 @@ async fn claim_protected(stack: &mut Stack, name: &str) -> Result<(String, Verif
     );
     let mark = stack.mint.log_text().len();
     let scan_from = stack.zebra.tip_height().await?;
-    let pay = pay_treasury(stack, &memo, CLAIM_ZATS).await?;
+    let pay = pay_treasury(stack, &memo, PAYMENT_ZATS).await?;
     eprintln!("claim {name} payment {pay}");
     stack.zebra.generate_blocks(1).await?;
     let note = wait_name_note(stack, mark, scan_from, name, &pay).await?;
@@ -194,14 +192,15 @@ async fn reorg_confirmation(
     // The rewind pass proves the resubmit on its own. Mining here would let
     // the still-valid original transaction confirm before that pass logs it.
     wait_for(stack, SETTLE_TIMEOUT, "name note resubmit", false, |log| {
-        submitted_txid(tail(log, mark), note.name.as_str(), "claim").is_some()
+        !name_notes_sent(tail(log, mark), note.name.as_str(), "claim").is_empty()
     })
     .await?;
-    let resubmitted = submitted_txid(
+    let resubmitted = name_notes_sent(
         tail(&stack.mint.log_text(), mark),
         note.name.as_str(),
         "claim",
     )
+    .pop()
     .context("resubmit line lost")?;
     wait_state(stack, &note.name, Some(1), DECIDE_TIMEOUT).await?;
     let ancestor = note.height - 1;
@@ -282,13 +281,14 @@ async fn orphan_payment(
 async fn otp_wipe(stack: &mut Stack, name: &str) -> Result<()> {
     let request = format!("ZNS:update:none:{name}:{}", stack.user.ua);
     let mark = stack.mint.log_text().len();
-    let pay = pay_treasury(stack, &request, CLAIM_ZATS).await?;
+    let pay = pay_treasury(stack, &request, PAYMENT_ZATS).await?;
     eprintln!("update payment {pay}");
     stack.zebra.generate_blocks(1).await?;
-    let challenge = wait_challenge(stack, mark, name, &pay).await?;
+    let challenge = wait_for_challenge(stack, mark, name, "update", &pay, true).await?;
     eprintln!("challenge {challenge}");
     wait_state(stack, name, Some(2), DECIDE_TIMEOUT).await?;
-    let code = read_otp(stack, &challenge).await?;
+    let ua = stack.user.ua.clone();
+    let code = read_otp(stack, &challenge, &ua).await?;
 
     let stable = stack.zebra.tip_height().await?;
     wait_scanned(stack, stable, 0).await?;
@@ -319,7 +319,7 @@ async fn otp_wipe(stack: &mut Stack, name: &str) -> Result<()> {
     stack.zebra.generate_blocks(1).await?;
     let echo_height = wait_tx_height(stack, &echo_txid).await?;
     wait_for(stack, DECIDE_TIMEOUT, "stale otp refund", false, |log| {
-        tail(log, echo_mark).contains("payment refund") && tail(log, echo_mark).contains(&echo_txid)
+        log::refund(tail(log, echo_mark), &echo_txid).is_some()
     })
     .await?;
     // `mint rules applied at canonical tip` is logged after Name Note
@@ -343,10 +343,10 @@ async fn otp_wipe(stack: &mut Stack, name: &str) -> Result<()> {
     }
 
     let fresh_mark = stack.mint.log_text().len();
-    let fresh_pay = pay_treasury(stack, &request, CLAIM_ZATS).await?;
+    let fresh_pay = pay_treasury(stack, &request, PAYMENT_ZATS).await?;
     eprintln!("fresh update payment {fresh_pay}");
     stack.zebra.generate_blocks(1).await?;
-    let fresh = wait_challenge(stack, fresh_mark, name, &fresh_pay).await?;
+    let fresh = wait_for_challenge(stack, fresh_mark, name, "update", &fresh_pay, true).await?;
     if fresh == challenge {
         bail!("fresh update reused wiped challenge {challenge}");
     }
@@ -374,135 +374,29 @@ async fn wait_name_note(
 ) -> Result<VerifiedNameNote> {
     wait_for(stack, SETTLE_TIMEOUT, "name note submit", true, |log| {
         let tail = tail(log, mark);
-        if tail.contains("payment refund") && tail.contains(pay) {
-            return true;
-        }
-        if tail.contains("access code refused") && tail.contains(pay) {
-            return true;
-        }
-        if tail.contains("non-request payment") && tail.contains(pay) {
-            return true;
-        }
-        submitted_txid(tail, name, "claim").is_some()
+        log::refused(tail, pay).is_some() || !name_notes_sent(tail, name, "claim").is_empty()
     })
     .await?;
     let log = stack.mint.log_text();
     let tail = tail(&log, mark);
-    if tail.contains("payment refund") && tail.contains(pay) {
+    if let Some(line) = log::refused(tail, pay) {
         bail!(
-            "{name} was refunded; the payment has to cover the price and the name has to be \
-             free:\n{}",
+            "mint refused the {name} claim {pay}; it has to cover the price, carry the dev \
+             access code and find the name free: {line}\n{}",
             stack.mint.exit_detail()
         );
     }
-    if tail.contains("access code refused") && tail.contains(pay) {
-        bail!(
-            "{name}'s access code was refused; the dev access code has to match:\n{}",
-            stack.mint.exit_detail()
-        );
-    }
-    if tail.contains("non-request payment") && tail.contains(pay) {
-        bail!(
-            "mint saw the {name} claim as a non-request:\n{}",
-            stack.mint.exit_detail()
-        );
-    }
-    let expected = submitted_txid(tail, name, "claim").context("submit line lost")?;
     let note = wait_for_verified_name_note(&stack.zebra, &mut stack.mint, name, scan_from).await?;
-    if note.txid != expected {
-        bail!("on-chain Name Note {} != mint txid {expected}", note.txid);
+    // Read after the wait: an order that expired during it was sent again,
+    // and the mint logs a send before its transaction can be mined.
+    let sent = name_notes_sent(log::tail(&stack.mint.log_text(), mark), name, "claim");
+    if !sent.contains(&note.txid) {
+        bail!(
+            "on-chain Name Note {} is none the mint sent: {sent:?}",
+            note.txid
+        );
     }
     Ok(note)
-}
-
-async fn wait_challenge(stack: &mut Stack, mark: usize, name: &str, pay: &str) -> Result<String> {
-    wait_for(stack, SETTLE_TIMEOUT, "controller challenge", true, |log| {
-        let tail = tail(log, mark);
-        challenge_txid(tail, name).is_some()
-            || (tail.contains("non-request payment") && tail.contains(pay))
-    })
-    .await?;
-    let log = stack.mint.log_text();
-    let tail = tail(&log, mark);
-    if tail.contains("non-request payment") && tail.contains(pay) {
-        bail!(
-            "mint saw the {name} update as a non-request:\n{}",
-            stack.mint.exit_detail()
-        );
-    }
-    challenge_txid(tail, name).context("challenge line lost")
-}
-
-async fn read_otp(stack: &mut Stack, challenge_txid: &str) -> Result<String> {
-    let ua = stack.user.ua.clone();
-    let deadline = Instant::now() + SETTLE_TIMEOUT;
-    let mut from = stack.zebra.tip_height().await?;
-    let confirmed = loop {
-        ensure_running(stack)?;
-        stack.zebra.generate_blocks(1).await?;
-        if let Some(height) = stack.zebra.find_tx_height(challenge_txid, from).await? {
-            break height;
-        }
-        if Instant::now() >= deadline {
-            bail!("challenge {challenge_txid} was not mined within {SETTLE_TIMEOUT:?}");
-        }
-        from = stack.zebra.tip_height().await?.saturating_add(1);
-        tokio::time::sleep(Duration::from_secs(2)).await;
-    };
-    // A challenge mined just after broadcast can miss the wallet's mempool
-    // stream. The scan queues the block; the memo arrives on a later tip.
-    let mut synced_to = confirmed;
-    let view = loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        stack.user.zallet.wait_until_synced(synced_to, left).await?;
-        match stack
-            .user
-            .zallet
-            .call("z_viewtransaction", json!([challenge_txid]))
-            .await
-        {
-            Ok(view) => break view,
-            Err(error) if Instant::now() < deadline => {
-                eprintln!("challenge {challenge_txid} not viewable yet ({error}); mining");
-                stack.zebra.generate_blocks(1).await?;
-                synced_to += 1;
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-            Err(error) => return Err(error).context("z_viewtransaction challenge"),
-        }
-    };
-    otp_from_view(&view, &ua)
-        .with_context(|| format!("no OTP memo for {ua} in challenge {challenge_txid}"))
-}
-
-fn otp_from_view(view: &serde_json::Value, ua: &str) -> Option<String> {
-    let outputs = view.get("outputs")?.as_array()?;
-    for output in outputs {
-        if output.get("address").and_then(|a| a.as_str()) != Some(ua) {
-            continue;
-        }
-        let text = output
-            .get("memoStr")
-            .and_then(|m| m.as_str())
-            .map(str::to_string)
-            .or_else(|| {
-                output
-                    .get("memo")
-                    .and_then(|m| m.as_str())
-                    .and_then(|hex_memo| hex::decode(hex_memo).ok())
-                    .and_then(|bytes| String::from_utf8(bytes).ok())
-            })?;
-        let parts: Vec<&str> = text.split(':').collect();
-        if parts.len() == 6
-            && parts[0] == "ZNS"
-            && parts[1] == "otp"
-            && parts[2].len() == 6
-            && parts[2].bytes().all(|b| b.is_ascii_digit())
-        {
-            return Some(parts[2].to_string());
-        }
-    }
-    None
 }
 
 async fn wait_tx_height(stack: &mut Stack, txid: &str) -> Result<u32> {
@@ -606,7 +500,7 @@ async fn wait_for(
     loop {
         ensure_running(stack)?;
         let log = stack.mint.log_text();
-        if log_fatal(&log) {
+        if log::fatal(&log) {
             bail!("mint fatal during {what}:\n{}", stack.mint.exit_detail());
         }
         if ready(&log) {
@@ -660,32 +554,6 @@ fn rules_reached(log: &str, height: u32) -> bool {
     })
 }
 
-fn submitted_txid(log: &str, name: &str, action: &str) -> Option<String> {
-    let mut found = None;
-    for line in log.lines() {
-        let line = strip_ansi(line);
-        if line.contains("NameNote order sent") && line.contains(name) && has_action(&line, action)
-        {
-            found = field(&line, "txid");
-        }
-    }
-    found
-}
-
-fn challenge_txid(log: &str, name: &str) -> Option<String> {
-    let mut found = None;
-    for line in log.lines() {
-        let line = strip_ansi(line);
-        if line.contains("controller challenged")
-            && line.contains(name)
-            && has_action(&line, "update")
-        {
-            found = field(&line, "txid");
-        }
-    }
-    found
-}
-
 fn rewind_height(log: &str) -> Option<u32> {
     log.lines().rev().find_map(|line| {
         let line = strip_ansi(line);
@@ -711,62 +579,4 @@ fn scan_height(log: &str) -> Option<u32> {
         }
     }
     height
-}
-
-fn log_fatal(log: &str) -> bool {
-    log.lines().any(|line| strip_ansi(line).contains("FATAL"))
-}
-
-fn has_action(line: &str, action: &str) -> bool {
-    field_is(line, "action", action)
-}
-
-fn field_is(line: &str, key: &str, value: &str) -> bool {
-    let Some(rest) = line.split(&format!("{key}=")).nth(1) else {
-        return false;
-    };
-    let got = rest
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .next()
-        .unwrap_or("");
-    got.trim_matches('"') == value
-}
-
-fn field(line: &str, key: &str) -> Option<String> {
-    let rest = line.split(&format!("{key}=")).nth(1)?;
-    let value = rest
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .next()?
-        .trim_matches('"');
-    (value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())).then(|| value.to_string())
-}
-
-fn field_u32(line: &str, key: &str) -> Option<u32> {
-    let rest = line.split(&format!("{key}=")).nth(1)?;
-    let value = rest
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .next()?
-        .trim_matches('"');
-    value.parse().ok()
-}
-
-fn tail(log: &str, mark: usize) -> &str {
-    log.get(mark..).unwrap_or("")
-}
-
-fn strip_ansi(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' {
-            for c2 in chars.by_ref() {
-                if c2.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }

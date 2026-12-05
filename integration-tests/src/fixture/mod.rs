@@ -46,6 +46,7 @@ use zns_mint::NETWORK;
 pub(crate) use crate::Zallet;
 use crate::Zebrad;
 
+pub(crate) mod log;
 mod phases;
 mod stack;
 mod treasury;
@@ -53,9 +54,11 @@ mod user;
 mod verify;
 
 pub use phases::{claim, release, update};
+pub(crate) use phases::{read_otp, wait_for_challenge};
 pub use stack::Stack;
 pub(crate) use treasury::{treasury_payouts_to, Payout};
 pub use user::User;
+pub(crate) use user::PAYMENT_ZATS;
 pub(crate) use verify::{verified_name_notes, wait_for_verified_name_note, VerifiedNameNote};
 
 /// The mainnet ceremony made 40 anchors. This is its own literal, not the
