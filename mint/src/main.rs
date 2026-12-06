@@ -24,8 +24,7 @@ use zns_mint::mint::sale::Market;
 use zns_mint::mint::treasury;
 use zns_mint::mint::treasury::OtpQueue;
 use zns_mint::mint::{
-    relay, spends_transparent, Action, MintInbound, Request, Term, UnifiedAddress,
-    REGISTRY_ACCOUNT, TREASURY_ACCOUNT,
+    relay, Action, MintInbound, Request, Term, UnifiedAddress, REGISTRY_ACCOUNT, TREASURY_ACCOUNT,
 };
 use zns_mint::zcash::{MempoolChangeKind, TipSession, TransportError};
 use zns_mint::NETWORK;
@@ -131,7 +130,10 @@ async fn main() {
                         continue;
                     }
                 };
-                if spends_transparent(&tx) {
+                if tx
+                    .transparent_bundle()
+                    .is_some_and(|bundle| !bundle.vin.is_empty())
+                {
                     continue;
                 }
                 let mtp_now = mtp
