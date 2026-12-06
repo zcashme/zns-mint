@@ -10,12 +10,12 @@
 //! pool is created once by the keygen ceremony and replenishes itself
 //! through every claim.
 
-use tokio::sync::mpsc;
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
 use zcash_protocol::consensus::BranchId;
 use zcash_protocol::value::Zatoshis;
 
+use futures_util::StreamExt;
 use zns_mint::boot::Boot;
 use zns_mint::mint::note::assemble;
 use zns_mint::mint::presale;
@@ -26,7 +26,7 @@ use zns_mint::mint::treasury::OtpQueue;
 use zns_mint::mint::{
     relay, Action, MintInbound, Request, Term, UnifiedAddress, REGISTRY_ACCOUNT, TREASURY_ACCOUNT,
 };
-use zns_mint::zcash::{MempoolChangeKind, TipSession, TransportError};
+use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
 use zns_mint::NETWORK;
 
 #[tokio::main]
@@ -79,8 +79,18 @@ async fn main() {
     let mut connection = TipSession::open(chain.clone())
         .await
         .unwrap_or_else(|error| panic!("FATAL: Zebra refused the tip stream: {error}"));
-    let (mempool_tx, mut mempool_rx) = mpsc::channel(64);
-    tokio::spawn(zns_mint::mint::watch_mempool(chain, mempool_tx));
+    let mempool = MempoolSession::open(chain)
+        .await
+        .unwrap_or_else(|error| panic!("FATAL: Zebra refused the mempool stream: {error}"));
+    // A tip that wins the select drops `next()`; the stream keeps a
+    // half-done repair alive across that drop.
+    let mut mempool = std::pin::pin!(futures_util::stream::unfold(
+        mempool,
+        |mut session| async move {
+            let change = session.next().await;
+            Some((change, session))
+        }
+    ));
     'run: loop {
         // Every pass ends here, however it ended: the names the queues
         // still hold are in flight until the next tip.
@@ -105,9 +115,11 @@ async fn main() {
                         })
                         .0;
                 }
-                event = mempool_rx.recv() => {
-                let Some((kind, txid)) = event else {
-                    panic!("FATAL: mempool watcher ended");
+                event = mempool.next() => {
+                let (kind, txid) = match event {
+                    Some(Ok(change)) => change,
+                    Some(Err(error)) => panic!("FATAL: Zebra refused the mempool stream: {error}"),
+                    None => unreachable!("the mempool stream never ends"),
                 };
                 // A request seen in the mempool opens its challenge and
                 // relays it now. A transparent spend can chain on unmined
