@@ -24,7 +24,7 @@
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener as StdTcpListener};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -35,8 +35,12 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use metrics_exporter_prometheus::PrometheusHandle;
+use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
+use tokio::net::TcpListener;
 use tokio::sync::watch;
+use tokio::task;
+use tokio::time::sleep;
+use zcash_protocol::consensus::BlockHeight;
 
 use crate::mint::Name;
 
@@ -59,19 +63,19 @@ static IN_FLIGHT: LazyLock<watch::Sender<String>> =
 /// inside the tokio runtime; spawns the listener and upkeep tasks.
 /// Panics on bind failure: an unmonitored mint should not boot.
 pub fn install() {
-    let handle = metrics_exporter_prometheus::PrometheusBuilder::new()
+    let handle = PrometheusBuilder::new()
         .install_recorder()
         .expect("FATAL: metrics recorder install failed");
-    let listener = std::net::TcpListener::bind(METRICS_ADDR)
+    let listener = StdTcpListener::bind(METRICS_ADDR)
         .and_then(|listener| {
             listener.set_nonblocking(true)?;
-            tokio::net::TcpListener::from_std(listener)
+            TcpListener::from_std(listener)
         })
         .expect("FATAL: metrics endpoint bind failed");
     tokio::spawn(serve(listener, handle.clone()));
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(UPKEEP_INTERVAL).await;
+            sleep(UPKEEP_INTERVAL).await;
             handle.run_upkeep();
         }
     });
@@ -79,11 +83,7 @@ pub fn install() {
 }
 
 /// Snapshots the three gauges. Called once per applied tip.
-pub fn snapshot(
-    tip: zcash_protocol::consensus::BlockHeight,
-    treasury_zats: u64,
-    oracle_zats_per_usd: u64,
-) {
+pub fn snapshot(tip: BlockHeight, treasury_zats: u64, oracle_zats_per_usd: u64) {
     metrics::gauge!("zns_mint_chain_tip_height").set(u32::from(tip) as f64);
     metrics::gauge!("zns_mint_treasury_zec").set(treasury_zats as f64 / 1e8);
     metrics::gauge!("zns_mint_oracle_zats_per_usd").set(oracle_zats_per_usd as f64);
@@ -122,13 +122,13 @@ pub fn requests_in_flight<'a>(
 /// `/health` is `OK`, any other path is the page, rendered off the
 /// runtime's workers. The timer arms hyper's header-read timeout, so a
 /// connection that never sends its request is closed, not held.
-async fn serve(listener: tokio::net::TcpListener, handle: PrometheusHandle) {
+async fn serve(listener: TcpListener, handle: PrometheusHandle) {
     loop {
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,
             Err(error) => {
                 tracing::warn!(%error, "metrics connection not accepted");
-                tokio::time::sleep(ACCEPT_RETRY_PAUSE).await;
+                sleep(ACCEPT_RETRY_PAUSE).await;
                 continue;
             }
         };
@@ -141,7 +141,7 @@ async fn serve(listener: tokio::net::TcpListener, handle: PrometheusHandle) {
                     let body = if health {
                         String::from("OK")
                     } else {
-                        tokio::task::spawn_blocking(move || page(&handle))
+                        task::spawn_blocking(move || page(&handle))
                             .await
                             .expect("metrics page render panicked")
                     };

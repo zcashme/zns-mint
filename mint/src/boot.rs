@@ -4,30 +4,37 @@ mod key;
 
 pub use key::{RegistryKeys, TreasuryKeys};
 
+use std::env;
+#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
+use std::fs::OpenOptions;
+use std::fs::{self, File};
+#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
+use std::io::ErrorKind;
+use std::io::Read;
+#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+use blake2b_simd::Params;
+#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
+use libc::{ELOOP, O_NOFOLLOW, O_NONBLOCK};
+use rustls::crypto::aws_lc_rs;
+use sapling::circuit::{OutputParameters, SpendParameters};
 use secrecy::{ExposeSecret, Secret};
+use tokio::time::sleep;
+use zcash_client_backend::data_api::chain::ChainState;
+use zcash_client_backend::data_api::WalletRead as _;
+use zcash_keys::keys::{ReceiverRequirement, UnifiedAddressRequest};
+use zcash_primitives::block::Block;
 use zcash_protocol::consensus::{BlockHeight, Parameters as _};
 use zcash_protocol::TxId;
 use zip32::fingerprint::SeedFingerprint;
-
-use std::str::FromStr;
-
-use crate::mint::mtp::MtpTracker;
-use crate::mint::note::NameNoteQueue;
-use crate::mint::presale::{self, AccessCodeDerivationKey, HttpsClient, ProtectedNames};
-use crate::mint::pricing::Oracle;
-use crate::mint::registry::Registry;
-use crate::mint::sale::Market;
-use crate::mint::treasury::{OtpQueue, RefundQueue, RequestQueue};
-use crate::mint::{MIN_TREASURY_BALANCE, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
-use crate::wallet::Wallet;
-use crate::zcash::{self, CanonicalBlockSource, ChainClient};
-use crate::{Network, NETWORK};
-use sapling::circuit::{OutputParameters, SpendParameters};
-use zcash_client_backend::data_api::chain::ChainState;
-use zcash_client_backend::data_api::WalletRead as _;
 use zns_canon::capsule::{hash as capsule_hash, parse_capsule, read_capsule_file, unseal_seed};
-use zns_canon::custody;
 use zns_canon::genesis::Anchor;
+#[cfg(not(feature = "non-tee"))]
+use zns_canon::genesis::{GenesisRecord, NetworkId};
+use zns_canon::identity::Mode;
 #[cfg(not(feature = "non-tee"))]
 use zns_canon::sealing::derive_sealing_key;
 #[cfg(feature = "non-tee")]
@@ -35,6 +42,21 @@ use zns_canon::sealing::dev_sealing_key;
 #[cfg(not(feature = "non-tee"))]
 use zns_canon::sealing::get_attestation;
 use zns_canon::sealing::{SealingKey, TeeError};
+#[cfg(not(feature = "non-tee"))]
+use zns_canon::{attestation, genesis};
+use zns_canon::{custody, identity};
+
+use crate::mint::mtp::MtpTracker;
+use crate::mint::note::NameNoteQueue;
+use crate::mint::presale::{self, AccessCodeDerivationKey, HttpsClient, ProtectedNames};
+use crate::mint::pricing::Oracle;
+use crate::mint::sale::Market;
+use crate::mint::{pricing, MIN_TREASURY_BALANCE, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
+use crate::registry::Registry;
+use crate::treasury::{OtpQueue, RefundQueue, RequestQueue};
+use crate::wallet::{Wallet, CONFIRMATIONS};
+use crate::zcash::{self, CanonicalBlockSource, ChainClient};
+use crate::{mint, Network, NETWORK};
 
 /// `non-tee` builds use the public test key, even on an SNP guest.
 /// Hardware builds require the guest sealing key.
@@ -150,27 +172,24 @@ const GENESIS_RECORD_FILE: &str = "zns_genesis_record.json";
 /// A missing report, or one that does not cover this file, refuses boot.
 #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
 fn require_keygen_attestation(capsule_bytes: &[u8], fingerprint: &SeedFingerprint) {
-    let report = read_attestation_report(std::path::Path::new("keys/zns_attestation.bin"));
-    zns_canon::attestation::verify(capsule_bytes, fingerprint, report)
+    let report = read_attestation_report(Path::new("keys/zns_attestation.bin"));
+    attestation::verify(capsule_bytes, fingerprint, report)
         .expect("FATAL: keygen attestation report failed verification");
 }
 
 /// One open of the keygen report. The descriptor must be a regular file
 /// of [`ATTESTATION_REPORT_LEN`] bytes; that same descriptor is what is read.
 #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-fn read_attestation_report(path: &std::path::Path) -> Vec<u8> {
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let mut file = std::fs::OpenOptions::new()
+fn read_attestation_report(path: &Path) -> Vec<u8> {
+    let mut file = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(O_NOFOLLOW | O_NONBLOCK)
         .open(path)
         .unwrap_or_else(|error| {
-            if error.raw_os_error() == Some(libc::ELOOP) {
+            if error.raw_os_error() == Some(ELOOP) {
                 panic!("FATAL: {} is a symlink", path.display());
             }
-            if error.kind() == std::io::ErrorKind::IsADirectory {
+            if error.kind() == ErrorKind::IsADirectory {
                 panic!("FATAL: {} is not a regular file", path.display());
             }
             panic!("FATAL: cannot read {}: {error}", path.display());
@@ -197,19 +216,19 @@ fn read_attestation_report(path: &std::path::Path) -> Vec<u8> {
 /// skip this: no device.
 #[cfg(not(feature = "non-tee"))]
 fn write_genesis_statement(capsule_hash: [u8; 32], fingerprint: [u8; 32], anchor: &Anchor) {
-    let record = zns_canon::genesis::GenesisRecord::new(
-        zns_canon::genesis::NetworkId::try_from(NETWORK.network_type())
+    let record = GenesisRecord::new(
+        NetworkId::try_from(NETWORK.network_type())
             .expect("regtest turns on non-tee, which compiles the genesis statement out"),
         fingerprint,
         capsule_hash,
         anchor,
     );
-    let report_data = zns_canon::genesis::genesis_report_data(&record);
+    let report_data = genesis::genesis_report_data(&record);
     let attestation = get_attestation(&report_data)
         .expect("FATAL: failed to obtain the genesis attestation report");
-    let document = zns_canon::genesis::document(&record, attestation.as_bytes());
+    let document = genesis::document(&record, attestation.as_bytes());
     // One file, like the identity document. A torn write is a partial file.
-    std::fs::write(GENESIS_RECORD_FILE, &document)
+    fs::write(GENESIS_RECORD_FILE, &document)
         .unwrap_or_else(|error| panic!("FATAL: failed to write {GENESIS_RECORD_FILE}: {error}"));
     tracing::info!(
         txid = %anchor_txid(anchor),
@@ -223,7 +242,7 @@ fn write_genesis_statement(capsule_hash: [u8; 32], fingerprint: [u8; 32], anchor
 /// anchored the mint, and a missing file must not silently skip the
 /// anchor check.
 fn load_manifest() -> (custody::Custody, Anchor) {
-    let text = std::fs::read_to_string(custody::PATH)
+    let text = fs::read_to_string(custody::PATH)
         .unwrap_or_else(|error| panic!("FATAL: cannot read {}: {error}", custody::PATH));
     let anchor =
         Anchor::read(&text).unwrap_or_else(|error| panic!("FATAL: {} {error}", custody::PATH));
@@ -242,9 +261,7 @@ fn anchor_txid(anchor: &Anchor) -> TxId {
 /// mined at the manifest birthday. A fabricated (birthday, txid) pair
 /// refuses boot here.
 async fn require_anchor_on_chain(
-    fetch_block: impl AsyncFnOnce(
-        BlockHeight,
-    ) -> Result<zcash_primitives::block::Block, zcash::TransportError>,
+    fetch_block: impl AsyncFnOnce(BlockHeight) -> Result<Block, zcash::TransportError>,
     birthday: BlockHeight,
     anchor: TxId,
 ) {
@@ -267,7 +284,7 @@ impl Boot {
     pub async fn start() -> Self {
         // ring and aws-lc-rs are both linked. Rustls will not choose a
         // process default, and the first HTTPS client panics without one.
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let _ = aws_lc_rs::default_provider().install_default();
 
         tracing::info!("boot: starting");
 
@@ -415,7 +432,7 @@ impl Boot {
                 .await
                 .expect("FATAL: block unavailable during boot sync");
 
-            crate::mint::apply_block(
+            mint::apply_block(
                 &registry_keys,
                 &treasury_keys,
                 block,
@@ -437,7 +454,7 @@ impl Boot {
         // Boot refuses to run with a treasury below MIN_TREASURY_BALANCE.
         // The node's tip is never pushed into the wallet.
         let treasury_balance = wallet
-            .get_wallet_summary(crate::wallet::CONFIRMATIONS)
+            .get_wallet_summary(CONFIRMATIONS)
             .expect("FATAL: balance summary failed")
             .expect("FATAL: chain knowledge missing at boot balance check")
             .account_balances()
@@ -457,7 +474,7 @@ impl Boot {
         );
 
         // 6. Price fetch (MTP is now at the tip).
-        let price = crate::mint::pricing::fetch_round()
+        let price = pricing::fetch_round()
             .await
             .expect("FATAL: initial price fetch failed; restart when exchanges are reachable");
         let oracle = Oracle::new(price);
@@ -479,7 +496,7 @@ impl Boot {
                     tracing::warn!(%error, "boot: pre-sale table unavailable; retrying");
                 }
             }
-            tokio::time::sleep(zcash::RETRY_PAUSE).await;
+            sleep(zcash::RETRY_PAUSE).await;
         };
 
         let name_notes = NameNoteQueue::default();
@@ -501,26 +518,25 @@ impl Boot {
         let (treasury_address, registry_ufvk) = mint_identity(&treasury_keys, &registry_keys);
         #[cfg(not(feature = "non-tee"))]
         let guest = {
-            let report_data = zns_canon::identity::report_data(&treasury_address, &registry_ufvk);
-            let attestation = get_attestation(&report_data)
+            let report_data = identity::report_data(&treasury_address, &registry_ufvk);
+            let report = get_attestation(&report_data)
                 .expect("FATAL: failed to obtain TEE attestation report");
-            let parsed =
-                zns_canon::attestation::stored(attestation.as_bytes().to_vec(), &report_data)
-                    .expect("FATAL: failed to verify TEE identity attestation report");
-            let doc = zns_canon::identity::document(
+            let parsed = attestation::stored(report.as_bytes().to_vec(), &report_data)
+                .expect("FATAL: failed to verify TEE identity attestation report");
+            let doc = identity::document(
                 NETWORK.network_type(),
                 &treasury_address,
                 &registry_ufvk,
-                zns_canon::identity::Mode::Hardware {
-                    report: attestation.as_bytes(),
+                Mode::Hardware {
+                    report: report.as_bytes(),
                 },
             );
             // Regenerated every boot. A torn write is a partial file; a
             // consumer accepts the document only after the report binding checks.
-            std::fs::write(IDENTITY_DOC_FILE, &doc)
+            fs::write(IDENTITY_DOC_FILE, &doc)
                 .expect("FATAL: failed to write identity doc to disk");
             tracing::info!(
-                doc_hash = %blake2b_simd::Params::new().hash_length(32).hash(&doc).to_hex(),
+                doc_hash = %Params::new().hash_length(32).hash(&doc).to_hex(),
                 "boot: identity doc written to zns_mint_identity.json"
             );
             GuestInfo {
@@ -530,16 +546,16 @@ impl Boot {
         };
         #[cfg(feature = "non-tee")]
         {
-            let doc = zns_canon::identity::document(
+            let doc = identity::document(
                 NETWORK.network_type(),
                 &treasury_address,
                 &registry_ufvk,
-                zns_canon::identity::Mode::Dev,
+                Mode::Dev,
             );
-            std::fs::write(IDENTITY_DOC_FILE, &doc)
+            fs::write(IDENTITY_DOC_FILE, &doc)
                 .expect("FATAL: failed to write identity doc to disk");
             tracing::info!(
-                doc_hash = %blake2b_simd::Params::new().hash_length(32).hash(&doc).to_hex(),
+                doc_hash = %Params::new().hash_length(32).hash(&doc).to_hex(),
                 "boot: DEV identity doc written (no attestation)"
             );
         }
@@ -677,22 +693,16 @@ const SAPLING_OUTPUT_HASH: &str = "657e3d38dbb5cb5e7dd2970e8b03d69b4787dd907285b
 const SAPLING_SPEND_BYTES: u64 = 47_958_396;
 const SAPLING_OUTPUT_BYTES: u64 = 3_592_860;
 
-fn sapling_params_dir() -> std::path::PathBuf {
-    if let Ok(dir) = std::env::var("ZCASH_PARAMS_DIR") {
-        return std::path::PathBuf::from(dir);
+fn sapling_params_dir() -> PathBuf {
+    if let Ok(dir) = env::var("ZCASH_PARAMS_DIR") {
+        return PathBuf::from(dir);
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
-    std::path::PathBuf::from(home).join(".zcash-params")
+    let home = env::var("HOME").unwrap_or_else(|_| "/root".to_string());
+    PathBuf::from(home).join(".zcash-params")
 }
 
-fn read_verified_sapling_params(
-    path: &std::path::Path,
-    expected_hash: &str,
-    expected_bytes: u64,
-) -> Vec<u8> {
-    use std::io::Read;
-
-    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+fn read_verified_sapling_params(path: &Path, expected_hash: &str, expected_bytes: u64) -> Vec<u8> {
+    let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     assert_eq!(
         size,
         expected_bytes,
@@ -700,7 +710,7 @@ fn read_verified_sapling_params(
         path.display(),
     );
 
-    let mut file = std::fs::File::open(path).unwrap_or_else(|e| {
+    let mut file = File::open(path).unwrap_or_else(|e| {
         panic!(
             "FATAL: cannot open Sapling params at {}: {e}",
             path.display()
@@ -756,10 +766,11 @@ fn load_sapling_output_params() -> OutputParameters {
 /// never transparent. `SHIELDED` only allows Sapling, and drops it whenever
 /// diversifier index 0 is not a valid Sapling diversifier; requiring both
 /// takes the first index valid for each.
-pub const TREASURY_ADDRESS_REQUEST: zcash_keys::keys::UnifiedAddressRequest = {
-    use zcash_keys::keys::ReceiverRequirement::{Omit, Require};
-    zcash_keys::keys::UnifiedAddressRequest::unsafe_custom(Require, Require, Omit)
-};
+pub const TREASURY_ADDRESS_REQUEST: UnifiedAddressRequest = UnifiedAddressRequest::unsafe_custom(
+    ReceiverRequirement::Require,
+    ReceiverRequirement::Require,
+    ReceiverRequirement::Omit,
+);
 
 /// The mint's public identity: the Treasury's shielded default address and
 /// the Registry's UFVK, in exactly the encoded form the attestation binds.

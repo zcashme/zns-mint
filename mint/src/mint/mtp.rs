@@ -1,5 +1,6 @@
 //! Zcash on-chain Median Time Past (MTP).
 use std::collections::VecDeque;
+use std::future::Future;
 use std::sync::OnceLock;
 
 use time::Timestamp;
@@ -52,7 +53,7 @@ impl MtpTracker {
     pub async fn backfill<F, Fut, E>(&mut self, till: BlockHeight, mut fetch: F) -> Result<(), E>
     where
         F: FnMut(BlockHeight) -> Fut,
-        Fut: std::future::Future<Output = Result<u32, E>>,
+        Fut: Future<Output = Result<u32, E>>,
     {
         let till_u32 = u32::from(till);
         let start = till_u32.saturating_sub(MTP_WINDOW as u32 - 1);

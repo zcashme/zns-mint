@@ -2,6 +2,7 @@
 
 use std::marker::PhantomData;
 
+use orchard::keys::{FullViewingKey, SpendAuthorizingKey};
 use secrecy::{ExposeSecret, Secret};
 use zcash_client_backend::data_api::wallet::SpendingKeys;
 use zcash_keys::keys::{UnifiedFullViewingKey, UnifiedSpendingKey};
@@ -64,12 +65,12 @@ impl<A: MintAccount> AccountKeys<A> {
     }
 
     /// The Orchard spend-authorizing capability used to sign Ironwood spends.
-    pub(crate) fn orchard_ask(&self) -> orchard::keys::SpendAuthorizingKey {
+    pub(crate) fn orchard_ask(&self) -> SpendAuthorizingKey {
         self.spending.orchard().into()
     }
 
     /// The Orchard-family full viewing key, for internal viewing operations.
-    pub(crate) fn orchard_fvk(&self) -> orchard::keys::FullViewingKey {
+    pub(crate) fn orchard_fvk(&self) -> FullViewingKey {
         self.spending.orchard().into()
     }
 }

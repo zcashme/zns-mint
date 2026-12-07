@@ -4,23 +4,22 @@
 //! A dutch listing falls from a start price to a minimum across a span
 //! of blocks. The first intent in a block holds that block's price.
 
+use std::str;
+
+use time::Duration;
 use transparent::address::TransparentAddress;
 use zcash_keys::address::Address;
 use zcash_primitives::block::Block;
-use zcash_protocol::consensus::Parameters;
+use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
-
-use zcash_protocol::consensus::BlockHeight;
 use zcash_protocol::TxId;
 
-use time::Duration;
-
-use crate::mint::registry::Registry;
-use crate::mint::treasury::{OtpCode, OtpQueue, CHALLENGE_FEE, D_OTP};
 use crate::mint::{
     Action, Expiry, Name, NameCommitment, NameNote, Request, Timestamp, UnifiedAddress,
 };
+use crate::registry::Registry;
+use crate::treasury::{OtpCode, OtpQueue, CHALLENGE_FEE, D_OTP};
 
 /// The mint's reply. The verb is `buyotp`, so a wallet cannot read it
 /// as an update or release challenge (`ZNS:otp`).
@@ -176,7 +175,7 @@ pub(crate) fn encode_zec(price: Zatoshis) -> String {
 /// The OTP as zatoshis. Code `123456` is `0.00123456` ZEC.
 pub fn otp_amount(code: &OtpCode) -> Zatoshis {
     let digits = code.digits();
-    let text = std::str::from_utf8(&digits).expect("digits are ASCII");
+    let text = str::from_utf8(&digits).expect("digits are ASCII");
     let zats: u64 = text.parse().expect("six digits fit u64");
     Zatoshis::from_u64(zats).expect("a six-digit code is under one ZEC")
 }

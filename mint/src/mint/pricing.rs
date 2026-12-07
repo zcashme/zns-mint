@@ -7,10 +7,14 @@ use std::time::Duration;
 use http_body_util::{BodyExt, Empty, Limited};
 use hyper::body::Bytes;
 use hyper::{Request, Uri};
-use hyper_rustls::HttpsConnectorBuilder;
-use hyper_util::client::legacy::{connect::HttpConnector, Client};
+use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use rust_decimal::Decimal;
+use serde_json::Value;
+use tokio::task::JoinSet;
+use tokio::time::timeout;
 use zcash_protocol::value::{Zatoshis, COIN};
 
 use crate::mint::{Name, Term};
@@ -90,7 +94,7 @@ const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_USD_PRICE: u64 = 1_000_000;
 
 /// The HTTP client to fetch pricing from exchanges.
-type HttpsClient = Client<hyper_rustls::HttpsConnector<HttpConnector>, Empty<Bytes>>;
+type HttpsClient = Client<HttpsConnector<HttpConnector>, Empty<Bytes>>;
 
 fn https_client() -> HttpsClient {
     let connector = HttpsConnectorBuilder::new()
@@ -124,7 +128,7 @@ async fn fetch_last(client: &HttpsClient, exchange: &Exchange) -> Option<Decimal
             return None;
         }
     };
-    let response = match tokio::time::timeout(FETCH_TIMEOUT, client.request(request)).await {
+    let response = match timeout(FETCH_TIMEOUT, client.request(request)).await {
         Ok(Ok(response)) => response,
         Ok(Err(error)) => {
             tracing::warn!(exchange = exchange.name, %error, "pricing fetch failed");
@@ -153,7 +157,7 @@ async fn fetch_last(client: &HttpsClient, exchange: &Exchange) -> Option<Decimal
             return None;
         }
     };
-    let body: serde_json::Value = match serde_json::from_slice(&bytes) {
+    let body: Value = match serde_json::from_slice(&bytes) {
         Ok(v) => v,
         Err(e) => {
             tracing::warn!(exchange = exchange.name, error = %e, "pricing JSON parse failed");
@@ -217,14 +221,14 @@ fn aggregate(quotes: Vec<(&'static str, Decimal)>) -> Option<Decimal> {
 
 pub async fn fetch_round() -> Option<Decimal> {
     let client = https_client();
-    let mut set = tokio::task::JoinSet::new();
+    let mut set = JoinSet::new();
     for exchange in EXCHANGES.iter() {
         let client = client.clone();
         set.spawn(async move {
             let name = exchange.name;
             (
                 name,
-                match tokio::time::timeout(FETCH_TIMEOUT, fetch_last(&client, exchange)).await {
+                match timeout(FETCH_TIMEOUT, fetch_last(&client, exchange)).await {
                     Ok(price) => price,
                     Err(_) => {
                         tracing::warn!(exchange = name, "pricing venue timed out");

@@ -4,9 +4,7 @@ pub mod mtp;
 pub mod note;
 pub mod presale;
 pub mod pricing;
-pub mod registry;
 pub mod sale;
-pub mod treasury;
 
 // The Name Note type and its codec.
 pub use note::{decrypt_name_notes, DecryptedNameNote, Expiry, NameNote, Term};
@@ -14,24 +12,29 @@ pub use time::Timestamp;
 
 pub use zcash_keys::address::UnifiedAddress;
 
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::str::Split;
+
+use orchard::note::{ExtractedNoteCommitment, Nullifier};
+use sapling::circuit::{OutputParameters, SpendParameters};
 use transparent::address::TransparentAddress;
-use zcash_address::unified::{Container as _, Encoding};
+use transparent::keys::TransparentKeyScope;
+use zcash_address::unified::{Address, Container as _, Encoding, Revision};
+use zcash_client_backend::scanning::full::{decrypt_block, scan_block};
+use zcash_client_backend::scanning::SpendIdentifiers;
+use zcash_primitives::block::Block;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::{Memo, MemoBytes};
 use zcash_protocol::value::Zatoshis;
 use zip32::AccountId;
 
-use sapling::circuit::{OutputParameters, SpendParameters};
-use std::str::Split;
-
-use crate::wallet::Wallet;
+use crate::treasury::{self, OtpCode};
+use crate::wallet::{Wallet, WalletError};
 use crate::zcash::CanonicalBlockSource;
-use crate::TreasuryKeys;
-use crate::{Network, NETWORK};
-
+use crate::{registry, Network, RegistryKeys, TreasuryKeys, NETWORK};
 use presale::AccessCode;
-use treasury::OtpCode;
 
 pub const TREASURY_ACCOUNT: AccountId = AccountId::const_from_u32(0);
 pub const REGISTRY_ACCOUNT: AccountId = AccountId::const_from_u32(1);
@@ -50,9 +53,9 @@ pub(crate) fn decode_controller_ua<P: Parameters>(
     network: &P,
     ua_str: &str,
 ) -> Option<UnifiedAddress> {
-    let (net, revision, container) = zcash_address::unified::Address::decode(ua_str).ok()?;
+    let (net, revision, container) = Address::decode(ua_str).ok()?;
     if net != network.network_type()
-        || revision != zcash_address::unified::Revision::R0
+        || revision != Revision::R0
         || !container.metadata_items().is_empty()
     {
         return None;
@@ -461,17 +464,17 @@ impl MintInbound {
 /// A ZNS name-chain commitment: the cmx of a mined Name Note, which its
 /// successor names as `prev`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NameCommitment(orchard::note::ExtractedNoteCommitment);
+pub struct NameCommitment(ExtractedNoteCommitment);
 
 impl NameCommitment {
     /// Wraps the cmx a Name Note's action published.
-    pub fn from_cmx(cmx: orchard::note::ExtractedNoteCommitment) -> Self {
+    pub fn from_cmx(cmx: ExtractedNoteCommitment) -> Self {
         Self(cmx)
     }
 
     /// Deserializes from the canonical 32-byte little-endian representation.
     pub fn from_bytes(bytes: &[u8; 32]) -> Option<Self> {
-        orchard::note::ExtractedNoteCommitment::from_bytes(bytes)
+        ExtractedNoteCommitment::from_bytes(bytes)
             .into_option()
             .map(Self)
     }
@@ -516,20 +519,14 @@ impl Name {
 /// Never fetches, never broadcasts.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_block(
-    registry_keys: &crate::RegistryKeys,
+    registry_keys: &RegistryKeys,
     treasury_keys: &TreasuryKeys,
-    block: zcash_primitives::block::Block,
+    block: Block,
     height: BlockHeight,
     wallet: &mut Wallet<Network>,
     registry: &mut registry::Registry,
     mtp: &mut mtp::MtpTracker,
 ) -> (Vec<(TxId, MintInbound, Zatoshis)>, Timestamp) {
-    use std::collections::BTreeMap;
-    use std::convert::Infallible;
-
-    use zcash_client_backend::scanning::full::{decrypt_block, scan_block};
-    use zcash_client_backend::scanning::SpendIdentifiers;
-
     let cursor = wallet.tip();
     assert_eq!(
         height,
@@ -559,11 +556,7 @@ pub fn apply_block(
         wallet.scanning_keys(),
         &spend_identifiers,
         Some(&cursor),
-        |_| {
-            Ok::<Option<(AccountId, Option<transparent::keys::TransparentKeyScope>)>, Infallible>(
-                None,
-            )
-        },
+        |_| Ok::<Option<(AccountId, Option<TransparentKeyScope>)>, Infallible>(None),
     )
     .expect("FATAL: a canonical block failed deterministic wallet scanning");
 
@@ -581,7 +574,7 @@ pub fn apply_block(
 
     for wtx in scanned.transactions() {
         let txid = wtx.txid();
-        let nfs: Vec<orchard::note::Nullifier> = wtx
+        let nfs: Vec<Nullifier> = wtx
             .ironwood_spends()
             .iter()
             .map(|spend| *spend.nf())
@@ -646,7 +639,7 @@ pub fn apply_block(
 
     if let Err(error) = wallet.put_blocks_after(&cursor, vec![scanned]) {
         match error {
-            crate::wallet::WalletError::UnexpectedOrchardReceive => {
+            WalletError::UnexpectedOrchardReceive => {
                 panic!("FATAL: ordinary-Orchard receive — consensus violation or key compromise")
             }
             error => panic!("FATAL: wallet block commit failed: {error}"),

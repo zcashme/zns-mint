@@ -4,28 +4,27 @@
 use std::convert::Infallible;
 
 use incrementalmerkletree::{Address, MerklePath, Position};
+use orchard::tree::{Anchor, MerkleHashOrchard};
 use orchard::NOTE_COMMITMENT_TREE_DEPTH as ORCHARD_NOTE_COMMITMENT_TREE_DEPTH;
-use sapling::NOTE_COMMITMENT_TREE_DEPTH as SAPLING_NOTE_COMMITMENT_TREE_DEPTH;
-use shardtree::{
-    error::ShardTreeError,
-    store::{memory::MemoryShardStore, ShardStore},
-    ShardTree,
-};
+use sapling::{Node, NOTE_COMMITMENT_TREE_DEPTH as SAPLING_NOTE_COMMITMENT_TREE_DEPTH};
+use shardtree::error::ShardTreeError;
+use shardtree::store::memory::MemoryShardStore;
+use shardtree::store::ShardStore;
+use shardtree::ShardTree;
+use zcash_client_backend::data_api::chain::CommitmentTreeRoot;
 use zcash_client_backend::data_api::{
-    chain::CommitmentTreeRoot, WalletCommitmentTrees, IRONWOOD_SHARD_HEIGHT, ORCHARD_SHARD_HEIGHT,
-    SAPLING_SHARD_HEIGHT,
+    WalletCommitmentTrees, IRONWOOD_SHARD_HEIGHT, ORCHARD_SHARD_HEIGHT, SAPLING_SHARD_HEIGHT,
 };
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 
 use super::write::clone_shard_tree;
 use super::{TreeError, Wallet};
 
-type IronwoodWitness =
-    MerklePath<orchard::tree::MerkleHashOrchard, { ORCHARD_NOTE_COMMITMENT_TREE_DEPTH as u8 }>;
+type IronwoodWitness = MerklePath<MerkleHashOrchard, { ORCHARD_NOTE_COMMITMENT_TREE_DEPTH as u8 }>;
 
 impl<P: Parameters> WalletCommitmentTrees for Wallet<P> {
     type Error = Infallible;
-    type SaplingShardStore<'a> = MemoryShardStore<sapling::Node, BlockHeight>;
+    type SaplingShardStore<'a> = MemoryShardStore<Node, BlockHeight>;
 
     fn with_sapling_tree_mut<F, A, E>(&mut self, mut callback: F) -> Result<A, E>
     where
@@ -44,7 +43,7 @@ impl<P: Parameters> WalletCommitmentTrees for Wallet<P> {
     fn put_sapling_subtree_roots(
         &mut self,
         start_index: u64,
-        roots: &[CommitmentTreeRoot<sapling::Node>],
+        roots: &[CommitmentTreeRoot<Node>],
     ) -> Result<(), ShardTreeError<Self::Error>> {
         // All or nothing: a failed batch restores the saved tree.
         let saved_tree = clone_shard_tree(&self.sapling_tree)?;
@@ -66,7 +65,7 @@ impl<P: Parameters> WalletCommitmentTrees for Wallet<P> {
     fn get_sapling_subtree_root(
         &mut self,
         index: u64,
-    ) -> Result<Option<sapling::Node>, ShardTreeError<Self::Error>> {
+    ) -> Result<Option<Node>, ShardTreeError<Self::Error>> {
         self.with_sapling_tree_mut(|tree| {
             let address = Address::from_parts(SAPLING_SHARD_HEIGHT.into(), index);
             Ok(tree
@@ -82,7 +81,7 @@ impl<P: Parameters> WalletCommitmentTrees for Wallet<P> {
         })
     }
 
-    type OrchardShardStore<'a> = MemoryShardStore<orchard::tree::MerkleHashOrchard, BlockHeight>;
+    type OrchardShardStore<'a> = MemoryShardStore<MerkleHashOrchard, BlockHeight>;
 
     fn with_orchard_tree_mut<F, A, E>(&mut self, mut callback: F) -> Result<A, E>
     where
@@ -101,7 +100,7 @@ impl<P: Parameters> WalletCommitmentTrees for Wallet<P> {
     fn put_orchard_subtree_roots(
         &mut self,
         start_index: u64,
-        roots: &[CommitmentTreeRoot<orchard::tree::MerkleHashOrchard>],
+        roots: &[CommitmentTreeRoot<MerkleHashOrchard>],
     ) -> Result<(), ShardTreeError<Self::Error>> {
         // All or nothing: a failed batch restores the saved tree.
         let saved_tree = clone_shard_tree(&self.orchard_tree)?;
@@ -123,7 +122,7 @@ impl<P: Parameters> WalletCommitmentTrees for Wallet<P> {
     fn get_orchard_subtree_root(
         &mut self,
         index: u64,
-    ) -> Result<Option<orchard::tree::MerkleHashOrchard>, ShardTreeError<Self::Error>> {
+    ) -> Result<Option<MerkleHashOrchard>, ShardTreeError<Self::Error>> {
         self.with_orchard_tree_mut(|tree| {
             let address = Address::from_parts(ORCHARD_SHARD_HEIGHT.into(), index);
             Ok(tree
@@ -177,7 +176,7 @@ impl<P: Parameters> Wallet<P> {
     pub fn ironwood_anchor(
         &mut self,
         anchor_height: BlockHeight,
-    ) -> Result<Option<orchard::tree::Anchor>, TreeError> {
+    ) -> Result<Option<Anchor>, TreeError> {
         let root =
             self.with_ironwood_tree_mut(|tree| tree.root_at_checkpoint_id(&anchor_height))?;
         Ok(root.flatten().map(Into::into))

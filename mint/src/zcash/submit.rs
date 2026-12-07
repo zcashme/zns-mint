@@ -1,11 +1,10 @@
 //! Submission: one broadcast attempt and its retrying caller.
 
+use tokio::time::sleep;
 use zcash_primitives::transaction::{Transaction, TxId};
 use zebra_indexer_proto::lightwalletd::RawTransaction;
 
-use super::RETRY_PAUSE;
-
-use super::TransportError;
+use super::{CanonicalBlockSource, TransportError, RETRY_PAUSE};
 
 /// What Zebra's answer means for the mint.
 #[derive(Debug)]
@@ -16,7 +15,7 @@ pub enum SubmitOutcome {
     Refused,
 }
 
-impl super::CanonicalBlockSource {
+impl CanonicalBlockSource {
     /// Broadcasts a transaction, retrying transport uncertainty until the
     /// node decides. `label` names the flow in the logs.
     pub async fn submit(&self, tx: &Transaction, label: &'static str) -> bool {
@@ -37,7 +36,7 @@ impl super::CanonicalBlockSource {
                         what = label,
                         "submission uncertain; retrying"
                     );
-                    tokio::time::sleep(RETRY_PAUSE).await;
+                    sleep(RETRY_PAUSE).await;
                 }
             }
         }

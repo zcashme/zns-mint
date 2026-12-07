@@ -3,24 +3,29 @@
 
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
+use std::ops::Range;
 use std::time::SystemTime;
 
 use incrementalmerkletree::{Hashable, Marking, Position, Retention};
 use secrecy::SecretVec;
+use shardtree::error::ShardTreeError;
 use shardtree::store::memory::MemoryShardStore;
 use shardtree::store::ShardStore;
 use shardtree::ShardTree;
+use transparent::address::TransparentAddress;
 use transparent::bundle::OutPoint;
+use zcash_client_backend::data_api::chain::ChainState;
+use zcash_client_backend::data_api::error::RewindError;
+use zcash_client_backend::data_api::locking::{LockError, LockOwner, OutputLockStore};
+use zcash_client_backend::data_api::scanning::ScanPriority;
 use zcash_client_backend::data_api::{
-    chain::ChainState,
-    error::RewindError,
-    locking::{LockError, LockOwner, OutputLockStore},
-    scanning::ScanPriority,
     AccountBirthday, AccountPurpose, BlockMetadata, DecryptedTransaction, ScannedBlock,
     ScannedBundles, SentTransaction, SentTransactionOutput, TransactionStatus,
     TransactionsInvolvingAddress, WalletWrite,
 };
-use zcash_client_backend::wallet::{NoteId, OutputRef, Recipient, WalletTransparentOutput};
+use zcash_client_backend::wallet::{
+    NoteId, OutputRef, Recipient, TransparentAddressMetadata, WalletTransparentOutput,
+};
 use zcash_keys::address::UnifiedAddress;
 use zcash_keys::keys::{UnifiedAddressRequest, UnifiedFullViewingKey, UnifiedSpendingKey};
 use zcash_primitives::transaction::{Transaction, TxId};
@@ -29,7 +34,8 @@ use zcash_protocol::memo::Memo;
 use zcash_protocol::{PoolType, ShieldedPool};
 use zip32::{AccountId, DiversifierIndex};
 
-use super::{read::WalletError, TreeError, Wallet};
+use super::read::WalletError;
+use super::{TreeError, Wallet};
 
 impl<P: Parameters> Wallet<P> {
     /// Returns the account that owns a wallet output, if the reference
@@ -302,39 +308,27 @@ where
     let src = tree.store();
     let mut dst = MemoryShardStore::empty();
 
-    for root in src
-        .get_shard_roots()
-        .map_err(shardtree::error::ShardTreeError::Storage)?
-    {
-        if let Some(shard) = src
-            .get_shard(root)
-            .map_err(shardtree::error::ShardTreeError::Storage)?
-        {
-            dst.put_shard(shard)
-                .map_err(shardtree::error::ShardTreeError::Storage)?;
+    for root in src.get_shard_roots().map_err(ShardTreeError::Storage)? {
+        if let Some(shard) = src.get_shard(root).map_err(ShardTreeError::Storage)? {
+            dst.put_shard(shard).map_err(ShardTreeError::Storage)?;
         }
     }
 
-    dst.put_cap(
-        src.get_cap()
-            .map_err(shardtree::error::ShardTreeError::Storage)?,
-    )
-    .map_err(shardtree::error::ShardTreeError::Storage)?;
+    dst.put_cap(src.get_cap().map_err(ShardTreeError::Storage)?)
+        .map_err(ShardTreeError::Storage)?;
 
-    let checkpoint_count = src
-        .checkpoint_count()
-        .map_err(shardtree::error::ShardTreeError::Storage)?;
+    let checkpoint_count = src.checkpoint_count().map_err(ShardTreeError::Storage)?;
     src.for_each_checkpoint(checkpoint_count, |id, checkpoint| {
         dst.add_checkpoint(*id, checkpoint.clone())
     })
-    .map_err(shardtree::error::ShardTreeError::Storage)?;
+    .map_err(ShardTreeError::Storage)?;
 
     for id in src
         .retained_checkpoints()
-        .map_err(shardtree::error::ShardTreeError::Storage)?
+        .map_err(ShardTreeError::Storage)?
     {
         dst.add_retained_checkpoint(id)
-            .map_err(shardtree::error::ShardTreeError::Storage)?;
+            .map_err(ShardTreeError::Storage)?;
     }
 
     Ok(ShardTree::new(dst, tree.max_checkpoints()))
@@ -402,7 +396,7 @@ where
 impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
     type UtxoRef = OutPoint;
 
-    fn queue_rescan(&mut self, _range: std::ops::Range<BlockHeight>) -> Result<(), WalletError> {
+    fn queue_rescan(&mut self, _range: Range<BlockHeight>) -> Result<(), WalletError> {
         // The in-memory projection consumes each block once and retains only
         // its derived state: there is nothing here to re-scan. A rescan
         // request cannot be honored — the process must be restarted, replaying
@@ -786,13 +780,7 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
         &mut self,
         _account_id: AccountId,
         n: usize,
-    ) -> Result<
-        Vec<(
-            transparent::address::TransparentAddress,
-            zcash_client_backend::wallet::TransparentAddressMetadata,
-        )>,
-        WalletError,
-    > {
+    ) -> Result<Vec<(TransparentAddress, TransparentAddressMetadata)>, WalletError> {
         // `create_proposed_transactions` always calls this, including `n == 0`
         // (no transparent change). The mint does not derive transparent
         // receivers; a zero request is a no-op, not a policy error.
@@ -806,13 +794,7 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
         &mut self,
         _account_id: AccountId,
         n: usize,
-    ) -> Result<
-        Vec<(
-            transparent::address::TransparentAddress,
-            zcash_client_backend::wallet::TransparentAddressMetadata,
-        )>,
-        WalletError,
-    > {
+    ) -> Result<Vec<(TransparentAddress, TransparentAddressMetadata)>, WalletError> {
         // Same as ephemeral: `n == 0` is a no-op; the mint does not derive
         // transparent receivers.
         if n == 0 {
@@ -832,7 +814,7 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
 
     fn schedule_next_check(
         &mut self,
-        _address: &transparent::address::TransparentAddress,
+        _address: &TransparentAddress,
         _offset_seconds: u32,
     ) -> Result<Option<SystemTime>, WalletError> {
         // No transparent address is tracked, so there is nothing to schedule.
@@ -841,7 +823,7 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
 
     fn mark_transparent_addresses_exposed(
         &mut self,
-        exposures: &[(transparent::address::TransparentAddress, BlockHeight)],
+        exposures: &[(TransparentAddress, BlockHeight)],
     ) -> Result<(), WalletError> {
         // The wallet tracks no transparent addresses; an empty request is a
         // no-op, any other is unrecognized.

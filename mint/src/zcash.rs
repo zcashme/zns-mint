@@ -12,6 +12,7 @@ pub use zebra_indexer_proto::MempoolChangeKind;
 use std::time::Duration;
 
 use thiserror::Error;
+use tonic::{Code, Status};
 use zebra_indexer_proto::LightwalletdClient;
 
 /// The wait between retries of a retryable transport call.
@@ -56,7 +57,7 @@ impl CanonicalBlockSource {
 /// `not_found` for a hash or height off the best chain.
 pub(crate) fn not_on_best_chain(error: TransportError) -> TransportError {
     match error {
-        TransportError::Tonic(ref status) if status.code() == tonic::Code::NotFound => {
+        TransportError::Tonic(ref status) if status.code() == Code::NotFound => {
             TransportError::NotOnBestChain
         }
         error => error,
@@ -75,7 +76,7 @@ pub enum TransportError {
     #[error("hash or height is not on the node's current best chain")]
     NotOnBestChain,
     #[error("gRPC status: {0}")]
-    Tonic(#[from] tonic::Status),
+    Tonic(#[from] Status),
 }
 
 impl TransportError {
@@ -90,13 +91,13 @@ impl TransportError {
             Self::Tonic(status) if !matches!(
                 status.code(),
                 // Zebra's verdicts: the same request gets the same answer.
-                tonic::Code::InvalidArgument
-                    | tonic::Code::NotFound
-                    | tonic::Code::AlreadyExists
-                    | tonic::Code::PermissionDenied
-                    | tonic::Code::FailedPrecondition
-                    | tonic::Code::Unimplemented
-                    | tonic::Code::Unauthenticated
+                Code::InvalidArgument
+                    | Code::NotFound
+                    | Code::AlreadyExists
+                    | Code::PermissionDenied
+                    | Code::FailedPrecondition
+                    | Code::Unimplemented
+                    | Code::Unauthenticated
             )
         )
     }

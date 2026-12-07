@@ -12,9 +12,9 @@ compile_error!("testnet and regtest are mutually exclusive network features");
 
 #[cfg(not(feature = "regtest"))]
 #[cfg(not(feature = "testnet"))]
-use zcash_protocol::consensus::MainNetwork;
+use zcash_protocol::consensus::{MainNetwork, MAIN_NETWORK};
 #[cfg(all(feature = "testnet", not(feature = "regtest")))]
-use zcash_protocol::consensus::TestNetwork;
+use zcash_protocol::consensus::{TestNetwork, TEST_NETWORK};
 #[cfg(feature = "regtest")]
 use zcash_protocol::{consensus::BlockHeight, local_consensus::LocalNetwork};
 
@@ -33,11 +33,11 @@ pub type Network = LocalNetwork;
 /// on the network reads it from here.
 #[cfg(not(feature = "regtest"))]
 #[cfg(not(feature = "testnet"))]
-pub const NETWORK: Network = zcash_protocol::consensus::MAIN_NETWORK;
+pub const NETWORK: Network = MAIN_NETWORK;
 /// The one network value this build serves. Everything else that depends
 /// on the network reads it from here.
 #[cfg(all(feature = "testnet", not(feature = "regtest")))]
-pub const NETWORK: Network = zcash_protocol::consensus::TEST_NETWORK;
+pub const NETWORK: Network = TEST_NETWORK;
 /// The one network value this build serves. Everything else that depends
 /// on the network reads it from here.
 #[cfg(feature = "regtest")]
@@ -59,5 +59,7 @@ pub mod boot;
 pub use boot::{RegistryKeys, TreasuryKeys};
 pub mod metrics;
 pub mod mint;
+pub mod registry;
+pub mod treasury;
 pub mod wallet;
 pub mod zcash;

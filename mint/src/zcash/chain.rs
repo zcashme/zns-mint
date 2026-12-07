@@ -3,13 +3,14 @@
 use std::time::Duration;
 
 use futures_util::{FutureExt as _, StreamExt as _};
+use tokio::time::sleep;
+use tonic::codec::Streaming;
+use tonic::transport::{Endpoint, Error as TonicError};
 use zcash_client_backend::data_api::chain::ChainState;
 use zcash_client_backend::proto::service;
 use zcash_primitives::block::{Block, BlockHash};
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::constants::MAX_BLOCK_BYTES;
-
-use crate::NETWORK;
 use zebra_indexer_proto::lightwalletd::{BlockId, ChainSpec, TreeState};
 use zebra_indexer_proto::{
     BlockAndHash, BlockHashAndHeight, BlockRequest, Empty, HashOrHeight, LightwalletdClient,
@@ -19,6 +20,7 @@ use zebra_indexer_proto::{
 use super::{
     not_on_best_chain, CanonicalBlockSource, TransportError, REQUEST_TIMEOUT, RETRY_PAUSE,
 };
+use crate::NETWORK;
 
 /// The indexer's gRPC endpoint.
 #[cfg(not(all(feature = "testnet", not(feature = "regtest"))))]
@@ -51,8 +53,8 @@ pub struct ChainClient(pub(crate) ZebraClient);
 
 /// A gRPC endpoint on the local Zebra, keep-alive on: a stream hangs
 /// silently on a dead peer otherwise.
-fn endpoint(url: &'static str) -> tonic::transport::Endpoint {
-    tonic::transport::Endpoint::from_static(url)
+fn endpoint(url: &'static str) -> Endpoint {
+    Endpoint::from_static(url)
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
         .http2_keep_alive_interval(KEEP_ALIVE_INTERVAL)
@@ -61,7 +63,7 @@ fn endpoint(url: &'static str) -> tonic::transport::Endpoint {
 }
 
 /// Connects to zebrad's `CompactTxStreamer`.
-pub(crate) async fn connect_lightwalletd() -> Result<LightwalletdClient, tonic::transport::Error> {
+pub(crate) async fn connect_lightwalletd() -> Result<LightwalletdClient, TonicError> {
     let client = LightwalletdClient::connect(endpoint(ZEBRA_LIGHTWALLETD_URL))
         .await?
         .max_decoding_message_size(GRPC_MAX_RESPONSE_BYTES);
@@ -70,7 +72,7 @@ pub(crate) async fn connect_lightwalletd() -> Result<LightwalletdClient, tonic::
 
 impl ChainClient {
     /// Connects to the indexer's gRPC endpoint.
-    pub(crate) async fn connect() -> Result<Self, tonic::transport::Error> {
+    pub(crate) async fn connect() -> Result<Self, TonicError> {
         let client = ZebraClient::connect(endpoint(ZEBRA_INDEXER_URL))
             .await?
             .max_decoding_message_size(GRPC_MAX_RESPONSE_BYTES);
@@ -105,7 +107,7 @@ impl ChainClient {
     }
 }
 
-pub(crate) type TipStream = tonic::codec::Streaming<BlockHashAndHeight>;
+pub(crate) type TipStream = Streaming<BlockHashAndHeight>;
 
 /// A tip announcement, decoded: `(height, hash)` from one message.
 /// A malformed hash is bad node data — the typed verdict, never a panic.
@@ -185,7 +187,7 @@ impl TipSession {
 
     /// Pause, reopen.
     async fn repair(&mut self) -> Result<(), TransportError> {
-        tokio::time::sleep(RETRY_PAUSE).await;
+        sleep(RETRY_PAUSE).await;
         self.stream = Self::subscribe(self.client.clone())
             .await
             .inspect_err(|error| tracing::error!(%error, "Zebra refused the tip stream"))?;
@@ -199,7 +201,7 @@ impl TipSession {
                 Ok(stream) => return Ok(stream),
                 Err(error) if error.is_retryable() => {
                     tracing::warn!(%error, "Zebra tip stream unavailable; reconnecting");
-                    tokio::time::sleep(RETRY_PAUSE).await;
+                    sleep(RETRY_PAUSE).await;
                 }
                 Err(error) => return Err(error),
             }
@@ -258,7 +260,7 @@ impl CanonicalBlockSource {
                 Ok(tip) => return Ok(tip),
                 Err(error) if error.is_retryable() => {
                     tracing::warn!(%error, "exact Zebra tip unavailable; retrying");
-                    tokio::time::sleep(RETRY_PAUSE).await;
+                    sleep(RETRY_PAUSE).await;
                 }
                 Err(error) => return Err(error),
             }
@@ -287,7 +289,7 @@ impl CanonicalBlockSource {
                         height = u32::from(height),
                         "canonical block unavailable; retrying"
                     );
-                    tokio::time::sleep(RETRY_PAUSE).await;
+                    sleep(RETRY_PAUSE).await;
                 }
                 Err(error) => return Err(error),
             }
@@ -330,7 +332,7 @@ impl CanonicalBlockSource {
                         height = u32::from(height),
                         "MTP header unavailable or off the best chain; retrying"
                     );
-                    tokio::time::sleep(RETRY_PAUSE).await;
+                    sleep(RETRY_PAUSE).await;
                 }
                 Err(error) => return Err(error),
             }

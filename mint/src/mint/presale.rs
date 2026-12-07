@@ -5,24 +5,29 @@
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 use std::time::Duration;
+use std::{fmt, str};
 
 use http_body_util::{BodyExt, Empty, Limited};
 use hyper::body::Bytes;
 use hyper::header::CONTENT_RANGE;
 use hyper::{Request, Uri};
-use hyper_rustls::HttpsConnectorBuilder;
-use hyper_util::client::legacy::{connect::HttpConnector, Client};
+use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioTimer};
+use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer};
+use serde_json::{Error as JsonError, Value};
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 use time::format_description::well_known::Rfc3339;
 use time::{OffsetDateTime, Timestamp};
 use tokio::task::JoinHandle;
+use tokio::time::timeout;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+use zns_canon::access_code::{self, purpose_key};
 
 use crate::mint::Name;
-use zns_canon::access_code::purpose_key;
 
 /// Supabase project HTTP origin. PostgREST only.
 const PRESALE_HOST: &str = "https://cclrkfymckyjfufvqedr.supabase.co";
@@ -42,7 +47,7 @@ const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 /// Keeps the connection pooled across tip passes.
 const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
-pub(crate) type HttpsClient = Client<hyper_rustls::HttpsConnector<HttpConnector>, Empty<Bytes>>;
+pub(crate) type HttpsClient = Client<HttpsConnector<HttpConnector>, Empty<Bytes>>;
 
 /// The one client every read goes through, built at boot.
 pub(crate) fn https_client() -> HttpsClient {
@@ -67,8 +72,8 @@ fn presale_rest_url() -> String {
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct AccessCode(u32);
 
-impl std::fmt::Debug for AccessCode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for AccessCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("AccessCode(REDACTED)")
     }
 }
@@ -80,11 +85,7 @@ impl AccessCode {
         if bytes.len() != 6 || !bytes.iter().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        std::str::from_utf8(bytes)
-            .ok()?
-            .parse::<u32>()
-            .ok()
-            .map(Self)
+        str::from_utf8(bytes).ok()?.parse::<u32>().ok().map(Self)
     }
 
     /// Constant-time equality.
@@ -135,8 +136,8 @@ where
     let Some(raw) = raw else {
         return Ok(None);
     };
-    let dt = OffsetDateTime::parse(&raw, &Rfc3339).map_err(serde::de::Error::custom)?;
-    let ts = Timestamp::from_seconds(dt.unix_timestamp()).map_err(serde::de::Error::custom)?;
+    let dt = OffsetDateTime::parse(&raw, &Rfc3339).map_err(DeError::custom)?;
+    let ts = Timestamp::from_seconds(dt.unix_timestamp()).map_err(DeError::custom)?;
     Ok(Some(ts))
 }
 
@@ -283,8 +284,8 @@ fn complete(
 /// A JSON array of rows. An element that does not decode is skipped
 /// and warned, and still counts as landed. A body that is not an
 /// array fails the read.
-fn decode_rows(body: &[u8]) -> Result<(Vec<ProtectedRow>, usize), serde_json::Error> {
-    let values: Vec<serde_json::Value> = serde_json::from_slice(body)?;
+fn decode_rows(body: &[u8]) -> Result<(Vec<ProtectedRow>, usize), JsonError> {
+    let values: Vec<Value> = serde_json::from_slice(body)?;
     let landed = values.len();
     let mut rows = Vec::with_capacity(landed);
     for value in values {
@@ -307,7 +308,7 @@ async fn fetch_rows(client: &HttpsClient) -> Option<(Vec<ProtectedRow>, usize, O
         .header("prefer", "count=exact")
         .body(Empty::<Bytes>::default())
         .ok()?;
-    let read = tokio::time::timeout(FETCH_TIMEOUT, async {
+    let read = timeout(FETCH_TIMEOUT, async {
         let response = client.request(request).await.ok()?;
         let status = response.status();
         if !status.is_success() {
@@ -360,7 +361,7 @@ impl AccessCodeDerivationKey {
 
     /// The six-digit code `name` must present: [`zns_canon::access_code::code`].
     pub fn derive(&self, name: &Name) -> AccessCode {
-        AccessCode(zns_canon::access_code::code(&self.0, name.as_str()))
+        AccessCode(access_code::code(&self.0, name.as_str()))
     }
 
     /// Does `offered` match the code for `name`? Missing never

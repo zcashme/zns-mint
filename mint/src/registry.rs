@@ -6,13 +6,17 @@ use anchor_pool::AnchorPool;
 
 pub use anchor_pool::{is_ceremony_fill, ANCHOR_POOL_SIZE};
 
-use crate::mint::note::NameNoteQueue;
-use crate::mint::sale::{listable, Ask, BuyTerms, Listing, MarketRefusal};
-use crate::mint::treasury::OtpChallenge;
-use crate::mint::{Action, Expiry, Name, NameCommitment, NameNote, Request, Term, UnifiedAddress};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use orchard::note::Nullifier;
 use time::Timestamp;
 use zcash_protocol::consensus::BlockHeight;
+
+use crate::mint::note::NameNoteQueue;
+use crate::mint::sale::{listable, Ask, BuyTerms, Listing, MarketRefusal};
+use crate::mint::{Action, Expiry, Name, NameCommitment, NameNote, Request, Term, UnifiedAddress};
+use crate::treasury::OtpChallenge;
 
 // ---------------------------------------------------------------------------
 // NameRecord — a confirmed state in one name's chain
@@ -25,7 +29,7 @@ pub struct NameRecord {
     pub note: NameNote,
     pub commitment: NameCommitment,
     pub confirmed_height: BlockHeight,
-    pub predecessor_nullifier: orchard::note::Nullifier,
+    pub predecessor_nullifier: Nullifier,
 }
 
 impl NameRecord {
@@ -66,7 +70,7 @@ impl NameRecord {
     fn create(
         note: &NameNote,
         commitment: NameCommitment,
-        spent: orchard::note::Nullifier,
+        spent: Nullifier,
         confirmed_height: BlockHeight,
     ) -> Self {
         Self {
@@ -108,13 +112,13 @@ impl NameRecord {
 
     /// This record's nullifier, when `note` still names this exact
     /// state.
-    pub fn nullifier(&self, note: &NameNote) -> Option<orchard::note::Nullifier> {
+    pub fn nullifier(&self, note: &NameNote) -> Option<Nullifier> {
         (Some(self.commitment) == note.prev()).then_some(self.predecessor_nullifier)
     }
 }
 
-impl std::fmt::Debug for NameRecord {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for NameRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("NameRecord")
             .field("note", &self.note)
             .field("commitment", &self.commitment)
@@ -383,7 +387,7 @@ impl Registry {
 
     /// Ceremony filling: a zero-value Registry output joins the
     /// lineage pool below standing size.
-    pub fn adopt_anchor(&mut self, height: BlockHeight, nf: orchard::note::Nullifier) {
+    pub fn adopt_anchor(&mut self, height: BlockHeight, nf: Nullifier) {
         self.anchors.adopt(height, nf);
     }
 
@@ -395,9 +399,9 @@ impl Registry {
         &mut self,
         note: &NameNote,
         commitment: NameCommitment,
-        nullifier: orchard::note::Nullifier,
-        successor: Option<orchard::note::Nullifier>,
-        nfs: &[orchard::note::Nullifier],
+        nullifier: Nullifier,
+        successor: Option<Nullifier>,
+        nfs: &[Nullifier],
         height: BlockHeight,
     ) -> bool {
         assert!(matches!(note, NameNote::Claim { .. }));
@@ -435,8 +439,8 @@ impl Registry {
         &mut self,
         note: &NameNote,
         commitment: NameCommitment,
-        nullifier: orchard::note::Nullifier,
-        nfs: &[orchard::note::Nullifier],
+        nullifier: Nullifier,
+        nfs: &[Nullifier],
         height: BlockHeight,
     ) -> bool {
         assert!(!matches!(note, NameNote::Claim { .. }));
@@ -464,7 +468,7 @@ impl Registry {
         name: Name,
         record: &NameRecord,
         commitment: NameCommitment,
-        nullifier: orchard::note::Nullifier,
+        nullifier: Nullifier,
         height: BlockHeight,
     ) {
         let release = NameNote::Release {
@@ -478,11 +482,7 @@ impl Registry {
     /// The live predecessor this transaction spent, when it is this
     /// note's own current note. Malformed spends (extra names, an
     /// anchor, a released record) return `None`.
-    fn predecessor_spent(
-        &self,
-        note: &NameNote,
-        nfs: &[orchard::note::Nullifier],
-    ) -> Option<NameRecord> {
+    fn predecessor_spent(&self, note: &NameNote, nfs: &[Nullifier]) -> Option<NameRecord> {
         let spent = self.names_spent_by(nfs);
         if spent.is_empty() {
             return None; // unbacked: a public output anyone could have written
@@ -497,7 +497,7 @@ impl Registry {
     }
 
     /// The names whose current notes these nullifiers spend.
-    fn names_spent_by(&self, nfs: &[orchard::note::Nullifier]) -> Vec<Name> {
+    fn names_spent_by(&self, nfs: &[Nullifier]) -> Vec<Name> {
         self.records
             .iter()
             .filter(|(_, record)| nfs.contains(&record.predecessor_nullifier))
@@ -508,14 +508,14 @@ impl Registry {
     /// A Registry spend landed without a single usable Name Note.
     /// The pool follows the spent anchors; spent live names are
     /// marked released.
-    pub fn follow_spends(&mut self, nfs: &[orchard::note::Nullifier], height: BlockHeight) {
+    pub fn follow_spends(&mut self, nfs: &[Nullifier], height: BlockHeight) {
         self.anchors.retire_spent(nfs, None, height);
         self.mark_released(nfs, height);
     }
 
     /// Marks every live name released whose current note these
     /// nullifiers spent. A no-op when the spend touched no Name Note.
-    fn mark_released(&mut self, nfs: &[orchard::note::Nullifier], height: BlockHeight) {
+    fn mark_released(&mut self, nfs: &[Nullifier], height: BlockHeight) {
         for name in self.names_spent_by(nfs) {
             let Some(record) = self.record(&name).cloned() else {
                 continue;
@@ -553,7 +553,7 @@ impl Registry {
     }
 
     /// The anchor lineage pool — the only source of claim authority.
-    pub fn anchor_pool(&self) -> &BTreeSet<orchard::note::Nullifier> {
+    pub fn anchor_pool(&self) -> &BTreeSet<Nullifier> {
         self.anchors.live()
     }
 
@@ -561,8 +561,8 @@ impl Registry {
     /// `None` when the pool is empty or every anchor is refused.
     pub fn spendable_claim_anchor(
         &self,
-        mut spendable: impl FnMut(orchard::note::Nullifier) -> bool,
-    ) -> Option<orchard::note::Nullifier> {
+        mut spendable: impl FnMut(Nullifier) -> bool,
+    ) -> Option<Nullifier> {
         self.anchor_pool().iter().copied().find(|&nf| spendable(nf))
     }
 

@@ -10,31 +10,31 @@
 //! pool is created once by the keygen ceremony and replenishes itself
 //! through every claim.
 
+use futures_util::{stream, StreamExt};
+use tracing_subscriber::EnvFilter;
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
 use zcash_protocol::consensus::BranchId;
 use zcash_protocol::value::Zatoshis;
-
-use futures_util::StreamExt;
 use zns_mint::boot::Boot;
+use zns_mint::mint::mtp::MtpTracker;
 use zns_mint::mint::note::assemble;
-use zns_mint::mint::presale;
 use zns_mint::mint::pricing::{fetch_round, Oracle};
 use zns_mint::mint::sale::Market;
-use zns_mint::mint::treasury;
-use zns_mint::mint::treasury::OtpQueue;
 use zns_mint::mint::{
-    relay, Action, MintInbound, Request, Term, UnifiedAddress, REGISTRY_ACCOUNT, TREASURY_ACCOUNT,
+    note, presale, relay, sale, Action, MintInbound, Request, Term, UnifiedAddress,
+    REGISTRY_ACCOUNT, TREASURY_ACCOUNT,
 };
+use zns_mint::treasury::{self, OtpQueue};
+use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
-use zns_mint::NETWORK;
+use zns_mint::{metrics, mint, NETWORK};
 
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
 
@@ -65,11 +65,11 @@ async fn main() {
         guest,
     } = Boot::start().await;
 
-    zns_mint::metrics::install();
-    zns_mint::metrics::identity(&treasury_address, &registry_ufvk);
-    zns_mint::metrics::ceremony(&seed_fingerprint, &capsule_hash);
+    metrics::install();
+    metrics::identity(&treasury_address, &registry_ufvk);
+    metrics::ceremony(&seed_fingerprint, &capsule_hash);
     #[cfg(not(feature = "non-tee"))]
-    zns_mint::metrics::guest(&guest.measurement, &guest.guest_policy);
+    metrics::guest(&guest.measurement, &guest.guest_policy);
     tracing::info!(
         height = u32::from(wallet.tip().block_height()),
         hash = %wallet.tip().block_hash(),
@@ -84,17 +84,14 @@ async fn main() {
         .unwrap_or_else(|error| panic!("FATAL: Zebra refused the mempool stream: {error}"));
     // A tip that wins the select drops `next()`; the stream keeps a
     // half-done repair alive across that drop.
-    let mut mempool = std::pin::pin!(futures_util::stream::unfold(
-        mempool,
-        |mut session| async move {
-            let change = session.next().await;
-            Some((change, session))
-        }
-    ));
+    let mut mempool = std::pin::pin!(stream::unfold(mempool, |mut session| async move {
+        let change = session.next().await;
+        Some((change, session))
+    }));
     'run: loop {
         // Every pass ends here, however it ended: the names the queues
         // still hold are in flight until the next tip.
-        zns_mint::metrics::requests_in_flight(
+        metrics::requests_in_flight(
             requests
                 .names()
                 .chain(challenges.unrelayed())
@@ -152,7 +149,7 @@ async fn main() {
                     .next()
                     .expect("FATAL: MTP unavailable before a mempool relay");
                 let target_height = tip + 1;
-                let candidate = zns_mint::mint::note::decrypt_treasury_transaction(
+                let candidate = note::decrypt_treasury_transaction(
                     &tx,
                     tip,
                     &treasury_keys,
@@ -256,7 +253,7 @@ async fn main() {
             // Rebuild the entire MTP window at the committed height. Retaining a
             // partial old window and appending the same heights again would
             // mix histories after a deep reorg.
-            mtp = zns_mint::mint::mtp::MtpTracker::default();
+            mtp = MtpTracker::default();
             mtp.backfill(rewound, |height| {
                 let source = source.clone();
                 async move { source.header_time(height).await }
@@ -317,10 +314,10 @@ async fn main() {
                 );
                 continue 'run;
             }
-            let payments = zns_mint::mint::sale::transparent_payments(&block);
+            let payments = sale::transparent_payments(&block);
             // `block_mtp` is the block's own clock: a challenge expired
             // by it completes nothing in it, and the law reads it.
-            let (arrivals, block_mtp) = zns_mint::mint::apply_block(
+            let (arrivals, block_mtp) = mint::apply_block(
                 &registry_keys,
                 &treasury_keys,
                 block,
@@ -341,7 +338,7 @@ async fn main() {
                         .is_ok_and(|height| height.is_some())
                 })
                 .count();
-            zns_mint::metrics::dead_relays(dead_relays);
+            metrics::dead_relays(dead_relays);
             // A mined repeat takes the code before this block's replies
             // are read. The fee and the authorization are the same ones
             // the request pass requires.
@@ -561,7 +558,7 @@ async fn main() {
         }
         // The three gauges: chain level, money level, price level.
         let treasury_zats = wallet
-            .get_wallet_summary(zns_mint::wallet::CONFIRMATIONS)
+            .get_wallet_summary(CONFIRMATIONS)
             .expect("FATAL: balance summary failed")
             .expect("FATAL: chain knowledge missing before gauge")
             .account_balances()
@@ -569,7 +566,7 @@ async fn main() {
             .expect("FATAL: treasury account missing from summary")
             .total()
             .into_u64();
-        zns_mint::metrics::snapshot(tip, treasury_zats, oracle.current().into_u64());
+        metrics::snapshot(tip, treasury_zats, oracle.current().into_u64());
 
         // Each request is decided once, in queue order.
         for (txid, request, paid, note_height) in requests.pending() {
