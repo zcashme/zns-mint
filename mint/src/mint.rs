@@ -12,7 +12,7 @@ pub use time::Timestamp;
 
 pub use zcash_keys::address::UnifiedAddress;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::str::Split;
 
@@ -572,6 +572,26 @@ pub fn apply_block(
         notes.sort_by_key(|index| candidates[*index].action_index);
     }
 
+    // The transactions the Treasury paid for. Upstream marks a received
+    // output change when its account spent notes in the same transaction,
+    // so the mint's own payments, an OTP to its own address among them, are
+    // never read back as a request or a response.
+    let paid_by_treasury: BTreeSet<TxId> = scanned
+        .transactions()
+        .iter()
+        .filter(|wtx| {
+            let change = |account: &AccountId, is_change| *account == TREASURY_ACCOUNT && is_change;
+            wtx.sapling_outputs()
+                .iter()
+                .any(|output| change(output.account_id(), output.is_change()))
+                || wtx
+                    .ironwood_outputs()
+                    .iter()
+                    .any(|output| change(output.account_id(), output.is_change()))
+        })
+        .map(|wtx| wtx.txid())
+        .collect();
+
     for wtx in scanned.transactions() {
         let txid = wtx.txid();
         let nfs: Vec<Nullifier> = wtx
@@ -652,6 +672,7 @@ pub fn apply_block(
     // records nothing — this pass stays the only intake.
     let arrivals = treasury_memos
         .into_iter()
+        .filter(|(txid, _, _)| !paid_by_treasury.contains(txid))
         .map(|(txid, paid, memo)| (txid, MintInbound::decode(&NETWORK, &memo), paid))
         .collect();
     let applied_tip = wallet.tip();
