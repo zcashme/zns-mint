@@ -12,11 +12,17 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
+use orchard::note::Note as OrchardNote;
+use orchard::ValuePool;
+use sapling::Note as SaplingNote;
 use shardtree::store::ShardStore;
+use transparent::address::TransparentAddress;
+use transparent::bundle::OutPoint;
+use zcash_client_backend::data_api::wallet::input_selection::LockFilter;
+use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, TargetHeight};
 use zcash_client_backend::data_api::{
-    wallet::{input_selection::LockFilter, ConfirmationsPolicy, TargetHeight},
     AccountMeta, ChangeReceivers, CoinbaseFilter, InputSource, MaxSpendMode, NoteFilter, PoolMeta,
-    ReceivedNotes, TargetValue,
+    ReceivedNotes, TargetValue, TransactionStatus,
 };
 use zcash_client_backend::fees::StandardFeeRule;
 use zcash_client_backend::wallet::{
@@ -24,12 +30,13 @@ use zcash_client_backend::wallet::{
 };
 use zcash_primitives::transaction::fees::zip317::MARGINAL_FEE;
 use zcash_primitives::transaction::TxId;
-use zcash_protocol::consensus::{BlockHeight, Parameters};
+use zcash_protocol::consensus::{BlockHeight, Parameters, H0};
 use zcash_protocol::value::Zatoshis;
 use zcash_protocol::ShieldedPool;
 use zip32::{AccountId, Scope};
 
-use super::{read::WalletError, Wallet};
+use super::read::WalletError;
+use super::Wallet;
 
 impl<P: Parameters> Wallet<P> {
     /// Whether the Sapling note identified by `note_id` is spent as of
@@ -63,8 +70,6 @@ impl<P: Parameters> Wallet<P> {
     /// Whether a recorded spending transaction either confirms the spend or
     /// still potentially stands at `target_height`.
     fn spend_confirms_or_blocks(&self, txid: &TxId, target_height: TargetHeight) -> bool {
-        use zcash_client_backend::data_api::TransactionStatus;
-
         match self.transaction_statuses.get(txid) {
             // Every spend recorded by `put_blocks` is mined; a mined spend is
             // confirmed.
@@ -84,8 +89,6 @@ impl<P: Parameters> Wallet<P> {
     /// Whether an unmined spending transaction still blocks its inputs at
     /// `target_height`, based on the retained raw transaction's expiry.
     fn unmined_spend_still_blocks(&self, txid: &TxId, target_height: TargetHeight) -> bool {
-        use zcash_protocol::consensus::H0;
-
         self.transactions
             .get(txid)
             .map(|tx| {
@@ -175,7 +178,7 @@ impl<P: Parameters> Wallet<P> {
     /// it.
     pub(crate) fn mined_height(&self, txid: &TxId) -> Option<BlockHeight> {
         match self.transaction_statuses.get(txid) {
-            Some(zcash_client_backend::data_api::TransactionStatus::Mined(height)) => Some(*height),
+            Some(TransactionStatus::Mined(height)) => Some(*height),
             _ => None,
         }
     }
@@ -203,7 +206,7 @@ impl<P: Parameters> Wallet<P> {
     pub(crate) fn sapling_received_note(
         &self,
         note_id: NoteId,
-    ) -> Option<ReceivedNote<NoteId, sapling::Note>> {
+    ) -> Option<ReceivedNote<NoteId, SaplingNote>> {
         let output = self.sapling_notes.get(&note_id)?;
         Some(ReceivedNote::from_parts(
             note_id,
@@ -224,7 +227,7 @@ impl<P: Parameters> Wallet<P> {
     pub(crate) fn ironwood_received_note(
         &self,
         note_id: NoteId,
-    ) -> Option<ReceivedNote<NoteId, orchard::note::Note>> {
+    ) -> Option<ReceivedNote<NoteId, OrchardNote>> {
         let output = self.ironwood_notes.get(&note_id)?;
         Some(ReceivedNote::from_parts(
             note_id,
@@ -249,7 +252,7 @@ impl<P: Parameters> Wallet<P> {
         confirmations_policy: Option<ConfirmationsPolicy>,
         exclude: &[NoteId],
         lock_filter: LockFilter<'_>,
-    ) -> Vec<ReceivedNote<NoteId, sapling::Note>> {
+    ) -> Vec<ReceivedNote<NoteId, SaplingNote>> {
         let mut notes: Vec<_> = self
             .sapling_notes
             .iter()
@@ -295,7 +298,7 @@ impl<P: Parameters> Wallet<P> {
         confirmations_policy: Option<ConfirmationsPolicy>,
         exclude: &[NoteId],
         lock_filter: LockFilter<'_>,
-    ) -> Vec<ReceivedNote<NoteId, orchard::note::Note>> {
+    ) -> Vec<ReceivedNote<NoteId, OrchardNote>> {
         let mut notes: Vec<_> = self
             .ironwood_notes
             .iter()
@@ -577,7 +580,7 @@ impl<P: Parameters> InputSource for Wallet<P> {
                 Ok(self.ironwood_received_note(note_id).map(|note| {
                     note.map_note(|note| Note::Orchard {
                         note,
-                        pool: orchard::ValuePool::Ironwood,
+                        pool: ValuePool::Ironwood,
                     })
                 }))
             }
@@ -796,7 +799,7 @@ impl<P: Parameters> InputSource for Wallet<P> {
 
     fn get_unspent_transparent_output(
         &self,
-        _outpoint: &transparent::bundle::OutPoint,
+        _outpoint: &OutPoint,
         _target_height: TargetHeight,
     ) -> Result<Option<WalletTransparentOutput<Self::AccountId>>, Self::Error> {
         // Transparent support is outbound-only: the mint never spends
@@ -806,7 +809,7 @@ impl<P: Parameters> InputSource for Wallet<P> {
 
     fn get_spendable_transparent_outputs(
         &self,
-        _address: &transparent::address::TransparentAddress,
+        _address: &TransparentAddress,
         _target_height: TargetHeight,
         _confirmations_policy: ConfirmationsPolicy,
         _output_filter: CoinbaseFilter,
@@ -823,7 +826,7 @@ impl<P: Parameters> InputSource for Wallet<P> {
         _target_height: TargetHeight,
         _confirmations_policy: ConfirmationsPolicy,
         _output_filter: CoinbaseFilter,
-        _address_allow_list: Option<&[transparent::address::TransparentAddress]>,
+        _address_allow_list: Option<&[TransparentAddress]>,
         _target_value: TargetValue,
         _max_inputs: usize,
         _fee_rule: &StandardFeeRule,

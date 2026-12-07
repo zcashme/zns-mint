@@ -11,23 +11,25 @@ pub use refund::{RefundQueue, RefundRequest, CHALLENGE_FEE};
 
 use std::convert::Infallible;
 
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use sapling::circuit::{OutputParameters, SpendParameters};
 use thiserror::Error;
-use zcash_client_backend::data_api::error;
 use zcash_client_backend::data_api::locking::LockedInputPolicy;
-use zcash_client_backend::data_api::wallet::input_selection::GreedyInputSelector;
-use zcash_client_backend::data_api::wallet::input_selection::GreedyInputSelectorError;
-use zcash_client_backend::data_api::wallet::input_selection::SpendPolicy;
+use zcash_client_backend::data_api::wallet::input_selection::{
+    GreedyInputSelector, GreedyInputSelectorError, SpendPolicy,
+};
 use zcash_client_backend::data_api::wallet::{
     create_proposed_transactions, propose_send_max_transfer, propose_transfer, CreateErrT,
     ProposeTransferErrT,
 };
-use zcash_client_backend::data_api::{MaxSpendMode, WalletRead as _};
+use zcash_client_backend::data_api::{error, MaxSpendMode, WalletRead as _};
 use zcash_client_backend::fees::zip317::SingleOutputChangeStrategy;
 use zcash_client_backend::fees::{DustAction, DustOutputPolicy};
 use zcash_client_backend::proposal::Proposal;
 use zcash_client_backend::util::SystemClock;
 use zcash_client_backend::wallet::{NoteId, OvkPolicy};
-use zcash_keys::address::Address;
+use zcash_keys::address::{Address, UnifiedAddress};
 use zcash_primitives::transaction::fees::zip317::{
     FeeError, FeeRule, GRACE_ACTIONS, MARGINAL_FEE, P2PKH_STANDARD_INPUT_SIZE,
     P2PKH_STANDARD_OUTPUT_SIZE,
@@ -40,8 +42,8 @@ use zcash_protocol::ShieldedPool;
 use zip321::{Payment, TransactionRequest};
 
 use crate::mint::{Name, Request, TREASURY_ACCOUNT};
-use crate::wallet::Wallet;
-use crate::{Network, NETWORK};
+use crate::wallet::{Wallet, CONFIRMATIONS};
+use crate::{Network, TreasuryKeys, NETWORK};
 
 type TreasuryProposalError = ProposeTransferErrT<
     Wallet<Network>,
@@ -121,9 +123,9 @@ pub enum BuildFailure<ProposalError, TransactionError> {
 /// the next sweep moves the money. `Ok(None)` means the Treasury cannot fund it yet.
 pub fn issue_refund(
     wallet: &mut Wallet<Network>,
-    treasury_keys: &crate::TreasuryKeys,
-    spend_prover: &sapling::circuit::SpendParameters,
-    output_prover: &sapling::circuit::OutputParameters,
+    treasury_keys: &TreasuryKeys,
+    spend_prover: &SpendParameters,
+    output_prover: &OutputParameters,
     refund: &RefundRequest,
 ) -> Result<Option<Transaction>, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
     let fee_rule = fee_rule();
@@ -158,7 +160,7 @@ pub fn issue_refund(
             DustOutputPolicy::new(DustAction::Reject, Some(MARGINAL_FEE)),
         ),
         request,
-        crate::wallet::CONFIRMATIONS,
+        CONFIRMATIONS,
         &SpendPolicy::shielded_pools([ShieldedPool::Sapling, ShieldedPool::Ironwood]),
         None,
         None,
@@ -175,7 +177,7 @@ pub fn issue_refund(
         wallet,
         &NETWORK,
         &SystemClock,
-        &mut rand::rand_core::UnwrapErr(rand::rngs::SysRng),
+        &mut UnwrapErr(SysRng),
         spend_prover,
         output_prover,
         &spending_keys,
@@ -218,7 +220,7 @@ fn propose_vault_sweep(
         vault.to_zcash_address(&NETWORK),
         None,
         MaxSpendMode::MaxSpendable,
-        crate::wallet::CONFIRMATIONS,
+        CONFIRMATIONS,
         &LockedInputPolicy::Exclude,
         None,
     ) {
@@ -255,7 +257,7 @@ fn propose_vault_sweep(
             DustOutputPolicy::new(DustAction::Reject, Some(MARGINAL_FEE)),
         ),
         request,
-        crate::wallet::CONFIRMATIONS,
+        CONFIRMATIONS,
         &SpendPolicy::shielded_pools([ShieldedPool::Ironwood]),
         None,
         None,
@@ -267,9 +269,9 @@ fn propose_vault_sweep(
 /// Builds the vault sweep. `Ok(None)` means nothing to move.
 pub fn sweep_to_vault(
     wallet: &mut Wallet<Network>,
-    treasury_keys: &crate::TreasuryKeys,
-    spend_prover: &sapling::circuit::SpendParameters,
-    output_prover: &sapling::circuit::OutputParameters,
+    treasury_keys: &TreasuryKeys,
+    spend_prover: &SpendParameters,
+    output_prover: &OutputParameters,
 ) -> Result<Option<Transaction>, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
     let fee_rule = fee_rule();
     let Some(proposal) = propose_vault_sweep(wallet, &fee_rule)? else {
@@ -281,7 +283,7 @@ pub fn sweep_to_vault(
         wallet,
         &NETWORK,
         &SystemClock,
-        &mut rand::rand_core::UnwrapErr(rand::rngs::SysRng),
+        &mut UnwrapErr(SysRng),
         spend_prover,
         output_prover,
         &spending_keys,
@@ -308,10 +310,10 @@ pub fn sweep_to_vault(
 /// receiver, otherwise Sapling.
 pub fn challenge(
     wallet: &mut Wallet<Network>,
-    treasury_keys: &crate::TreasuryKeys,
-    spend_prover: &sapling::circuit::SpendParameters,
-    output_prover: &sapling::circuit::OutputParameters,
-    controller: &zcash_keys::address::UnifiedAddress,
+    treasury_keys: &TreasuryKeys,
+    spend_prover: &SpendParameters,
+    output_prover: &OutputParameters,
+    controller: &UnifiedAddress,
     memo: MemoBytes,
 ) -> Result<Transaction, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
     let fee_rule = fee_rule();
@@ -342,7 +344,7 @@ pub fn challenge(
             DustOutputPolicy::new(DustAction::Reject, Some(MARGINAL_FEE)),
         ),
         request,
-        crate::wallet::CONFIRMATIONS,
+        CONFIRMATIONS,
         &SpendPolicy::shielded_pools([if controller.has_orchard() {
             ShieldedPool::Ironwood
         } else {
@@ -365,7 +367,7 @@ pub fn challenge(
         wallet,
         &NETWORK,
         &SystemClock,
-        &mut rand::rand_core::UnwrapErr(rand::rngs::SysRng),
+        &mut UnwrapErr(SysRng),
         spend_prover,
         output_prover,
         &spending_keys,

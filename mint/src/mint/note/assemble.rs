@@ -1,23 +1,33 @@
 //! The write path: one prepare function resolves the law's NameNote
 //! against the wallet and stages, proves, and signs the transaction.
 
-use orchard::note::RandomSeedBytes;
+use std::cmp::Reverse;
+use std::iter;
+
+use orchard::keys::Scope;
+use orchard::note::{Note, Nullifier, RandomSeedBytes};
+use orchard::tree::MerklePath;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use sapling::circuit::{OutputParameters, SpendParameters};
 use thiserror::Error;
+use time::OffsetDateTime;
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::{SentTransaction, WalletWrite as _};
 use zcash_client_backend::wallet::{NoteId, ReceivedNote};
 use zcash_primitives::transaction::builder::{self, BuildConfig, Builder, BundlePadding};
+use zcash_primitives::transaction::fees::transparent::InputSize;
 use zcash_primitives::transaction::fees::zip317::{FeeError, FeeRule};
 use zcash_primitives::transaction::fees::FeeRule as _;
 use zcash_primitives::transaction::Transaction;
 use zcash_protocol::consensus::BlockHeight;
+use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 
 use super::NameNote;
 use crate::mint::{REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 use crate::wallet::{TreeError, Wallet};
-use crate::{Network, NETWORK};
-use crate::{RegistryKeys, TreasuryKeys};
+use crate::{treasury, Network, RegistryKeys, TreasuryKeys, NETWORK};
 
 /// Why a Name Note transaction was not built. The caller retries next tip.
 /// Only [`PrepareError::FeeUnfunded`] means the Treasury could not cover
@@ -55,14 +65,14 @@ pub fn prepare(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
     registry_keys: &RegistryKeys,
-    spend_prover: &sapling::circuit::SpendParameters,
-    output_prover: &sapling::circuit::OutputParameters,
+    spend_prover: &SpendParameters,
+    output_prover: &OutputParameters,
     note: NameNote,
-    authority_nf: orchard::note::Nullifier,
+    authority_nf: Nullifier,
     tip: BlockHeight,
     target_height: BlockHeight,
 ) -> Result<(Transaction, Zatoshis), PrepareError> {
-    let fee_rule = crate::mint::treasury::fee_rule();
+    let fee_rule = treasury::fee_rule();
     let authority = wallet
         .unspent_ironwood_note_by_nullifier(
             REGISTRY_ACCOUNT,
@@ -83,7 +93,7 @@ pub fn prepare(
     let mut candidates =
         wallet.unspent_ironwood_notes(TREASURY_ACCOUNT, TargetHeight::from(target_height));
     candidates.retain(|n| !excluded.contains(n.internal_note_id()));
-    candidates.sort_by_key(|n| std::cmp::Reverse(n.note().value().inner()));
+    candidates.sort_by_key(|n| Reverse(n.note().value().inner()));
 
     let mut fee_notes = Vec::new();
     let mut fee_funding = Zatoshis::ZERO;
@@ -142,12 +152,12 @@ pub fn prepare(
 
     // The successor Name Note: a zero-value output whose rseed is derived
     // from its record.
-    let memo = zcash_protocol::memo::MemoBytes::from_bytes(&note.encode(&NETWORK))
-        .expect("a Name Note memo is 512 bytes");
+    let memo =
+        MemoBytes::from_bytes(&note.encode(&NETWORK)).expect("a Name Note memo is 512 bytes");
     builder
         .add_ironwood_output_with_rseed::<FeeError>(
-            Some(registry_fvk.to_ovk(orchard::keys::Scope::External)),
-            registry_fvk.address_at(0u32, orchard::keys::Scope::External),
+            Some(registry_fvk.to_ovk(Scope::External)),
+            registry_fvk.address_at(0u32, Scope::External),
             Zatoshis::ZERO,
             memo,
             RandomSeedBytes::from_bytes(note.rseed(&NETWORK)),
@@ -159,10 +169,10 @@ pub fn prepare(
     if note.action().is_claim() {
         builder
             .add_ironwood_output::<FeeError>(
-                Some(registry_fvk.to_ovk(orchard::keys::Scope::External)),
-                registry_fvk.address_at(0u32, orchard::keys::Scope::External),
+                Some(registry_fvk.to_ovk(Scope::External)),
+                registry_fvk.address_at(0u32, Scope::External),
                 Zatoshis::ZERO,
-                zcash_protocol::memo::MemoBytes::empty(),
+                MemoBytes::empty(),
             )
             .map_err(PrepareError::Builder)?;
     }
@@ -171,10 +181,10 @@ pub fn prepare(
     if treasury_change > Zatoshis::ZERO {
         builder
             .add_ironwood_output::<FeeError>(
-                Some(treasury_fvk.to_ovk(orchard::keys::Scope::Internal)),
-                treasury_fvk.address_at(0u32, orchard::keys::Scope::Internal),
+                Some(treasury_fvk.to_ovk(Scope::Internal)),
+                treasury_fvk.address_at(0u32, Scope::Internal),
                 treasury_change,
-                zcash_protocol::memo::MemoBytes::empty(),
+                MemoBytes::empty(),
             )
             .map_err(PrepareError::Builder)?;
     }
@@ -184,7 +194,7 @@ pub fn prepare(
             &Default::default(),
             &[],
             &[treasury_keys.orchard_ask(), registry_keys.orchard_ask()],
-            rand::rand_core::UnwrapErr(rand::rngs::SysRng),
+            UnwrapErr(SysRng),
             spend_prover,
             output_prover,
             &fee_rule,
@@ -205,7 +215,7 @@ pub fn record_sent(
 ) {
     let sent = SentTransaction::new(
         transaction,
-        time::OffsetDateTime::now_utc(),
+        OffsetDateTime::now_utc(),
         TargetHeight::from(target_height),
         TREASURY_ACCOUNT,
         &[],
@@ -219,17 +229,17 @@ pub fn record_sent(
 
 fn witness_at(
     wallet: &mut Wallet<Network>,
-    note: &ReceivedNote<NoteId, orchard::note::Note>,
+    note: &ReceivedNote<NoteId, Note>,
     tip: BlockHeight,
-) -> Result<orchard::tree::MerklePath, PrepareError> {
+) -> Result<MerklePath, PrepareError> {
     let path = wallet
         .ironwood_witness(note.note_commitment_tree_position(), tip)
         .map_err(PrepareError::Tree)?
         .ok_or(PrepareError::WitnessUnavailable)?;
-    Ok(orchard::tree::MerklePath::from(path))
+    Ok(MerklePath::from(path))
 }
 
-fn zatoshis(note: &ReceivedNote<NoteId, orchard::note::Note>) -> Zatoshis {
+fn zatoshis(note: &ReceivedNote<NoteId, Note>) -> Zatoshis {
     Zatoshis::from_u64(note.note().value().inner())
         .expect("note values fit in the Zcash monetary range")
 }
@@ -243,8 +253,8 @@ fn fee(
         .fee_required(
             &NETWORK,
             target_height,
-            std::iter::empty::<zcash_primitives::transaction::fees::transparent::InputSize>(),
-            std::iter::empty::<usize>(),
+            iter::empty::<InputSize>(),
+            iter::empty::<usize>(),
             0,
             0,
             0,

@@ -1,5 +1,9 @@
 //! OTP auth for locked names.
 //!
+use std::fmt;
+
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
 use rand::RngExt;
 use subtle::ConstantTimeEq;
 use time::{Duration, Timestamp};
@@ -20,8 +24,8 @@ pub const MAX_ATTEMPTS: u32 = 6;
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct OtpCode(u32);
 
-impl std::fmt::Debug for OtpCode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for OtpCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("OtpCode(REDACTED)")
     }
 }
@@ -29,7 +33,7 @@ impl std::fmt::Debug for OtpCode {
 impl OtpCode {
     /// Uniform random six digits.
     pub fn generate() -> Self {
-        Self(rand::rand_core::UnwrapErr(rand::rngs::SysRng).random_range(0..1_000_000))
+        Self(UnwrapErr(SysRng).random_range(0..1_000_000))
     }
 
     /// The six ASCII digits.

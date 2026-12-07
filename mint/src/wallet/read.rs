@@ -6,20 +6,24 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::num::NonZeroU32;
 
+use orchard::note::{Note as OrchardNote, Nullifier as OrchardNullifier};
+use sapling::{Note as SaplingNote, Nullifier as SaplingNullifier};
 use secrecy::SecretVec;
 use shardtree::error::ShardTreeError;
 use shardtree::store::ShardStore;
 use thiserror::Error;
+use transparent::address::TransparentAddress;
+use transparent::bundle::OutPoint;
+use transparent::keys::TransparentKeyScope;
+use zcash_client_backend::data_api::error::FindAccountForAddressError;
 use zcash_client_backend::data_api::locking::{LockFilter, LockedInputPolicy};
+use zcash_client_backend::data_api::scanning::ScanRange;
+use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, TargetHeight};
 use zcash_client_backend::data_api::{
-    defaults,
-    error::FindAccountForAddressError,
-    scanning::ScanRange,
-    wallet::{ConfirmationsPolicy, TargetHeight},
-    Account as UpstreamAccount, AccountBalance, AccountPurpose, AccountSource, AddressInfo,
-    Balance, BlockMetadata, NullifierQuery, Progress, Ratio, ReceivedTransactionOutput,
-    SeedRelevance, TransactionDataRequest, TransactionStatus, TransparentBalances, WalletRead,
-    WalletSummary, Zip32Derivation,
+    defaults, Account as UpstreamAccount, AccountBalance, AccountPurpose, AccountSource,
+    AddressInfo, Balance, BlockMetadata, NullifierQuery, Progress, Ratio,
+    ReceivedTransactionOutput, SeedRelevance, TransactionDataRequest, TransactionStatus,
+    TransparentBalances, WalletRead, WalletSummary, Zip32Derivation,
 };
 use zcash_client_backend::wallet::{NoteId, OutputRef, ReceivedNote, TransparentAddressMetadata};
 use zcash_keys::address::{Address, UnifiedAddress};
@@ -33,9 +37,8 @@ use zcash_protocol::value::{BalanceError, Zatoshis};
 use zcash_protocol::{PoolType, ShieldedPool};
 use zip32::{AccountId, Scope};
 
-use crate::mint::{REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
-
 use super::Wallet;
+use crate::mint::{REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 /// Errors produced by the mint's fixed-account in-memory WalletDb.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -538,7 +541,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     fn get_sapling_nullifiers(
         &self,
         query: NullifierQuery,
-    ) -> Result<Vec<(Self::AccountId, sapling::Nullifier)>, Self::Error> {
+    ) -> Result<Vec<(Self::AccountId, SaplingNullifier)>, Self::Error> {
         Ok(self
             .sapling_nullifiers
             .iter()
@@ -564,7 +567,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     fn get_orchard_nullifiers(
         &self,
         _query: NullifierQuery,
-    ) -> Result<Vec<(Self::AccountId, orchard::note::Nullifier)>, Self::Error> {
+    ) -> Result<Vec<(Self::AccountId, OrchardNullifier)>, Self::Error> {
         // The ordinary Orchard tree is maintained for compatibility only; the
         // mint owns no ordinary-Orchard notes and tracks no nullifiers.
         Ok(Vec::new())
@@ -573,7 +576,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     fn get_ironwood_nullifiers(
         &self,
         query: NullifierQuery,
-    ) -> Result<Vec<(Self::AccountId, orchard::note::Nullifier)>, Self::Error> {
+    ) -> Result<Vec<(Self::AccountId, OrchardNullifier)>, Self::Error> {
         Ok(self
             .ironwood_nullifiers
             .iter()
@@ -596,7 +599,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
 
     fn get_unspent_transparent_outpoints(
         &self,
-    ) -> Result<HashMap<transparent::bundle::OutPoint, Self::AccountId>, Self::Error> {
+    ) -> Result<HashMap<OutPoint, Self::AccountId>, Self::Error> {
         // The mint never receives, stores, or spends transparent money (see
         // `WalletWrite::put_received_transparent_utxo`): the unspent set is
         // empty by construction, never by omission.
@@ -606,13 +609,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     fn get_transparent_receiver_accounts(
         &self,
     ) -> Result<
-        HashMap<
-            transparent::address::TransparentAddress,
-            (
-                Self::AccountId,
-                Option<transparent::keys::TransparentKeyScope>,
-            ),
-        >,
+        HashMap<TransparentAddress, (Self::AccountId, Option<TransparentKeyScope>)>,
         Self::Error,
     > {
         // The Treasury publishes a SHIELDED-only address and the Registry's
@@ -626,10 +623,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         _account: Self::AccountId,
         _include_change: bool,
         _include_standalone: bool,
-    ) -> Result<
-        HashMap<transparent::address::TransparentAddress, TransparentAddressMetadata>,
-        Self::Error,
-    > {
+    ) -> Result<HashMap<TransparentAddress, TransparentAddressMetadata>, Self::Error> {
         // Transparent support is outbound-only: neither fixed account owns,
         // derives, or reserves a transparent receiver through this wallet.
         Ok(HashMap::new())
@@ -640,10 +634,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         _account: Self::AccountId,
         _exposure_depth: u32,
         _exclude_used: bool,
-    ) -> Result<
-        HashMap<transparent::address::TransparentAddress, TransparentAddressMetadata>,
-        Self::Error,
-    > {
+    ) -> Result<HashMap<TransparentAddress, TransparentAddressMetadata>, Self::Error> {
         Ok(HashMap::new())
     }
 
@@ -659,7 +650,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     fn get_transparent_address_metadata(
         &self,
         _account: Self::AccountId,
-        _address: &transparent::address::TransparentAddress,
+        _address: &TransparentAddress,
     ) -> Result<Option<TransparentAddressMetadata>, Self::Error> {
         Ok(None)
     }
@@ -738,7 +729,7 @@ impl<P: consensus::Parameters> Wallet<P> {
         &self,
         account: AccountId,
         tip: TargetHeight,
-    ) -> Vec<ReceivedNote<NoteId, sapling::Note>> {
+    ) -> Vec<ReceivedNote<NoteId, SaplingNote>> {
         self.sapling_notes
             .iter()
             .filter(move |(_, output)| *output.account_id() == account)
@@ -762,7 +753,7 @@ impl<P: consensus::Parameters> Wallet<P> {
         &self,
         account: AccountId,
         tip: TargetHeight,
-    ) -> Vec<ReceivedNote<NoteId, orchard::note::Note>> {
+    ) -> Vec<ReceivedNote<NoteId, OrchardNote>> {
         self.ironwood_notes
             .iter()
             .filter(move |(_, output)| *output.account_id() == account)
@@ -784,7 +775,7 @@ impl<P: consensus::Parameters> Wallet<P> {
         account: AccountId,
         note_id: NoteId,
         tip: TargetHeight,
-    ) -> Option<ReceivedNote<NoteId, orchard::note::Note>> {
+    ) -> Option<ReceivedNote<NoteId, OrchardNote>> {
         let output = self.ironwood_notes.get(&note_id)?;
         (*output.account_id() == account
             && !self.ironwood_note_is_spent(&note_id, tip)
@@ -803,9 +794,9 @@ impl<P: consensus::Parameters> Wallet<P> {
     pub fn unspent_ironwood_note_by_nullifier(
         &self,
         account: AccountId,
-        nullifier: orchard::note::Nullifier,
+        nullifier: OrchardNullifier,
         tip: TargetHeight,
-    ) -> Option<ReceivedNote<NoteId, orchard::note::Note>> {
+    ) -> Option<ReceivedNote<NoteId, OrchardNote>> {
         let note_id = *self.ironwood_nullifiers.get(&nullifier)?;
         self.unspent_ironwood_note(account, note_id, tip)
     }

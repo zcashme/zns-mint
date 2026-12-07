@@ -3,12 +3,15 @@
 use std::pin::Pin;
 
 use futures_util::{Stream, StreamExt};
+use tokio::time::sleep;
+use tonic::Code;
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::BranchId;
 use zebra_indexer_proto::lightwalletd::TxFilter;
 use zebra_indexer_proto::{Empty, MempoolChangeKind};
 
-use super::{chain::ChainClient, TransportError};
+use super::chain::ChainClient;
+use super::{CanonicalBlockSource, TransportError, RETRY_PAUSE};
 
 impl ChainClient {
     /// Opens the gRPC stream of mempool changes as `(MempoolChangeKind, TxId)`
@@ -47,7 +50,7 @@ impl ChainClient {
     }
 }
 
-impl super::CanonicalBlockSource {
+impl CanonicalBlockSource {
     /// Fetches a transaction by ID over `CompactTxStreamer` `GetTransaction`
     /// — Zebra checks the best chain, then the mempool, then side chains —
     /// so a hit never means "best-chain confirmed"; confirmation is chain
@@ -70,7 +73,7 @@ impl super::CanonicalBlockSource {
             }
             // "No information about the transaction" — racing a mempool
             // eviction or a chain reorg; indistinguishable from never-existed.
-            Err(status) if status.code() == tonic::Code::NotFound => Ok(None),
+            Err(status) if status.code() == Code::NotFound => Ok(None),
             Err(status) => Err(status.into()),
         }
     }
@@ -126,7 +129,7 @@ impl MempoolSession {
 
     /// Pause, reopen.
     async fn repair(&mut self) -> Result<(), TransportError> {
-        tokio::time::sleep(super::RETRY_PAUSE).await;
+        sleep(RETRY_PAUSE).await;
         self.stream = Self::subscribe(self.client.clone()).await?;
         Ok(())
     }
@@ -139,7 +142,7 @@ impl MempoolSession {
                 Ok(stream) => return Ok(Box::pin(stream)),
                 Err(error) if error.is_retryable() => {
                     tracing::warn!(%error, "Zebra mempool stream unavailable; reconnecting");
-                    tokio::time::sleep(super::RETRY_PAUSE).await;
+                    sleep(RETRY_PAUSE).await;
                 }
                 Err(error) => return Err(error),
             }

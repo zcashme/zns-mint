@@ -11,28 +11,31 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
 use incrementalmerkletree::{Marking, Retention};
+use orchard::note::Nullifier as OrchardNullifier;
+use orchard::tree::MerkleHashOrchard;
 use orchard::NOTE_COMMITMENT_TREE_DEPTH as ORCHARD_NOTE_COMMITMENT_TREE_DEPTH;
-use sapling::NOTE_COMMITMENT_TREE_DEPTH as SAPLING_NOTE_COMMITMENT_TREE_DEPTH;
-use shardtree::{error::ShardTreeError, store::memory::MemoryShardStore, ShardTree};
-use zcash_client_backend::data_api::wallet::ConfirmationsPolicy;
-use zcash_client_backend::scanning::ScanningKeys;
-use zcash_client_backend::{
-    data_api::chain::ChainState,
-    data_api::locking::LockOwner,
-    data_api::{
-        BlockMetadata, SentTransactionOutput, TransactionStatus, WalletWrite,
-        IRONWOOD_SHARD_HEIGHT, ORCHARD_SHARD_HEIGHT, SAPLING_SHARD_HEIGHT,
-    },
-    wallet::{NoteId, OutputRef, WalletIronwoodOutput, WalletSaplingOutput},
+use sapling::{
+    Node, Nullifier as SaplingNullifier,
+    NOTE_COMMITMENT_TREE_DEPTH as SAPLING_NOTE_COMMITMENT_TREE_DEPTH,
 };
+use shardtree::error::ShardTreeError;
+use shardtree::store::memory::MemoryShardStore;
+use shardtree::ShardTree;
+use zcash_client_backend::data_api::chain::ChainState;
+use zcash_client_backend::data_api::locking::LockOwner;
+use zcash_client_backend::data_api::wallet::ConfirmationsPolicy;
+use zcash_client_backend::data_api::{
+    BlockMetadata, SentTransactionOutput, TransactionStatus, WalletWrite, IRONWOOD_SHARD_HEIGHT,
+    ORCHARD_SHARD_HEIGHT, SAPLING_SHARD_HEIGHT,
+};
+use zcash_client_backend::scanning::ScanningKeys;
+use zcash_client_backend::wallet::{NoteId, OutputRef, WalletIronwoodOutput, WalletSaplingOutput};
 use zcash_keys::keys::UnifiedFullViewingKey;
 use zcash_primitives::block::BlockHash;
 use zcash_primitives::transaction::{Transaction, TxId};
-use zcash_protocol::{
-    consensus::{BlockHeight, Parameters, TxIndex},
-    memo::Memo,
-};
-use zip32::AccountId;
+use zcash_protocol::consensus::{BlockHeight, Parameters, TxIndex};
+use zcash_protocol::memo::Memo;
+use zip32::{AccountId, Scope};
 
 /// One confirmation for every note, trusted or not. The mint never varies
 /// it: every library call that takes a policy passes this one, so balance
@@ -74,7 +77,7 @@ pub struct Wallet<P: Parameters> {
 
     /// Derived from those same UFVKs at birth: the scanner scans exactly
     /// what the wallet stores, by construction.
-    scanning_keys: ScanningKeys<AccountId, (AccountId, zip32::Scope)>,
+    scanning_keys: ScanningKeys<AccountId, (AccountId, Scope)>,
 
     /// The chain tip as last supplied through [`WalletWrite::update_chain_tip`];
     /// never read by a decision — [`Wallet::tip`] owns those.
@@ -100,8 +103,8 @@ pub struct Wallet<P: Parameters> {
     sapling_note_spends: BTreeMap<NoteId, TxId>,
     ironwood_note_spends: BTreeMap<NoteId, TxId>,
 
-    sapling_nullifiers: BTreeMap<sapling::Nullifier, NoteId>,
-    ironwood_nullifiers: BTreeMap<orchard::note::Nullifier, NoteId>,
+    sapling_nullifiers: BTreeMap<SaplingNullifier, NoteId>,
+    ironwood_nullifiers: BTreeMap<OrchardNullifier, NoteId>,
 
     sent_outputs: BTreeMap<TxId, Vec<SentTransactionOutput<AccountId>>>,
 
@@ -109,17 +112,17 @@ pub struct Wallet<P: Parameters> {
     locks: BTreeMap<OutputRef, (LockOwner, BlockHeight)>,
 
     sapling_tree: ShardTree<
-        MemoryShardStore<sapling::Node, BlockHeight>,
+        MemoryShardStore<Node, BlockHeight>,
         SAPLING_NOTE_COMMITMENT_TREE_DEPTH,
         SAPLING_SHARD_HEIGHT,
     >,
     orchard_tree: ShardTree<
-        MemoryShardStore<orchard::tree::MerkleHashOrchard, BlockHeight>,
+        MemoryShardStore<MerkleHashOrchard, BlockHeight>,
         { ORCHARD_NOTE_COMMITMENT_TREE_DEPTH as u8 },
         ORCHARD_SHARD_HEIGHT,
     >,
     ironwood_tree: ShardTree<
-        MemoryShardStore<orchard::tree::MerkleHashOrchard, BlockHeight>,
+        MemoryShardStore<MerkleHashOrchard, BlockHeight>,
         { ORCHARD_NOTE_COMMITMENT_TREE_DEPTH as u8 },
         IRONWOOD_SHARD_HEIGHT,
     >,
@@ -180,7 +183,7 @@ impl<P: Parameters> Wallet<P> {
     }
 
     /// The wallet's own scanning faculty, born from the same UFVKs.
-    pub fn scanning_keys(&self) -> &ScanningKeys<AccountId, (AccountId, zip32::Scope)> {
+    pub fn scanning_keys(&self) -> &ScanningKeys<AccountId, (AccountId, Scope)> {
         &self.scanning_keys
     }
 

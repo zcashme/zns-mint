@@ -2,12 +2,20 @@
 //! derivation.
 
 use std::collections::HashMap;
+use std::str;
 
-use time::Timestamp;
+use blake2b_simd::Params;
+use orchard::bundle::BundleVersion;
+use orchard::keys::Scope;
+use orchard::note::{ExtractedNoteCommitment, Nullifier};
+use orchard::note_encryption::IronwoodDomain;
+use orchard::value::NoteValue;
+use time::{Duration, Timestamp};
 use zcash_client_backend::data_api::DecryptedTransaction;
 use zcash_client_backend::{decrypt_transaction, TransferType};
 use zcash_keys::address::UnifiedAddress;
 use zcash_keys::keys::UnifiedFullViewingKey;
+use zcash_primitives::block::Block;
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::MemoBytes;
@@ -16,11 +24,10 @@ use zip32::AccountId;
 
 pub mod assemble;
 
-use crate::mint::registry::Registry;
 use crate::mint::sale::{decode_terms, encode_terms, Listing};
 use crate::mint::{Action, Name, NameCommitment, JULIAN_YEAR, TREASURY_ACCOUNT};
-use crate::RegistryKeys;
-use crate::NETWORK;
+use crate::registry::Registry;
+use crate::{RegistryKeys, TreasuryKeys, NETWORK};
 
 /// A Name transition (§3.2), typed so every action carries exactly its
 /// legal fields.
@@ -200,7 +207,7 @@ pub const NAME_NOTE_PERSONALIZATION: &[u8; 16] = b"ZNS___Name_Notes";
 pub const NAME_NOTE_KIND: u8 = 0x01;
 
 fn name_note_rseed(fields: &[u8], prev: &[u8; 32]) -> [u8; 32] {
-    let mut h = blake2b_simd::Params::new()
+    let mut h = Params::new()
         .hash_length(32)
         .personal(NAME_NOTE_PERSONALIZATION)
         .to_state();
@@ -279,7 +286,7 @@ impl Expiry {
             (Expiry::At(t), Term::Years(_)) => t.checked_add(term.duration()).map(Expiry::At)?,
         };
         let horizon = mtp
-            .checked_add(time::Duration::seconds(MAX_TERM_YEARS as i64 * JULIAN_YEAR))
+            .checked_add(Duration::seconds(MAX_TERM_YEARS as i64 * JULIAN_YEAR))
             .expect("the expiry horizon always fits Timestamp");
         match extended {
             Expiry::At(t) if t > horizon => None,
@@ -321,10 +328,10 @@ impl Term {
     }
 
     /// The term as a `time` duration; one year is `JULIAN_YEAR`.
-    pub fn duration(self) -> time::Duration {
+    pub fn duration(self) -> Duration {
         match self {
-            Self::Forever | Self::Existing => time::Duration::ZERO,
-            Self::Years(n) => time::Duration::seconds(n as i64 * JULIAN_YEAR),
+            Self::Forever | Self::Existing => Duration::ZERO,
+            Self::Years(n) => Duration::seconds(n as i64 * JULIAN_YEAR),
         }
     }
 
@@ -353,7 +360,7 @@ impl NameNote {
         if memo[end..].iter().any(|&b| b != 0) {
             return None;
         }
-        let memo_str = std::str::from_utf8(&memo[..end]).ok()?;
+        let memo_str = str::from_utf8(&memo[..end]).ok()?;
 
         let mut parts: Vec<&str> = memo_str.split(':').collect();
         if parts.len() < 6 || parts[0] != "ZNS" {
@@ -470,16 +477,14 @@ impl NameNote {
 // Block scan: Name Note pass
 // ---------------------------------------------------------------------------
 
-use zcash_primitives::block::Block;
-
 /// One Name Note from the scan pass, with the facts the Registry needs.
 pub struct DecryptedNameNote {
     pub txid: TxId,
     pub action_index: usize,
     /// The action's published note commitment: the note's identity.
-    pub cmx: orchard::note::ExtractedNoteCommitment,
+    pub cmx: ExtractedNoteCommitment,
     /// The nullifier the note reveals when spent.
-    pub nullifier: orchard::note::Nullifier,
+    pub nullifier: Nullifier,
     pub payload: NameNote,
 }
 
@@ -492,7 +497,7 @@ pub struct DecryptedNameNote {
 /// address; anything else is not a Name Note.
 pub fn decrypt_name_notes(block: &Block, registry_keys: &RegistryKeys) -> Vec<DecryptedNameNote> {
     let registry_fvk = registry_keys.orchard_fvk();
-    let registry_ivk = registry_fvk.to_ivk(orchard::keys::Scope::External);
+    let registry_ivk = registry_fvk.to_ivk(Scope::External);
     let registry_recipient = registry_ivk.address_at(0u32);
     let registry_ivk = registry_ivk.prepare();
 
@@ -501,13 +506,13 @@ pub fn decrypt_name_notes(block: &Block, registry_keys: &RegistryKeys) -> Vec<De
         let Some(bundle) = tx.ironwood_bundle() else {
             continue;
         };
-        if bundle.bundle_version() != orchard::bundle::BundleVersion::ironwood_v3()
+        if bundle.bundle_version() != BundleVersion::ironwood_v3()
             || !bundle.flags().outputs_enabled()
         {
             continue;
         }
         for (action_index, action) in bundle.actions().iter().enumerate() {
-            let domain = orchard::note_encryption::IronwoodDomain::for_action(action);
+            let domain = IronwoodDomain::for_action(action);
             let Some((note, recipient, memo)) =
                 zcash_note_encryption::try_note_decryption(&domain, &registry_ivk, action)
             else {
@@ -517,7 +522,7 @@ pub fn decrypt_name_notes(block: &Block, registry_keys: &RegistryKeys) -> Vec<De
                 continue;
             };
             if note.rseed().as_bytes() == &payload.rseed(&NETWORK)
-                && note.value() == orchard::value::NoteValue::ZERO
+                && note.value() == NoteValue::ZERO
                 && recipient == registry_recipient
             {
                 candidates.push(DecryptedNameNote {
@@ -540,7 +545,7 @@ pub fn decrypt_name_notes(block: &Block, registry_keys: &RegistryKeys) -> Vec<De
 pub fn decrypt_treasury_memos(
     block: &Block,
     height: BlockHeight,
-    treasury_keys: &crate::TreasuryKeys,
+    treasury_keys: &TreasuryKeys,
 ) -> Vec<(TxId, Zatoshis, MemoBytes)> {
     let ufvks = treasury_ufvk(treasury_keys);
     let mut memos = Vec::new();
@@ -560,7 +565,7 @@ pub fn decrypt_treasury_memos(
 pub fn decrypt_treasury_transaction(
     tx: &Transaction,
     tip_height: BlockHeight,
-    treasury_keys: &crate::TreasuryKeys,
+    treasury_keys: &TreasuryKeys,
 ) -> Vec<(Zatoshis, MemoBytes)> {
     let ufvks = treasury_ufvk(treasury_keys);
     treasury_payments(&decrypt_transaction(
@@ -573,7 +578,7 @@ pub fn decrypt_treasury_transaction(
 }
 
 /// The Treasury UFVK, keyed as upstream's decryption takes it.
-fn treasury_ufvk(treasury_keys: &crate::TreasuryKeys) -> HashMap<AccountId, UnifiedFullViewingKey> {
+fn treasury_ufvk(treasury_keys: &TreasuryKeys) -> HashMap<AccountId, UnifiedFullViewingKey> {
     HashMap::from([(TREASURY_ACCOUNT, treasury_keys.fvk())])
 }
 
