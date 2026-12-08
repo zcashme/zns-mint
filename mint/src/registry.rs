@@ -15,7 +15,6 @@ use orchard::note::Nullifier;
 use time::Timestamp;
 use zcash_protocol::consensus::BlockHeight;
 
-use crate::mint::note::NameNoteQueue;
 use crate::mint::sale::{listable, Ask, BuyTerms, Listing, MarketRefusal};
 use crate::mint::{Action, Expiry, Name, NameCommitment, NameNote, Request, Term, UnifiedAddress};
 
@@ -88,10 +87,9 @@ impl NameRecord {
         !self.is_release_due(mtp_now) && trigger_height > self.confirmed_height
     }
 
-    /// The clock-and-verb check behind [`Registry::authorize_challenge`]:
-    /// release, list, and delist from this record's controller, and
-    /// forever names take no new term. Claims and buys are never challenged.
-    fn allows_challenge(
+    /// Whether this record allows a challenge for `request` at
+    /// `trigger_height` and `mtp_now`.
+    pub fn allows_challenge(
         &self,
         request: &Request,
         trigger_height: BlockHeight,
@@ -328,27 +326,6 @@ impl Registry {
             expires_at,
             prev: record.commitment,
         })
-    }
-
-    /// The request gate. The note is unspoken-for, the request is newer
-    /// than the record, and a forever name takes no new term. The purchased
-    /// term is read at `mtp_now`, the MTP of `trigger_height`, the block
-    /// the challenge is relayed in. Returns the record when a challenge
-    /// may proceed.
-    pub fn authorize_challenge(
-        &self,
-        name_notes: &NameNoteQueue,
-        request: &Request,
-        trigger_height: BlockHeight,
-        mtp_now: Timestamp,
-    ) -> Option<NameRecord> {
-        let record = self.records.get(request.name())?;
-        if name_notes.note_pending(request.name()) {
-            return None;
-        }
-        record
-            .allows_challenge(request, trigger_height, mtp_now)
-            .then(|| record.clone())
     }
 
     /// The record for a name at the applied tip. Released names are absent.

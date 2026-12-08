@@ -163,15 +163,19 @@ async fn main() {
                     _ => None,
                 })
                 .find_map(|(request, paid)| {
-                    if challenges.holds_name(request.name())
-                        || !market.allows_transition(request.name())
+                    let name = request.name();
+                    if challenges.holds_name(name)
+                        || !market.allows_transition(name)
+                        || name_notes.note_pending(name)
                         || paid < treasury::CHALLENGE_FEE
                     {
                         return None;
                     }
-                    registry
-                        .authorize_challenge(&name_notes, &request, target_height, mtp_now)
-                        .map(|record| (request, record.ua().clone()))
+                    let record = registry.record(name)?;
+                    let ua = record.ua().clone();
+                    record
+                        .allows_challenge(&request, target_height, mtp_now)
+                        .then_some((request, ua))
                 });
                 let Some((request, ua)) = candidate else {
                     continue;
@@ -357,10 +361,12 @@ async fn main() {
                 else {
                     continue;
                 };
-                if !market.allows_transition(request.name())
-                    || registry
-                        .authorize_challenge(&name_notes, request, trigger, trigger_mtp)
-                        .is_none()
+                let name = request.name();
+                if !market.allows_transition(name)
+                    || name_notes.note_pending(name)
+                    || !registry.record(name).is_some_and(|record| {
+                        record.allows_challenge(request, trigger, trigger_mtp)
+                    })
                     || *paid < treasury::CHALLENGE_FEE
                 {
                     continue;
@@ -651,9 +657,11 @@ async fn main() {
                         );
                         continue;
                     }
-                    if registry
-                        .authorize_challenge(&name_notes, &request, target_height, mtp_now)
-                        .is_none()
+                    let name = request.name();
+                    if name_notes.note_pending(name)
+                        || !registry.record(name).is_some_and(|record| {
+                            record.allows_challenge(&request, target_height, mtp_now)
+                        })
                     {
                         tracing::info!(
                             %txid,
@@ -682,11 +690,13 @@ async fn main() {
         // Queue admission is independent from submission. Retry every
         // requested challenge once during each tip pass.
         for pending in challenges.requested() {
-            if !market.allows_transition(pending.request.name()) {
+            let name = pending.request.name();
+            if !market.allows_transition(name) || name_notes.note_pending(name) {
                 continue;
             }
-            let Some(record) =
-                registry.authorize_challenge(&name_notes, &pending.request, target_height, mtp_now)
+            let Some(record) = registry
+                .record(name)
+                .filter(|record| record.allows_challenge(&pending.request, target_height, mtp_now))
             else {
                 continue;
             };
