@@ -35,7 +35,7 @@ pub struct BuyOtp {
 impl BuyOtp {
     /// `ZNS:buyotp:<code>:<name>:<ua>`. An auction quote is
     /// `ZNS:dutch:<code>:<name>:<ua>:<price>:<until>`.
-    pub fn encode<P: Parameters>(&self, network: &P) -> Option<MemoBytes> {
+    pub fn encode<P: Parameters>(&self, network: &P) -> MemoBytes {
         let otp: String = self.code.digits().into_iter().map(|b| b as char).collect();
         let text = if let Some((price, until)) = self.dutch {
             format!(
@@ -52,7 +52,7 @@ impl BuyOtp {
                 self.ua.encode(network),
             )
         };
-        MemoBytes::from_bytes(text.as_bytes()).ok()
+        MemoBytes::from_bytes(text.as_bytes()).expect("a buy quote is shorter than its Name Note")
     }
 }
 

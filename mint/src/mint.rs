@@ -16,7 +16,6 @@ use std::str::Split;
 
 use orchard::note::{ExtractedNoteCommitment, Nullifier};
 use sapling::circuit::{OutputParameters, SpendParameters};
-use transparent::address::TransparentAddress;
 use transparent::keys::TransparentKeyScope;
 use zcash_address::unified::{Address, Container as _, Encoding, Revision};
 use zcash_client_backend::scanning::full::{decrypt_block, scan_block};
@@ -29,7 +28,7 @@ use zcash_protocol::value::Zatoshis;
 use zip32::AccountId;
 
 use crate::registry::protection::AccessCode;
-use crate::treasury::{self, OtpCode};
+use crate::treasury::{self, OtpMemo};
 use crate::wallet::{Wallet, WalletError};
 use crate::zcash::CanonicalBlockSource;
 use crate::{registry, Network, RegistryKeys, TreasuryKeys, NETWORK};
@@ -315,121 +314,6 @@ impl Request {
     }
 }
 
-/// A mint-issued challenge to a wallet, proving that the wallet controls a name via shielded-memos.
-/// A list challenge also carries the t1 and the price she is authorizing.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OtpMemo {
-    pub code: OtpCode,
-    pub name: Name,
-    pub action: Action,
-    pub ua: UnifiedAddress,
-    /// The t1 and price on a list challenge. Absent for every other verb.
-    pub listing: Option<(TransparentAddress, Zatoshis)>,
-    /// The t1 and terms on an auction challenge. Absent for every other verb.
-    pub auction: Option<(TransparentAddress, sale::AuctionTerms)>,
-}
-
-impl OtpMemo {
-    /// Encodes the challenge memo. A list sentence appends the t1 and the
-    /// price. Claims are never challenged.
-    pub fn encode<P: Parameters>(&self, network: &P) -> Option<MemoBytes> {
-        if self.action.is_claim() {
-            return None;
-        }
-        let otp: String = self.code.digits().into_iter().map(|b| b as char).collect();
-        let terms = if self.action.is_list() {
-            let (pay_to, price) = self.listing.as_ref()?;
-            Some(sale::encode_terms(
-                network,
-                pay_to,
-                &sale::Ask::Flat(*price),
-            ))
-        } else if self.action.is_auction() {
-            let (pay_to, terms) = self.auction.as_ref()?;
-            Some(sale::encode_terms(
-                network,
-                pay_to,
-                &sale::Ask::Dutch(terms.clone()),
-            ))
-        } else {
-            None
-        };
-        let text = if let Some(terms) = terms {
-            format!(
-                "ZNS:otp:{otp}:{}:{}:{}:{terms}",
-                self.name.as_str(),
-                self.action.as_str(),
-                self.ua.encode(network),
-            )
-        } else {
-            format!(
-                "ZNS:otp:{otp}:{}:{}:{}",
-                self.name.as_str(),
-                self.action.as_str(),
-                self.ua.encode(network),
-            )
-        };
-        // `from_bytes` pads; the UA guard bounds the length.
-        MemoBytes::from_bytes(text.as_bytes()).ok()
-    }
-
-    /// Decodes a relay sentence; claims never appear.
-    fn decode<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Self> {
-        let text = match Memo::try_from(memo).ok()? {
-            Memo::Text(text) => text,
-            _ => return None,
-        };
-
-        let parts: Vec<&str> = text.split(':').collect();
-        if parts.len() < 6 || parts[0] != "ZNS" || parts[1] != "otp" {
-            return None;
-        }
-
-        let digits = parts[2].as_bytes();
-        if digits.len() != 6 || !digits.iter().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        let code = OtpCode::from_digits(digits.try_into().ok()?)?;
-
-        let name = Name::parse(parts[3])?;
-        // A challenge is an update, a release, a list, or a delist.
-        let action = Action::parse(parts[4]).filter(|action| {
-            action.is_update()
-                || action.is_release()
-                || action.is_list()
-                || action.is_delist()
-                || action.is_auction()
-        })?;
-
-        // A list sentence carries the t1 and the price. An auction sentence
-        // carries the t1 and the terms. The other verbs stay six fields.
-        let (ua, listing, auction) = if action.is_list() || action.is_auction() {
-            if parts.len() != if action.is_list() { 8 } else { 11 } {
-                return None;
-            }
-            let ua = decode_controller_ua(network, parts[5])?;
-            match sale::decode_terms(network, action, &mut parts[6..].iter().copied())? {
-                (pay_to, sale::Ask::Flat(price)) => (ua, Some((pay_to, price)), None),
-                (pay_to, sale::Ask::Dutch(terms)) => (ua, None, Some((pay_to, terms))),
-            }
-        } else {
-            if parts.len() != 6 {
-                return None;
-            }
-            (decode_controller_ua(network, parts[5])?, None, None)
-        };
-
-        Some(Self {
-            code,
-            name,
-            action,
-            ua,
-            listing,
-            auction,
-        })
-    }
-}
-
 /// What a user said to the Treasury, in the shape each consumer takes.
 /// Classified once, at block application; the deciding pass resolves.
 #[derive(Clone, Debug)]
@@ -666,8 +550,7 @@ pub fn apply_block(
 // ===========================================================================
 
 /// Builds a payment carrying `memo` to `to` and submits it. Returns false
-/// when the memo did not encode, the Treasury cannot fund it yet, or the
-/// node refuses it.
+/// when the Treasury cannot fund it yet, or the node refuses it.
 #[allow(clippy::too_many_arguments)]
 pub async fn relay(
     wallet: &mut Wallet<Network>,
@@ -676,18 +559,10 @@ pub async fn relay(
     output_prover: &OutputParameters,
     source: &CanonicalBlockSource,
     to: &UnifiedAddress,
-    memo: Option<MemoBytes>,
+    memo: MemoBytes,
     name: &Name,
     action: Action,
 ) -> bool {
-    let Some(memo) = memo else {
-        tracing::error!(
-            name = %name.as_str(),
-            action = action.as_str(),
-            "OTP memo exceeds the memo size limit"
-        );
-        return false;
-    };
     let transaction =
         match treasury::challenge(wallet, treasury_keys, spend_prover, output_prover, to, memo) {
             Ok(transaction) => transaction,

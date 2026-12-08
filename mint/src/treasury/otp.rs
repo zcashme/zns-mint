@@ -7,11 +7,14 @@ use rand::rngs::SysRng;
 use rand::RngExt;
 use subtle::ConstantTimeEq;
 use time::{Duration, Timestamp};
+use transparent::address::TransparentAddress;
 use zcash_primitives::transaction::TxId;
+use zcash_protocol::consensus::Parameters;
+use zcash_protocol::memo::{Memo, MemoBytes};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::mint::sale::Ask;
-use crate::mint::{Name, OtpMemo, Request, UnifiedAddress};
+use crate::mint::sale::{self, Ask};
+use crate::mint::{decode_controller_ua, Action, Name, Request, UnifiedAddress};
 
 /// Thirty minutes; §5.3: D_OTP.
 pub const D_OTP: i64 = 1800;
@@ -58,6 +61,72 @@ impl OtpCode {
     }
 }
 
+/// A Respond as received: the Relay a controller sends back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtpMemo {
+    pub code: OtpCode,
+    pub name: Name,
+    pub action: Action,
+    pub ua: UnifiedAddress,
+    /// The t1 and ask on a list or auction.
+    pub terms: Option<(TransparentAddress, Ask)>,
+}
+
+impl OtpMemo {
+    /// Decodes a Respond; claims never appear.
+    pub(crate) fn decode<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Self> {
+        let text = match Memo::try_from(memo).ok()? {
+            Memo::Text(text) => text,
+            _ => return None,
+        };
+
+        let parts: Vec<&str> = text.split(':').collect();
+        if parts.len() < 6 || parts[0] != "ZNS" || parts[1] != "otp" {
+            return None;
+        }
+
+        let digits = parts[2].as_bytes();
+        if digits.len() != 6 || !digits.iter().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let code = OtpCode::from_digits(digits.try_into().ok()?)?;
+
+        let name = Name::parse(parts[3])?;
+        // A challenge is an update, a release, a list, or a delist.
+        let action = Action::parse(parts[4]).filter(|action| {
+            action.is_update()
+                || action.is_release()
+                || action.is_list()
+                || action.is_delist()
+                || action.is_auction()
+        })?;
+
+        // A list sentence carries the t1 and the price. An auction sentence
+        // carries the t1 and the terms. The other verbs stay six fields.
+        let (ua, terms) = if action.is_list() || action.is_auction() {
+            if parts.len() != if action.is_list() { 8 } else { 11 } {
+                return None;
+            }
+            let ua = decode_controller_ua(network, parts[5])?;
+            let terms = sale::decode_terms(network, action, &mut parts[6..].iter().copied())?;
+            (ua, Some(terms))
+        } else {
+            if parts.len() != 6 {
+                return None;
+            }
+            (decode_controller_ua(network, parts[5])?, None)
+        };
+
+        Some(Self {
+            code,
+            name,
+            action,
+            ua,
+            terms,
+        })
+    }
+}
+
 /// An issued, pending challenge: the request it answers, and the
 /// code that answers it.
 #[derive(Clone)]
@@ -78,51 +147,35 @@ impl OtpChallenge {
         correct
     }
 
-    /// The controller-facing projection. A list challenge carries the
-    /// t1 and the price or the auction terms she is authorizing.
-    pub fn memo(&self) -> OtpMemo {
-        let (listing, auction) = match &self.request {
-            Request::List(listed) => match &listed.ask {
-                Ask::Flat(price) => (Some((listed.pay_to, *price)), None),
-                Ask::Dutch(terms) => (None, Some((listed.pay_to, terms.clone()))),
-            },
-            Request::Claim { .. }
-            | Request::Update { .. }
-            | Request::Release { .. }
-            | Request::Delist { .. }
-            | Request::Buy { .. } => (None, None),
+    /// The challenge's Relay memo.
+    pub fn encode<P: Parameters>(&self, network: &P) -> MemoBytes {
+        let otp: String = self.code.digits().into_iter().map(char::from).collect();
+        let name = self.request.name().as_str();
+        let verb = self.request.action().as_str();
+        let ua = self.request.ua().encode(network);
+        let text = match &self.request {
+            Request::List(listing) => {
+                let terms = sale::encode_terms(network, &listing.pay_to, &listing.ask);
+                format!("ZNS:otp:{otp}:{name}:{verb}:{ua}:{terms}")
+            }
+            _ => format!("ZNS:otp:{otp}:{name}:{verb}:{ua}"),
         };
-        OtpMemo {
-            code: self.code.clone(),
-            name: self.request.name().clone(),
-            action: self.request.action(),
-            ua: self.request.ua().clone(),
-            listing,
-            auction,
-        }
+        MemoBytes::from_bytes(text.as_bytes()).expect("a Relay is shorter than its Name Note")
     }
 
     /// `response` repeats the t1 and the price or auction terms this
     /// challenge names, and no others.
     pub fn same_terms(&self, response: &OtpMemo) -> bool {
         match &self.request {
-            Request::List(listing) => match &listing.ask {
-                Ask::Flat(price) => {
-                    response.auction.is_none()
-                        && response.listing.as_ref().is_some_and(|(pay_to, quoted)| {
-                            *pay_to == listing.pay_to && quoted == price
-                        })
-                }
-                Ask::Dutch(terms) => response
-                    .auction
-                    .as_ref()
-                    .is_some_and(|(pay_to, quoted)| *pay_to == listing.pay_to && quoted == terms),
-            },
+            Request::List(listing) => response
+                .terms
+                .as_ref()
+                .is_some_and(|(pay_to, ask)| *pay_to == listing.pay_to && *ask == listing.ask),
             Request::Claim { .. }
             | Request::Update { .. }
             | Request::Release { .. }
             | Request::Delist { .. }
-            | Request::Buy { .. } => response.listing.is_none() && response.auction.is_none(),
+            | Request::Buy { .. } => response.terms.is_none(),
         }
     }
 }
