@@ -1,5 +1,14 @@
 # Changelog
 
+## A challenge encodes its own Relay, and OtpMemo is only the Respond (#691)
+
+2026-12-08
+
+`OtpChallenge::memo` is `OtpChallenge::encode`, which writes the Relay from
+the challenge itself. `OtpMemo` is only the Respond as received, in
+`treasury/otp.rs`, with one `terms` field for a list or auction. The memo
+encoders return `MemoBytes`. No behaviour changes.
+
 ## reconcile_seen is mark_seen and drop_predecessor_spent (#689)
 
 2026-12-08

@@ -180,7 +180,7 @@ async fn main() {
                 let Some((request, ua)) = candidate else {
                     continue;
                 };
-                let Some(pending) = challenges.admit(request, txid, mtp_now) else {
+                let Some(challenge) = challenges.admit(request, txid, mtp_now) else {
                     continue;
                 };
                 if relay(
@@ -190,13 +190,13 @@ async fn main() {
                     &sapling_output,
                     &source,
                     &ua,
-                    pending.memo().encode(&NETWORK),
-                    pending.request.name(),
-                    pending.request.action(),
+                    challenge.encode(&NETWORK),
+                    challenge.request.name(),
+                    challenge.request.action(),
                 )
                 .await
                 {
-                    challenges.challenge_issued(&pending, &ua);
+                    challenges.challenge_issued(&challenge, &ua);
                 }
             }
             }
@@ -691,15 +691,14 @@ async fn main() {
 
         // Queue admission is independent from submission. Retry every
         // requested challenge once during each tip pass.
-        for pending in challenges.requested() {
-            let name = pending.request.name();
+        for challenge in challenges.requested() {
+            let name = challenge.request.name();
             if !market.allows_transition(name) || name_notes.note_pending(name) {
                 continue;
             }
-            let Some(record) = registry
-                .record(name)
-                .filter(|record| record.allows_challenge(&pending.request, target_height, mtp_now))
-            else {
+            let Some(record) = registry.record(name).filter(|record| {
+                record.allows_challenge(&challenge.request, target_height, mtp_now)
+            }) else {
                 continue;
             };
             if relay(
@@ -709,13 +708,13 @@ async fn main() {
                 &sapling_output,
                 &source,
                 record.ua(),
-                pending.memo().encode(&NETWORK),
-                pending.request.name(),
-                pending.request.action(),
+                challenge.encode(&NETWORK),
+                challenge.request.name(),
+                challenge.request.action(),
             )
             .await
             {
-                challenges.challenge_issued(&pending, record.ua());
+                challenges.challenge_issued(&challenge, record.ua());
             }
         }
 
