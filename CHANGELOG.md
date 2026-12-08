@@ -1,5 +1,13 @@
 # Changelog
 
+## The registry no longer reads the mint's note decisions (#686)
+
+2026-12-08
+
+`Registry::authorize_challenge` is gone. The run loop asks whether a note is
+decided for the name itself, beside the buy check, then asks the record
+(`NameRecord::allows_challenge`, now public). No behaviour changes.
+
 ## The registry's authorize rules take the transition, not the OTP challenge (#683)
 
 2026-12-08
