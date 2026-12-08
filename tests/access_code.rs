@@ -5,8 +5,8 @@ use zns_vectors as vectors;
 use serde::Deserialize;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zns_canon::access_code::{code, purpose, purpose_key, seed_scalar};
-use zns_mint::mint::presale::{AccessCode, AccessCodeDerivationKey};
 use zns_mint::mint::Name;
+use zns_mint::registry::protection::{AccessCode, AccessCodeDerivationKey};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

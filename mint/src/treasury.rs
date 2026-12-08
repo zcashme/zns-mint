@@ -3,6 +3,8 @@
 //! of underpaid payments.
 //!
 
+pub mod pricing;
+
 mod otp;
 mod refund;
 

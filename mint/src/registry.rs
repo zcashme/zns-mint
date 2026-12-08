@@ -1,5 +1,7 @@
 //! The name-chain state machine and transition authorization.
 
+pub mod protection;
+
 mod anchor_pool;
 
 use anchor_pool::AnchorPool;

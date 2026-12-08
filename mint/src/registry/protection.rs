@@ -30,13 +30,13 @@ use zns_canon::access_code::{self, purpose_key};
 use crate::mint::Name;
 
 /// Supabase project HTTP origin. PostgREST only.
-const PRESALE_HOST: &str = "https://cclrkfymckyjfufvqedr.supabase.co";
+const PROTECTION_HOST: &str = "https://cclrkfymckyjfufvqedr.supabase.co";
 
 /// Protected-name collection.
-const PRESALE_TABLE: &str = "zn_names";
+const PROTECTION_TABLE: &str = "zn_names";
 
 /// Public Supabase publishable key (`apikey` for PostgREST).
-const PRESALE_PUBLISHABLE_KEY: &str = "sb_publishable_eRyX0Z5CY3bHm11iCFoZRA_-u2WgStF";
+const PROTECTION_PUBLISHABLE_KEY: &str = "sb_publishable_eRyX0Z5CY3bHm11iCFoZRA_-u2WgStF";
 
 /// Bounds the whole read, request and body.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(3);
@@ -64,8 +64,8 @@ pub(crate) fn https_client() -> HttpsClient {
         .build(connector)
 }
 
-fn presale_rest_url() -> String {
-    format!("{PRESALE_HOST}/rest/v1/{PRESALE_TABLE}")
+fn protection_rest_url() -> String {
+    format!("{PROTECTION_HOST}/rest/v1/{PROTECTION_TABLE}")
 }
 
 /// A six-digit protected-name access code (same wire shape as an OTP).
@@ -299,12 +299,12 @@ fn decode_rows(body: &[u8]) -> Result<(Vec<ProtectedRow>, usize), JsonError> {
 
 /// Every row and the exact count; `None` on any failure, each warned.
 async fn fetch_rows(client: &HttpsClient) -> Option<(Vec<ProtectedRow>, usize, Option<usize>)> {
-    let url = format!("{}?select=name,expiry_at", presale_rest_url());
+    let url = format!("{}?select=name,expiry_at", protection_rest_url());
     let uri: Uri = url.parse().ok()?;
     let request = Request::builder()
         .uri(uri)
         .header("accept", "application/json")
-        .header("apikey", PRESALE_PUBLISHABLE_KEY)
+        .header("apikey", PROTECTION_PUBLISHABLE_KEY)
         .header("prefer", "count=exact")
         .body(Empty::<Bytes>::default())
         .ok()?;

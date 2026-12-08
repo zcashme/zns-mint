@@ -2,8 +2,6 @@
 
 pub mod mtp;
 pub mod note;
-pub mod presale;
-pub mod pricing;
 pub mod sale;
 
 // The Name Note type and its codec.
@@ -30,11 +28,11 @@ use zcash_protocol::memo::{Memo, MemoBytes};
 use zcash_protocol::value::Zatoshis;
 use zip32::AccountId;
 
+use crate::registry::protection::AccessCode;
 use crate::treasury::{self, OtpCode};
 use crate::wallet::{Wallet, WalletError};
 use crate::zcash::CanonicalBlockSource;
 use crate::{registry, Network, RegistryKeys, TreasuryKeys, NETWORK};
-use presale::AccessCode;
 
 pub const TREASURY_ACCOUNT: AccountId = AccountId::const_from_u32(0);
 pub const REGISTRY_ACCOUNT: AccountId = AccountId::const_from_u32(1);

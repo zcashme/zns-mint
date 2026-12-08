@@ -48,11 +48,11 @@ use zns_canon::{custody, identity};
 
 use crate::mint::mtp::MtpTracker;
 use crate::mint::note::NameNoteQueue;
-use crate::mint::presale::{self, AccessCodeDerivationKey, HttpsClient, ProtectedNames};
-use crate::mint::pricing::Oracle;
 use crate::mint::sale::Market;
-use crate::mint::{pricing, MIN_TREASURY_BALANCE, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
+use crate::mint::{MIN_TREASURY_BALANCE, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
+use crate::registry::protection::{self, AccessCodeDerivationKey, HttpsClient, ProtectedNames};
 use crate::registry::Registry;
+use crate::treasury::pricing::{self, Oracle};
 use crate::treasury::{OtpQueue, RefundQueue, RequestQueue};
 use crate::wallet::{Wallet, CONFIRMATIONS};
 use crate::zcash::{self, CanonicalBlockSource, ChainClient};
@@ -110,7 +110,7 @@ pub struct Boot {
     /// must not: fail-closed at birth — the table or no start
     pub protected_names: ProtectedNames,
     /// initialized: the one client every pre-sale read goes through
-    pub presale_client: HttpsClient,
+    pub protection_client: HttpsClient,
     /// produced: scanned and verified during boot sync
     pub registry: Registry,
     /// initialized: pending Name Note authorizations
@@ -485,9 +485,9 @@ impl Boot {
         );
 
         // 6b. Pre-sale table: fail-closed at birth — no table, no start.
-        let presale_client = presale::https_client();
+        let protection_client = protection::https_client();
         let protected_names = loop {
-            match presale::fetch(&presale_client).await {
+            match protection::fetch(&protection_client).await {
                 Ok(names) => {
                     tracing::info!("boot: pre-sale table fetched");
                     break names;
@@ -579,7 +579,7 @@ impl Boot {
             challenges,
             access_code_key,
             protected_names,
-            presale_client,
+            protection_client,
             registry,
             name_notes,
             requests,
