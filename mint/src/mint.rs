@@ -2,8 +2,6 @@
 
 pub mod mtp;
 pub mod note;
-pub mod presale;
-pub mod pricing;
 pub mod sale;
 
 // The Name Note type and its codec.
@@ -30,11 +28,11 @@ use zcash_protocol::memo::{Memo, MemoBytes};
 use zcash_protocol::value::Zatoshis;
 use zip32::AccountId;
 
+use crate::registry::protection::AccessCode;
 use crate::treasury::{self, OtpCode};
 use crate::wallet::{Wallet, WalletError};
 use crate::zcash::CanonicalBlockSource;
 use crate::{registry, Network, RegistryKeys, TreasuryKeys, NETWORK};
-use presale::AccessCode;
 
 pub const TREASURY_ACCOUNT: AccountId = AccountId::const_from_u32(0);
 pub const REGISTRY_ACCOUNT: AccountId = AccountId::const_from_u32(1);
@@ -163,12 +161,12 @@ impl Action {
 ///
 /// Built by the Treasury memo grammar (`Request::decode`); memo bytes
 /// stay on that parser. Claims carry a term (`forever` or `<N>y`) and
-/// an optional leading pre-sale access code; updates carry `none`,
+/// an optional leading access code for a protected name; updates carry `none`,
 /// `<N>y`, or `forever`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     /// Create a new registration; the term slot is never empty.
-    /// `code` is the leading pre-sale slot when present (exactly six
+    /// `code` is the leading access-code slot when present (exactly six
     /// ASCII digits); the codeless form stays byte-identical to
     /// `ZNS:claim:<term>:<name>:<ua>`.
     Claim {
@@ -243,7 +241,7 @@ impl Request {
 
     /// Parses a request memo:
     ///
-    /// - `ZNS:claim:<term>:<name>:<ua>`, or with a six-digit pre-sale
+    /// - `ZNS:claim:<term>:<name>:<ua>`, or with a six-digit access
     ///   code leading: `ZNS:claim:<code>:<term>:<name>:<ua>`
     /// - `ZNS:update:<none | <N>y | forever>:<name>:<ua>`
     /// - `ZNS:release:<name>:<ua>`
@@ -261,7 +259,7 @@ impl Request {
         }
         let verb = fields.next()?;
         let request = match verb {
-            // Claims may lead with a pre-sale code; the discriminator is
+            // Claims may lead with an access code; the discriminator is
             // whether the next field is a term.
             "claim" => {
                 let first = fields.next()?;

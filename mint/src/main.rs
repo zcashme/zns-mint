@@ -19,12 +19,13 @@ use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::mint::mtp::MtpTracker;
 use zns_mint::mint::note::assemble;
-use zns_mint::mint::pricing::{fetch_round, Oracle};
 use zns_mint::mint::sale::Market;
 use zns_mint::mint::{
-    note, presale, relay, sale, Action, MintInbound, Request, Term, UnifiedAddress,
-    REGISTRY_ACCOUNT, TREASURY_ACCOUNT,
+    note, relay, sale, Action, MintInbound, Request, Term, UnifiedAddress, REGISTRY_ACCOUNT,
+    TREASURY_ACCOUNT,
 };
+use zns_mint::registry::protection;
+use zns_mint::treasury::pricing::{fetch_round, Oracle};
 use zns_mint::treasury::{self, OtpQueue};
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
@@ -51,7 +52,7 @@ async fn main() {
         mut challenges,
         access_code_key,
         mut protected_names,
-        presale_client,
+        protection_client,
         mut registry,
         mut name_notes,
         mut requests,
@@ -196,9 +197,9 @@ async fn main() {
             }
             }
         };
-        // The pre-sale read runs while the blocks below are fetched and
+        // The protected-names read runs while the blocks below are fetched and
         // applied. If this pass restarts, the read is cancelled.
-        let presale_read = presale::PendingRead::start(&presale_client);
+        let protection_read = protection::PendingRead::start(&protection_client);
 
         // The fork point is the highest block the wallet shares with Zebra's
         // best chain, read from fetched blocks alone. A fetched block the
@@ -535,9 +536,10 @@ async fn main() {
         let today = mtp
             .current_day()
             .expect("FATAL: MTP unavailable at the applied tip");
-        // The tip check below covers the price round and the pre-sale
+        // The tip check below covers the price round and the protected-names
         // read alike. Only the read's unspent timeout can delay the pass.
-        let (round, ()) = tokio::join!(fetch_round(), presale_read.install(&mut protected_names));
+        let (round, ()) =
+            tokio::join!(fetch_round(), protection_read.install(&mut protected_names));
         // The rate when the requests below were first seen: this round
         // does not reprice them.
         let rate = oracle.current();
