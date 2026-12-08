@@ -161,12 +161,12 @@ impl Action {
 ///
 /// Built by the Treasury memo grammar (`Request::decode`); memo bytes
 /// stay on that parser. Claims carry a term (`forever` or `<N>y`) and
-/// an optional leading pre-sale access code; updates carry `none`,
+/// an optional leading access code for a protected name; updates carry `none`,
 /// `<N>y`, or `forever`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     /// Create a new registration; the term slot is never empty.
-    /// `code` is the leading pre-sale slot when present (exactly six
+    /// `code` is the leading access-code slot when present (exactly six
     /// ASCII digits); the codeless form stays byte-identical to
     /// `ZNS:claim:<term>:<name>:<ua>`.
     Claim {
@@ -241,7 +241,7 @@ impl Request {
 
     /// Parses a request memo:
     ///
-    /// - `ZNS:claim:<term>:<name>:<ua>`, or with a six-digit pre-sale
+    /// - `ZNS:claim:<term>:<name>:<ua>`, or with a six-digit access
     ///   code leading: `ZNS:claim:<code>:<term>:<name>:<ua>`
     /// - `ZNS:update:<none | <N>y | forever>:<name>:<ua>`
     /// - `ZNS:release:<name>:<ua>`
@@ -259,7 +259,7 @@ impl Request {
         }
         let verb = fields.next()?;
         let request = match verb {
-            // Claims may lead with a pre-sale code; the discriminator is
+            // Claims may lead with an access code; the discriminator is
             // whether the next field is a term.
             "claim" => {
                 let first = fields.next()?;

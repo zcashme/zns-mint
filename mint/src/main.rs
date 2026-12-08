@@ -197,7 +197,7 @@ async fn main() {
             }
             }
         };
-        // The pre-sale read runs while the blocks below are fetched and
+        // The protected-names read runs while the blocks below are fetched and
         // applied. If this pass restarts, the read is cancelled.
         let protection_read = protection::PendingRead::start(&protection_client);
 
@@ -536,7 +536,7 @@ async fn main() {
         let today = mtp
             .current_day()
             .expect("FATAL: MTP unavailable at the applied tip");
-        // The tip check below covers the price round and the pre-sale
+        // The tip check below covers the price round and the protected-names
         // read alike. Only the read's unspent timeout can delay the pass.
         let (round, ()) =
             tokio::join!(fetch_round(), protection_read.install(&mut protected_names));

@@ -109,7 +109,7 @@ pub struct Boot {
     pub access_code_key: AccessCodeDerivationKey,
     /// must not: fail-closed at birth — the table or no start
     pub protected_names: ProtectedNames,
-    /// initialized: the one client every pre-sale read goes through
+    /// initialized: the one client every protected-names read goes through
     pub protection_client: HttpsClient,
     /// produced: scanned and verified during boot sync
     pub registry: Registry,
@@ -484,16 +484,16 @@ impl Boot {
             "boot: initial price ingested"
         );
 
-        // 6b. Pre-sale table: fail-closed at birth — no table, no start.
+        // 6b. Protected names: fail-closed at birth — no table, no start.
         let protection_client = protection::https_client();
         let protected_names = loop {
             match protection::fetch(&protection_client).await {
                 Ok(names) => {
-                    tracing::info!("boot: pre-sale table fetched");
+                    tracing::info!("boot: protected names fetched");
                     break names;
                 }
                 Err(error) => {
-                    tracing::warn!(%error, "boot: pre-sale table unavailable; retrying");
+                    tracing::warn!(%error, "boot: protected names unavailable; retrying");
                 }
             }
             sleep(zcash::RETRY_PAUSE).await;

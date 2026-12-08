@@ -1,5 +1,14 @@
 # Changelog
 
+## Pricing sits under the treasury, and name protection under the registry (#681)
+
+2026-12-08
+
+`mint::pricing` is `treasury::pricing`, and `mint::presale` is
+`registry::protection`. No behaviour changes. Log lines that said
+`pre-sale` now say `protected names`, for example
+`protected name does not parse; skipping it`.
+
 ## Canon names networks by upstream's NetworkType, and boot no longer converts it (#660)
 
 2026-12-03

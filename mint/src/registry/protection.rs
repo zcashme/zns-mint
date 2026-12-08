@@ -1,4 +1,4 @@
-//! The pre-sale protected-names table, cached in memory and read on
+//! The protected-names table, cached in memory and read on
 //! every tip pass. Claims are judged against the current MTP; a
 //! failed read keeps the last table. Codes are derived in the TEE.
 
@@ -175,7 +175,7 @@ impl ProtectedNames {
             let Some(name) = Name::parse(&row.name) else {
                 tracing::warn!(
                     name = %row.name,
-                    "pre-sale name does not parse; skipping it"
+                    "protected name does not parse; skipping it"
                 );
                 continue;
             };
@@ -207,7 +207,7 @@ impl ProtectedNames {
     }
 }
 
-/// Why a pre-sale table read failed.
+/// Why a protected-names read failed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum FetchError {
     /// The read did not complete; a retry may succeed.
@@ -239,10 +239,12 @@ impl PendingRead {
     pub async fn install(mut self, names: &mut ProtectedNames) {
         match (&mut self.0)
             .await
-            .expect("FATAL: pre-sale read task panicked")
+            .expect("FATAL: protected-names read task panicked")
         {
             Ok(fresh) => *names = fresh,
-            Err(error) => tracing::warn!(%error, "pre-sale read failed; the last table stands"),
+            Err(error) => {
+                tracing::warn!(%error, "protected-names read failed; the last table stands")
+            }
         }
     }
 }
@@ -263,19 +265,19 @@ fn complete(
     match total {
         Some(total) if total == landed => {
             let table = ProtectedNames(BTreeMap::new()).from_rows(rows);
-            tracing::debug!(rows = landed, "pre-sale fetch: table loaded");
+            tracing::debug!(rows = landed, "protected-names fetch: table loaded");
             Ok(table)
         }
         Some(total) => {
             tracing::warn!(
                 counted = total,
                 read = landed,
-                "pre-sale fetch did not return every counted row"
+                "protected-names fetch did not return every counted row"
             );
             Err(FetchError::Unconfirmed)
         }
         None => {
-            tracing::warn!("pre-sale fetch: row count missing");
+            tracing::warn!("protected-names fetch: row count missing");
             Err(FetchError::Unconfirmed)
         }
     }
@@ -291,7 +293,7 @@ fn decode_rows(body: &[u8]) -> Result<(Vec<ProtectedRow>, usize), JsonError> {
     for value in values {
         match serde_json::from_value(value) {
             Ok(row) => rows.push(row),
-            Err(error) => tracing::warn!(%error, "pre-sale row did not decode; skipping it"),
+            Err(error) => tracing::warn!(%error, "protected-names row did not decode; skipping it"),
         }
     }
     Ok((rows, landed))
@@ -312,7 +314,7 @@ async fn fetch_rows(client: &HttpsClient) -> Option<(Vec<ProtectedRow>, usize, O
         let response = client.request(request).await.ok()?;
         let status = response.status();
         if !status.is_success() {
-            tracing::warn!(%status, "pre-sale fetch: non-success status");
+            tracing::warn!(%status, "protected-names fetch: non-success status");
             return None;
         }
         let total = response
@@ -327,7 +329,7 @@ async fn fetch_rows(client: &HttpsClient) -> Option<(Vec<ProtectedRow>, usize, O
             .inspect_err(|error| {
                 tracing::warn!(
                     ?error,
-                    "pre-sale fetch: body unreadable or over the size cap"
+                    "protected-names fetch: body unreadable or over the size cap"
                 )
             })
             .ok()?
@@ -335,14 +337,14 @@ async fn fetch_rows(client: &HttpsClient) -> Option<(Vec<ProtectedRow>, usize, O
         match decode_rows(&body) {
             Ok((rows, landed)) => Some((rows, landed, total)),
             Err(error) => {
-                tracing::warn!(%error, "pre-sale fetch: json parse failed");
+                tracing::warn!(%error, "protected-names fetch: json parse failed");
                 None
             }
         }
     })
     .await;
     read.unwrap_or_else(|_| {
-        tracing::warn!("pre-sale fetch: timed out");
+        tracing::warn!("protected-names fetch: timed out");
         None
     })
 }
