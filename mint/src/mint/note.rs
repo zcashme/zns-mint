@@ -641,10 +641,8 @@ impl NameNoteQueue {
         true
     }
 
-    /// Derive `Seen` from any confirmed record of the same note at or after
-    /// the order's origin. Earlier matches may be an older note with the
-    /// same record.
-    pub fn reconcile_seen(&mut self, registry: &Registry) {
+    /// Marks a note Seen once the chain confirms it.
+    pub fn mark_seen(&mut self, registry: &Registry) {
         for (note, origin, state) in &mut self.orders {
             if registry
                 .record_history(note.name())
@@ -654,11 +652,18 @@ impl NameNoteQueue {
                 *state = NameNoteState::Seen;
             }
         }
-        // A different transition may have made an unresolved order's
-        // predecessor stale. It no longer owns the name; keep Seen entries
-        // so a reorg can rewind the transition we actually observed.
-        self.orders.retain(|(note, _, state)| {
-            if *state == NameNoteState::Seen || note.action().is_claim() {
+    }
+
+    /// Drops an unseen note whose predecessor another note spent.
+    pub fn drop_predecessor_spent(&mut self, registry: &Registry) {
+        self.orders.retain(|(note, origin, state)| {
+            if *state == NameNoteState::Seen
+                || note.action().is_claim()
+                || registry
+                    .record_history(note.name())
+                    .iter()
+                    .any(|record| record.confirmed_height >= *origin && record.note == *note)
+            {
                 return true;
             }
             registry

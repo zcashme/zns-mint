@@ -268,7 +268,8 @@ async fn main() {
             challenges = OtpQueue::default();
             market = Market::new();
             name_notes.rewind_to(rewound);
-            name_notes.reconcile_seen(&registry);
+            name_notes.mark_seen(&registry);
+            name_notes.drop_predecessor_spent(&registry);
             requests.truncate_to(rewound);
             refunds.truncate_to(rewound);
             tracing::warn!(
@@ -331,7 +332,8 @@ async fn main() {
                 &mut registry,
                 &mut mtp,
             );
-            name_notes.reconcile_seen(&registry);
+            name_notes.mark_seen(&registry);
+            name_notes.drop_predecessor_spent(&registry);
             // A relayed challenge whose request never mined paid for a
             // relay that nothing paid back: a dead relay.
             let dead_relays = challenges

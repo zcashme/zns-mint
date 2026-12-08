@@ -1,5 +1,14 @@
 # Changelog
 
+## reconcile_seen is mark_seen and drop_predecessor_spent (#689)
+
+2026-12-08
+
+`NameNoteQueue::reconcile_seen` is two methods: `mark_seen` and
+`drop_predecessor_spent`. The second checks whether the chain confirmed the
+note itself, so it never drops a confirmed note, whichever runs first. No
+behaviour changes.
+
 ## The registry no longer reads the mint's note decisions (#686)
 
 2026-12-08
