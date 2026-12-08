@@ -462,12 +462,16 @@ async fn main() {
                             continue;
                         };
                         let authorized = match &sent.request {
-                            Request::Update { .. } => registry.authorize_update(&sent, block_mtp),
-                            Request::Release { .. } => registry.authorize_release(&sent),
-                            Request::List(_) => {
-                                registry.authorize_list(&sent, block_mtp, next_height)
+                            Request::Update { name, ua, term } => {
+                                registry.authorize_update(name, ua, *term, block_mtp)
                             }
-                            Request::Delist { .. } => registry.authorize_delist(&sent, block_mtp),
+                            Request::Release { name, ua } => registry.authorize_release(name, ua),
+                            Request::List(listing) => {
+                                registry.authorize_list(listing, block_mtp, next_height)
+                            }
+                            Request::Delist { name, ua } => {
+                                registry.authorize_delist(name, ua, block_mtp)
+                            }
                             Request::Claim { .. } | Request::Buy { .. } => continue,
                         };
                         let Some(note) = authorized else {
