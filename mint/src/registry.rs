@@ -18,7 +18,6 @@ use zcash_protocol::consensus::BlockHeight;
 use crate::mint::note::NameNoteQueue;
 use crate::mint::sale::{listable, Ask, BuyTerms, Listing, MarketRefusal};
 use crate::mint::{Action, Expiry, Name, NameCommitment, NameNote, Request, Term, UnifiedAddress};
-use crate::treasury::OtpChallenge;
 
 // ---------------------------------------------------------------------------
 // NameRecord — a confirmed state in one name's chain
@@ -215,13 +214,10 @@ impl Registry {
     /// term forward. `None` means unlawful.
     pub fn authorize_list(
         &self,
-        pending: &OtpChallenge,
+        listing: &Listing,
         mtp: Timestamp,
         height: BlockHeight,
     ) -> Option<NameNote> {
-        let Request::List(listing) = &pending.request else {
-            return None;
-        };
         let record = self.record(&listing.name)?;
         if record.is_release_due(mtp)
             || listing.ua != *record.ua()
@@ -238,10 +234,12 @@ impl Registry {
 
     /// The delist law: the owner takes down a listing before the term
     /// ends. `None` means unlawful.
-    pub fn authorize_delist(&self, pending: &OtpChallenge, mtp: Timestamp) -> Option<NameNote> {
-        let Request::Delist { name, ua } = &pending.request else {
-            return None;
-        };
+    pub fn authorize_delist(
+        &self,
+        name: &Name,
+        ua: &UnifiedAddress,
+        mtp: Timestamp,
+    ) -> Option<NameNote> {
         let record = self.record(name)?;
         if record.is_release_due(mtp) || record.ua() != ua || record.listing().is_none() {
             return None;
@@ -277,15 +275,18 @@ impl Registry {
     ///
     /// The purchased term is read at `mtp`, the MTP of the block holding
     /// the response.
-    pub fn authorize_update(&self, pending: &OtpChallenge, mtp: Timestamp) -> Option<NameNote> {
-        let Request::Update { name, ua, term } = &pending.request else {
-            return None;
-        };
+    pub fn authorize_update(
+        &self,
+        name: &Name,
+        ua: &UnifiedAddress,
+        term: Term,
+        mtp: Timestamp,
+    ) -> Option<NameNote> {
         let record = self.record(name)?;
         if record.is_release_due(mtp) {
             return None;
         }
-        let expires_at = record.expires_at().extend(*term, mtp)?;
+        let expires_at = record.expires_at().extend(term, mtp)?;
         Some(NameNote::Update {
             name: name.clone(),
             ua: ua.clone(),
@@ -295,10 +296,7 @@ impl Registry {
     }
 
     /// The release law: action, UA. `None` means unlawful.
-    pub fn authorize_release(&self, pending: &OtpChallenge) -> Option<NameNote> {
-        let Request::Release { name, ua } = &pending.request else {
-            return None;
-        };
+    pub fn authorize_release(&self, name: &Name, ua: &UnifiedAddress) -> Option<NameNote> {
         let record = self.record(name)?;
         if record.ua() != ua {
             return None;

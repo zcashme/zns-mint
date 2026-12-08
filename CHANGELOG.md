@@ -1,5 +1,13 @@
 # Changelog
 
+## The registry's authorize rules take the transition, not the OTP challenge (#683)
+
+2026-12-08
+
+`authorize_update`, `authorize_release`, `authorize_list` and
+`authorize_delist` take the transition's own fields, as `authorize_claim`
+does, so the registry no longer reads an OTP challenge. No behaviour changes.
+
 ## Pricing sits under the treasury, and name protection under the registry (#681)
 
 2026-12-08
