@@ -75,10 +75,6 @@ fn sealing_key() -> Result<SealingKey, TeeError> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Boot life-cycle
-// ---------------------------------------------------------------------------
-
 /// Public launch facts extracted from the verified identity attestation.
 pub struct GuestInfo {
     pub measurement: String,
@@ -212,9 +208,6 @@ impl Boot {
         let (custody, ceremony) = load_manifest();
         require_ceremony_network(&custody);
         let mint_birthday = BlockHeight::from_u32(ceremony.birthday);
-
-        // 1b. Select the build's sealing mode: public dev key for
-        // regtest/non-tee, hardware key for attested builds.
 
         // 2. Seed intake + verification: read capsule, require the keygen
         //    report for this file, unseal, then
@@ -504,10 +497,6 @@ impl Boot {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Step 1: Liveness + connect
-// ---------------------------------------------------------------------------
-
 /// Zebra liveness.
 async fn connect_zebra() -> (ChainClient, CanonicalBlockSource) {
     // Indexer gRPC liveness
@@ -538,10 +527,6 @@ async fn connect_zebra() -> (ChainClient, CanonicalBlockSource) {
     (chain, source)
 }
 
-// ---------------------------------------------------------------------------
-// Step 2: Seed intake + verification
-// ---------------------------------------------------------------------------
-
 fn verify_fingerprint(seed: &Secret<[u8; 32]>, expected: &str) {
     let actual = SeedFingerprint::from_seed(seed.expose_secret())
         .expect("seed is 32 bytes, within ZIP-32's 32..=252 range");
@@ -558,10 +543,6 @@ fn verify_fingerprint(seed: &Secret<[u8; 32]>, expected: &str) {
     }
     tracing::info!("boot: seed fingerprint verified");
 }
-
-// ---------------------------------------------------------------------------
-// Step 3: Initialize (origin checkpoint, wallet, MTP)
-// ---------------------------------------------------------------------------
 
 /// Fetches the treestate immediately before the wallet scan window.
 /// The checkpoint height must sit at or after every pool's activation —
@@ -587,10 +568,6 @@ async fn origin_checkpoint(
 
     chain_state
 }
-
-// ---------------------------------------------------------------------------
-// Step 5: Attestation
-// ---------------------------------------------------------------------------
 
 /// The Treasury's published address shape: Orchard and Sapling receivers,
 /// never transparent. `SHIELDED` only allows Sapling, and drops it whenever
