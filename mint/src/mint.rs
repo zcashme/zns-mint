@@ -2,7 +2,6 @@
 
 pub mod mtp;
 pub mod note;
-pub mod sale;
 
 // The Name Note type and its codec.
 pub use note::{decrypt_name_notes, DecryptedNameNote, Expiry, NameNote, Term};
@@ -27,6 +26,7 @@ use zcash_protocol::memo::{Memo, MemoBytes};
 use zcash_protocol::value::Zatoshis;
 use zip32::AccountId;
 
+use crate::registry::listing::{decode_terms, Ask, Listing};
 use crate::registry::protection::AccessCode;
 use crate::treasury;
 use crate::wallet::{Wallet, WalletError};
@@ -185,7 +185,7 @@ pub enum Request {
     },
     /// Alice lists the name she owns, at the t1 she names, once she
     /// returns the challenge.
-    List(sale::Listing),
+    List(Listing),
     /// Alice takes her listing down, once she returns the challenge.
     Delist {
         name: Name,
@@ -218,8 +218,8 @@ impl Request {
             Request::Update { .. } => Action::Update,
             Request::Release { .. } => Action::Release,
             Request::List(listing) => match listing.ask {
-                sale::Ask::Flat(_) => Action::List,
-                sale::Ask::Dutch(_) => Action::Auction,
+                Ask::Flat(_) => Action::List,
+                Ask::Dutch(_) => Action::Auction,
             },
             Request::Delist { .. } => Action::Delist,
             Request::Buy { .. } => Action::Sale,
@@ -291,8 +291,8 @@ impl Request {
             }
             "list" | "auction" => {
                 let (name, ua) = decode_name_and_ua(network, fields)?;
-                let (pay_to, ask) = sale::decode_terms(network, Action::parse(verb)?, fields)?;
-                Request::List(sale::Listing {
+                let (pay_to, ask) = decode_terms(network, Action::parse(verb)?, fields)?;
+                Request::List(Listing {
                     name,
                     ua,
                     pay_to,

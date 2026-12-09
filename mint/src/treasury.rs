@@ -5,9 +5,11 @@
 
 pub mod pricing;
 
+mod market;
 mod otp;
 mod refund;
 
+pub use market::{transparent_payments, BuyOtp, Market, MarketRefusal};
 pub use otp::{read_respond, OtpChallenge, OtpCode, OtpQueue, Respond, D_OTP, MAX_ATTEMPTS};
 pub use refund::{RefundQueue, RefundRequest, CHALLENGE_FEE};
 

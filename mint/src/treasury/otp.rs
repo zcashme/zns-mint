@@ -13,8 +13,8 @@ use zcash_protocol::consensus::Parameters;
 use zcash_protocol::memo::{Memo, MemoBytes};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::mint::sale::{self, Ask};
 use crate::mint::{decode_controller_ua, Action, Name, Request, UnifiedAddress};
+use crate::registry::listing::{decode_terms, encode_terms, Ask};
 
 /// Thirty minutes; §5.3: D_OTP.
 pub const D_OTP: i64 = 1800;
@@ -106,7 +106,7 @@ pub fn read_respond<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Resp
             return None;
         }
         let ua = decode_controller_ua(network, parts[5])?;
-        let terms = sale::decode_terms(network, action, &mut parts[6..].iter().copied())?;
+        let terms = decode_terms(network, action, &mut parts[6..].iter().copied())?;
         (ua, Some(terms))
     } else {
         if parts.len() != 6 {
@@ -148,7 +148,7 @@ impl OtpChallenge {
         let ua = self.request.ua().encode(network);
         let text = match &self.request {
             Request::List(listing) => {
-                let terms = sale::encode_terms(network, &listing.pay_to, &listing.ask);
+                let terms = encode_terms(network, &listing.pay_to, &listing.ask);
                 format!("ZNS:otp:{otp}:{name}:{verb}:{ua}:{terms}")
             }
             _ => format!("ZNS:otp:{otp}:{name}:{verb}:{ua}"),

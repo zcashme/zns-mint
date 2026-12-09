@@ -1,5 +1,14 @@
 # Changelog
 
+## The listing sits under the registry, and the Market under the treasury (#700)
+
+2026-12-09
+
+`mint/sale.rs` is gone. The listing a list note carries (`Listing`, `Ask`,
+`AuctionTerms`, `BuyTerms`, `listable` and the terms text) is
+`registry/listing.rs`. The open buys (`Market`, `BuyOtp` and the payment
+arithmetic) are `treasury/market.rs`. No behaviour changes.
+
 ## A keygen-shaped transaction refills the anchor pool (#698)
 
 2026-12-09

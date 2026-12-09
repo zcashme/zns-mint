@@ -48,12 +48,11 @@ use zns_canon::{custody, identity};
 
 use crate::mint::mtp::MtpTracker;
 use crate::mint::note::NameNoteQueue;
-use crate::mint::sale::Market;
 use crate::mint::{MIN_TREASURY_BALANCE, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 use crate::registry::protection::{self, AccessCodeDerivationKey, HttpsClient, ProtectedNames};
 use crate::registry::Registry;
 use crate::treasury::pricing::{self, Oracle};
-use crate::treasury::{OtpQueue, RefundQueue, RequestQueue};
+use crate::treasury::{Market, OtpQueue, RefundQueue, RequestQueue};
 use crate::wallet::{Wallet, CONFIRMATIONS};
 use crate::zcash::{self, CanonicalBlockSource, ChainClient};
 use crate::{mint, Network, NETWORK};
