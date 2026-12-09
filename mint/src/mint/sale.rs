@@ -570,7 +570,9 @@ impl Market {
         if self.is_open(&listing.name) {
             return Err(MarketRefusal::BuyOpen);
         }
-        challenges.admit(Request::List(listing.clone()), txid, mtp);
+        let request = Request::List(listing.clone());
+        challenges.paid_by(&request, txid);
+        challenges.open(request, txid, owner.clone(), mtp);
         Ok(())
     }
 
@@ -598,7 +600,8 @@ impl Market {
             name: name.clone(),
             ua: ua.clone(),
         };
-        challenges.admit(request, txid, mtp);
+        challenges.paid_by(&request, txid);
+        challenges.open(request, txid, ua.clone(), mtp);
         Ok(())
     }
 
@@ -714,7 +717,7 @@ impl Market {
                 });
                 match self.open_buy(name, bob, ruling, OtpCode::generate(), mtp) {
                     Ok(_) => {
-                        challenges.drop_challenges(name);
+                        challenges.remove(name);
                         None
                     }
                     Err(MarketRefusal::Held { until }) => {

@@ -1,5 +1,14 @@
 # Changelog
 
+## OtpMemo is gone, and each challenge carries its own payment and controller (#693)
+
+2026-12-09
+
+`OtpQueue` holds one `OtpChallenge` per challenge, with its request's txid,
+its controller and whether its code went out. `OtpMemo` is deleted:
+`MintInbound::Response` carries the name, address and memo, and the queue
+reads the memo itself. No behaviour changes.
+
 ## A challenge encodes its own Relay, and OtpMemo is only the Respond (#691)
 
 2026-12-08

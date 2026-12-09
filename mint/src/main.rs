@@ -95,10 +95,18 @@ async fn main() {
         metrics::requests_in_flight(
             requests
                 .names()
-                .chain(challenges.unrelayed())
+                .chain(
+                    challenges
+                        .iter()
+                        .filter(|challenge| !challenge.is_relayed())
+                        .map(|challenge| challenge.request.name()),
+                )
                 .chain(market.names())
                 .chain(name_notes.authorized_names()),
-            challenges.relayed(),
+            challenges
+                .iter()
+                .filter(|challenge| challenge.is_relayed())
+                .map(|challenge| challenge.request.name()),
         );
         // The tip read stays pinned across mempool events. A reconnect
         // pause runs to the end.
@@ -180,9 +188,7 @@ async fn main() {
                 let Some((request, ua)) = candidate else {
                     continue;
                 };
-                let Some(challenge) = challenges.admit(request, txid, mtp_now) else {
-                    continue;
-                };
+                let challenge = challenges.open(request, txid, ua.clone(), mtp_now);
                 if relay(
                     &mut wallet,
                     &treasury_keys,
@@ -196,7 +202,7 @@ async fn main() {
                 )
                 .await
                 {
-                    challenges.challenge_issued(&challenge, &ua);
+                    challenges.relayed(&challenge.request, &ua);
                 }
             }
             }
@@ -339,10 +345,11 @@ async fn main() {
             let dead_relays = challenges
                 .expire(block_mtp)
                 .into_iter()
-                .filter(|txid| {
-                    !wallet
-                        .get_tx_height(*txid)
-                        .is_ok_and(|height| height.is_some())
+                .filter(|challenge| {
+                    challenge.is_relayed()
+                        && !wallet
+                            .get_tx_height(challenge.txid())
+                            .is_ok_and(|height| height.is_some())
                 })
                 .count();
             metrics::dead_relays(dead_relays);
@@ -373,7 +380,7 @@ async fn main() {
                 {
                     continue;
                 }
-                challenges.rebind(request, *txid);
+                challenges.paid_by(request, *txid);
             }
             market.expire(block_mtp);
             market.reconcile(&registry);
@@ -417,23 +424,23 @@ async fn main() {
                     // sent it, so it goes back to the memo address. Once the
                     // code is right, the controller it was relayed to paid,
                     // and it goes back to that controller.
-                    MintInbound::Response(response) => {
+                    MintInbound::Response { name, ua, memo } => {
                         let mut refund = |to: &UnifiedAddress, amount| {
-                            refunds.admit(txid, to, &response.name, next_height, amount)
+                            refunds.admit(txid, to, &name, next_height, amount)
                         };
                         // A buy holds the name. A code already issued cannot
                         // apply an update, release, list, or delist, and its
                         // payment returns.
-                        if !market.allows_transition(&response.name) {
-                            challenges.drop_challenges(&response.name);
-                            refund(&response.ua, paid);
+                        if !market.allows_transition(&name) {
+                            challenges.remove(&name);
+                            refund(&ua, paid);
                             continue;
                         }
                         // The controller of a relayed challenge this code
                         // answers, whatever terms the response repeats.
                         let backing = challenges
-                            .backing(&response)
-                            .map(|(request_txid, controller)| (request_txid, controller.clone()));
+                            .answered_by(&NETWORK, &memo)
+                            .map(|challenge| (challenge.txid(), challenge.controller().clone()));
                         // The code stays until the wallet holds its request.
                         // An earlier reply is refunded.
                         if let Some((request_txid, controller)) = &backing {
@@ -445,17 +452,16 @@ async fn main() {
                                 continue;
                             }
                         }
-                        let Some((sent, controller)) = challenges.complete(&response) else {
+                        let Some(sent) = challenges.answer(&NETWORK, &memo) else {
                             // A wrong code, or no live challenge, goes back to
                             // the memo address; the right code with other
                             // terms, to its controller.
-                            let to = backing
-                                .as_ref()
-                                .map_or(&response.ua, |(_, controller)| controller);
+                            let to = backing.as_ref().map_or(&ua, |(_, controller)| controller);
                             refund(to, paid);
                             continue;
                         };
                         let name = sent.request.name();
+                        let controller = sent.controller();
                         // A new term keeps the whole payment once it covers
                         // the price; otherwise, all of it goes back.
                         let rest = match &sent.request {
@@ -466,7 +472,7 @@ async fn main() {
                             _ => Some(paid),
                         };
                         let Some(rest) = rest else {
-                            refund(&controller, paid);
+                            refund(controller, paid);
                             continue;
                         };
                         let authorized = match &sent.request {
@@ -489,7 +495,7 @@ async fn main() {
                                 queued = name_notes.note_pending(name),
                                 "transition refused; OTP spent"
                             );
-                            refund(&controller, paid);
+                            refund(controller, paid);
                             continue;
                         };
                         if !name_notes.admit(next_height, note) {
@@ -499,7 +505,7 @@ async fn main() {
                                 queued = true,
                                 "transition refused; OTP spent"
                             );
-                            refund(&controller, paid);
+                            refund(controller, paid);
                             continue;
                         }
                         // The only durable record that a release was voluntary.
@@ -510,10 +516,10 @@ async fn main() {
                                 "voluntary release authorized"
                             );
                         }
-                        challenges.drop_challenges(name);
+                        challenges.remove(name);
                         answered.push(sent.request.clone());
                         if rest > Zatoshis::ZERO {
-                            refund(&controller, rest);
+                            refund(controller, rest);
                         }
                     }
                     MintInbound::Unrecognized => {
@@ -642,7 +648,7 @@ async fn main() {
                     };
                     // The earliest payment owns the name until its claim is observed.
                     if name_notes.admit(note_height, claim_note) {
-                        challenges.drop_challenges(name);
+                        challenges.remove(name);
                     } else {
                         refunds.admit(txid, ua, name, note_height, paid);
                     }
@@ -660,11 +666,10 @@ async fn main() {
                         continue;
                     }
                     let name = request.name();
-                    if name_notes.note_pending(name)
-                        || !registry.record(name).is_some_and(|record| {
-                            record.allows_challenge(&request, target_height, mtp_now)
-                        })
-                    {
+                    let Some(record) = registry.record(name).filter(|record| {
+                        !name_notes.note_pending(name)
+                            && record.allows_challenge(&request, target_height, mtp_now)
+                    }) else {
                         tracing::info!(
                             %txid,
                             name = %request.name().as_str(),
@@ -672,7 +677,7 @@ async fn main() {
                             "challenge not authorized"
                         );
                         continue;
-                    }
+                    };
                     if paid < treasury::CHALLENGE_FEE {
                         tracing::info!(
                             %txid,
@@ -682,7 +687,8 @@ async fn main() {
                         );
                         continue;
                     }
-                    challenges.admit(request.clone(), txid, mtp_now);
+                    challenges.paid_by(&request, txid);
+                    challenges.open(request.clone(), txid, record.ua().clone(), mtp_now);
                 }
                 // The market admits these at their block; they are never recorded.
                 Request::List(_) | Request::Delist { .. } | Request::Buy { .. } => {}
@@ -691,7 +697,7 @@ async fn main() {
 
         // Queue admission is independent from submission. Retry every
         // requested challenge once during each tip pass.
-        for challenge in challenges.requested() {
+        for challenge in challenges.unsent() {
             let name = challenge.request.name();
             if !market.allows_transition(name) || name_notes.note_pending(name) {
                 continue;
@@ -714,7 +720,7 @@ async fn main() {
             )
             .await
             {
-                challenges.challenge_issued(&challenge, record.ua());
+                challenges.relayed(&challenge.request, record.ua());
             }
         }
 
@@ -742,7 +748,7 @@ async fn main() {
         for note in market.poll(&registry, tip, |name| name_notes.note_pending(name)) {
             let name = note.name().clone();
             if name_notes.admit(tip, note) {
-                challenges.drop_challenges(&name);
+                challenges.remove(&name);
             }
         }
 
@@ -762,7 +768,7 @@ async fn main() {
             }
             tracing::info!(name = %name.as_str(), "lifecycle release authorized");
             if name_notes.admit(tip, release_note) {
-                challenges.drop_challenges(&name);
+                challenges.remove(&name);
             }
         }
 
