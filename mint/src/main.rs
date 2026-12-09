@@ -19,7 +19,7 @@ use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::mint::mtp::MtpTracker;
 use zns_mint::mint::note::assemble;
-use zns_mint::mint::sale::{listable, Market, MarketRefusal};
+use zns_mint::mint::sale::{listable, BuyRefusal, ListRefusal, Market, MarketRefusal};
 use zns_mint::mint::{
     note, relay, sale, Action, MintInbound, Request, Term, UnifiedAddress, REGISTRY_ACCOUNT,
     TREASURY_ACCOUNT,
@@ -405,13 +405,12 @@ async fn main() {
                             Some("list fee kept: listing not opened")
                         } else {
                             match listable(&listing.ask, next_height) {
-                                Err(MarketRefusal::BadTerms) => {
+                                Err(ListRefusal::BadTerms) => {
                                     Some("list fee kept: bad auction terms")
                                 }
-                                Err(MarketRefusal::Ended) => {
+                                Err(ListRefusal::Ended) => {
                                     Some("list fee kept: the auction has ended")
                                 }
-                                Err(_) => Some("list fee kept: lister is not the owner"),
                                 Ok(()) if listing.ua != *record.ua() => {
                                     Some("list fee kept: lister is not the owner")
                                 }
@@ -476,70 +475,91 @@ async fn main() {
                             );
                             continue;
                         }
-                        let ruling = registry
-                            .authorize_buy(&name, next_height, trigger_mtp)
-                            .and_then(|terms| {
-                                if name_notes.note_pending(&name) {
-                                    Err(MarketRefusal::InFlight)
-                                } else {
-                                    Ok(terms)
-                                }
-                            });
-                        let refusal = match market.open_buy(
-                            &name,
-                            &bob,
-                            ruling,
-                            OtpCode::generate(),
-                            trigger_mtp,
-                        ) {
-                            Ok(_) => {
-                                challenges.remove(&name);
-                                continue;
+                        // A buy already on the name refuses first.
+                        let opened = match market.allows_buy(&name) {
+                            Err(refusal) => Err(refusal),
+                            Ok(()) => {
+                                let terms =
+                                    match registry.authorize_buy(&name, next_height, trigger_mtp) {
+                                        Ok(terms) if !name_notes.note_pending(&name) => terms,
+                                        Err(BuyRefusal::Early { start }) => {
+                                            tracing::info!(
+                                                %txid,
+                                                name = %name.as_str(),
+                                                "buy returned: the auction has not started"
+                                            );
+                                            refunds.admit_with_note(
+                                                txid,
+                                                &bob,
+                                                &name,
+                                                next_height,
+                                                paid,
+                                                Some(format!(
+                                                    "ZNS:wait:{}:{}",
+                                                    name.as_str(),
+                                                    u32::from(start)
+                                                )),
+                                            );
+                                            continue;
+                                        }
+                                        Err(BuyRefusal::NotListed) => {
+                                            tracing::info!(
+                                                %txid,
+                                                name = %name.as_str(),
+                                                "buy fee kept: name is not listed"
+                                            );
+                                            continue;
+                                        }
+                                        Ok(_) | Err(BuyRefusal::ReleaseDue) => {
+                                            tracing::info!(
+                                                %txid,
+                                                name = %name.as_str(),
+                                                paid = paid.into_u64(),
+                                                "buy fee kept: sale not opened"
+                                            );
+                                            continue;
+                                        }
+                                    };
+                                market.open_buy(
+                                    &name,
+                                    &bob,
+                                    terms,
+                                    OtpCode::generate(),
+                                    trigger_mtp,
+                                )
                             }
-                            Err(refusal) => refusal,
                         };
-                        match refusal {
-                            MarketRefusal::Held { .. } => tracing::info!(
-                                %txid,
-                                name = %name.as_str(),
-                                "buy returned: the name is held"
-                            ),
-                            MarketRefusal::Early { .. } => tracing::info!(
-                                %txid,
-                                name = %name.as_str(),
-                                "buy returned: the auction has not started"
-                            ),
-                            MarketRefusal::NotListed => tracing::info!(
-                                %txid,
-                                name = %name.as_str(),
-                                "buy fee kept: name is not listed"
-                            ),
-                            MarketRefusal::AlreadyOpen => tracing::info!(
+                        match opened {
+                            Ok(_) => challenges.remove(&name),
+                            Err(MarketRefusal::Held { until }) => {
+                                tracing::info!(
+                                    %txid,
+                                    name = %name.as_str(),
+                                    "buy returned: the name is held"
+                                );
+                                refunds.admit_with_note(
+                                    txid,
+                                    &bob,
+                                    &name,
+                                    next_height,
+                                    paid,
+                                    Some(format!(
+                                        "ZNS:held:{}:{}",
+                                        name.as_str(),
+                                        until.as_seconds()
+                                    )),
+                                );
+                            }
+                            Err(MarketRefusal::AlreadyOpen) => tracing::info!(
                                 %txid,
                                 name = %name.as_str(),
                                 "buy fee kept: sale already open"
                             ),
-                            MarketRefusal::PaymentTaken => tracing::info!(
+                            Err(MarketRefusal::PaymentTaken) => tracing::info!(
                                 %txid,
                                 name = %name.as_str(),
                                 "buy fee kept: that payment is already open"
                             ),
-                            _ => tracing::info!(
-                                %txid,
-                                name = %name.as_str(),
-                                paid = paid.into_u64(),
-                                "buy fee kept: sale not opened"
-                            ),
-                        }
-                        if let Some(back) = sale::returned_intent(&name, &bob, refusal) {
-                            refunds.admit_with_note(
-                                txid,
-                                &back.recipient,
-                                &back.name,
-                                next_height,
-                                paid,
-                                Some(back.note),
-                            );
                         }
                     }
                     MintInbound::Request(
