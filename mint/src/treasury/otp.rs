@@ -61,70 +61,61 @@ impl OtpCode {
     }
 }
 
-/// A Respond as received: the Relay a controller sends back.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OtpMemo {
-    pub code: OtpCode,
-    pub name: Name,
-    pub action: Action,
-    pub ua: UnifiedAddress,
-    /// The t1 and ask on a list or auction.
-    pub terms: Option<(TransparentAddress, Ask)>,
-}
+/// A Respond's code, name, verb, address, and the t1 and ask on a list
+/// or auction.
+pub type Respond = (
+    OtpCode,
+    Name,
+    Action,
+    UnifiedAddress,
+    Option<(TransparentAddress, Ask)>,
+);
 
-impl OtpMemo {
-    /// Decodes a Respond; claims never appear.
-    pub(crate) fn decode<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Self> {
-        let text = match Memo::try_from(memo).ok()? {
-            Memo::Text(text) => text,
-            _ => return None,
-        };
+/// Reads a Respond: the Relay a controller sends back. Claims never appear.
+pub fn read_respond<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Respond> {
+    let text = match Memo::try_from(memo).ok()? {
+        Memo::Text(text) => text,
+        _ => return None,
+    };
 
-        let parts: Vec<&str> = text.split(':').collect();
-        if parts.len() < 6 || parts[0] != "ZNS" || parts[1] != "otp" {
-            return None;
-        }
-
-        let digits = parts[2].as_bytes();
-        if digits.len() != 6 || !digits.iter().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        let code = OtpCode::from_digits(digits.try_into().ok()?)?;
-
-        let name = Name::parse(parts[3])?;
-        // A challenge is an update, a release, a list, or a delist.
-        let action = Action::parse(parts[4]).filter(|action| {
-            action.is_update()
-                || action.is_release()
-                || action.is_list()
-                || action.is_delist()
-                || action.is_auction()
-        })?;
-
-        // A list sentence carries the t1 and the price. An auction sentence
-        // carries the t1 and the terms. The other verbs stay six fields.
-        let (ua, terms) = if action.is_list() || action.is_auction() {
-            if parts.len() != if action.is_list() { 8 } else { 11 } {
-                return None;
-            }
-            let ua = decode_controller_ua(network, parts[5])?;
-            let terms = sale::decode_terms(network, action, &mut parts[6..].iter().copied())?;
-            (ua, Some(terms))
-        } else {
-            if parts.len() != 6 {
-                return None;
-            }
-            (decode_controller_ua(network, parts[5])?, None)
-        };
-
-        Some(Self {
-            code,
-            name,
-            action,
-            ua,
-            terms,
-        })
+    let parts: Vec<&str> = text.split(':').collect();
+    if parts.len() < 6 || parts[0] != "ZNS" || parts[1] != "otp" {
+        return None;
     }
+
+    let digits = parts[2].as_bytes();
+    if digits.len() != 6 || !digits.iter().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let code = OtpCode::from_digits(digits.try_into().ok()?)?;
+
+    let name = Name::parse(parts[3])?;
+    // A challenge is an update, a release, a list, or a delist.
+    let action = Action::parse(parts[4]).filter(|action| {
+        action.is_update()
+            || action.is_release()
+            || action.is_list()
+            || action.is_delist()
+            || action.is_auction()
+    })?;
+
+    // A list sentence carries the t1 and the price. An auction sentence
+    // carries the t1 and the terms. The other verbs stay six fields.
+    let (ua, terms) = if action.is_list() || action.is_auction() {
+        if parts.len() != if action.is_list() { 8 } else { 11 } {
+            return None;
+        }
+        let ua = decode_controller_ua(network, parts[5])?;
+        let terms = sale::decode_terms(network, action, &mut parts[6..].iter().copied())?;
+        (ua, Some(terms))
+    } else {
+        if parts.len() != 6 {
+            return None;
+        }
+        (decode_controller_ua(network, parts[5])?, None)
+    };
+
+    Some((code, name, action, ua, terms))
 }
 
 /// An open challenge for a request.
@@ -165,19 +156,18 @@ impl OtpChallenge {
         MemoBytes::from_bytes(text.as_bytes()).expect("a Relay is shorter than its Name Note")
     }
 
-    /// `response` repeats the t1 and the price or auction terms this
-    /// challenge names, and no others.
-    pub fn same_terms(&self, response: &OtpMemo) -> bool {
+    /// `terms` are the t1 and the price or auction terms this challenge
+    /// names, and no others.
+    pub fn same_terms(&self, terms: Option<&(TransparentAddress, Ask)>) -> bool {
         match &self.request {
-            Request::List(listing) => response
-                .terms
-                .as_ref()
-                .is_some_and(|(pay_to, ask)| *pay_to == listing.pay_to && *ask == listing.ask),
+            Request::List(listing) => {
+                terms.is_some_and(|(pay_to, ask)| *pay_to == listing.pay_to && *ask == listing.ask)
+            }
             Request::Claim { .. }
             | Request::Update { .. }
             | Request::Release { .. }
             | Request::Delist { .. }
-            | Request::Buy { .. } => response.terms.is_none(),
+            | Request::Buy { .. } => terms.is_none(),
         }
     }
 
@@ -196,12 +186,12 @@ impl OtpChallenge {
         self.relayed
     }
 
-    /// `response` names this relayed challenge, whatever its code.
-    fn named_by(&self, response: &OtpMemo) -> bool {
+    /// A Respond names this relayed challenge, whatever its code.
+    fn named_by(&self, name: &Name, action: Action, ua: &UnifiedAddress) -> bool {
         self.relayed
-            && self.request.name() == &response.name
-            && self.request.action() == response.action
-            && self.request.ua() == &response.ua
+            && self.request.name() == name
+            && self.request.action() == action
+            && self.request.ua() == ua
     }
 }
 
@@ -294,28 +284,34 @@ impl OtpQueue {
             .collect()
     }
 
-    /// The relayed challenge `response`'s code answers.
-    pub fn answered_by(&self, response: &OtpMemo) -> Option<&OtpChallenge> {
+    /// The relayed challenge `memo`'s code answers.
+    pub fn answered_by<P: Parameters>(
+        &self,
+        network: &P,
+        memo: &MemoBytes,
+    ) -> Option<&OtpChallenge> {
+        let (code, name, action, ua, _) = read_respond(network, memo)?;
         self.challenges.iter().find(|challenge| {
-            challenge.named_by(response) && bool::from(challenge.code.0.ct_eq(&response.code.0))
+            challenge.named_by(&name, action, &ua) && bool::from(challenge.code.0.ct_eq(&code.0))
         })
     }
 
-    /// Removes the challenge `response` answers. A wrong code counts a try.
-    pub fn answer(&mut self, response: &OtpMemo) -> Option<OtpChallenge> {
+    /// Removes the challenge `memo` answers. A wrong code counts a try.
+    pub fn answer<P: Parameters>(&mut self, network: &P, memo: &MemoBytes) -> Option<OtpChallenge> {
+        let (code, name, action, ua, terms) = read_respond(network, memo)?;
         let right = self.challenges.iter().position(|challenge| {
-            challenge.named_by(response)
-                && bool::from(challenge.code.0.ct_eq(&response.code.0))
-                && challenge.same_terms(response)
+            challenge.named_by(&name, action, &ua)
+                && bool::from(challenge.code.0.ct_eq(&code.0))
+                && challenge.same_terms(terms.as_ref())
         });
         if let Some(index) = right {
             return Some(self.challenges.remove(index));
         }
         self.challenges.retain_mut(|challenge| {
-            if !challenge.named_by(response) {
+            if !challenge.named_by(&name, action, &ua) {
                 return true;
             }
-            challenge.attempt(&response.code) || challenge.attempts < MAX_ATTEMPTS
+            challenge.attempt(&code) || challenge.attempts < MAX_ATTEMPTS
         });
         None
     }

@@ -28,7 +28,7 @@ use zcash_protocol::value::Zatoshis;
 use zip32::AccountId;
 
 use crate::registry::protection::AccessCode;
-use crate::treasury::{self, OtpMemo};
+use crate::treasury;
 use crate::wallet::{Wallet, WalletError};
 use crate::zcash::CanonicalBlockSource;
 use crate::{registry, Network, RegistryKeys, TreasuryKeys, NETWORK};
@@ -322,8 +322,12 @@ pub enum MintInbound {
     /// release goes to the Registry's `authorize_*` family; a list,
     /// delist, or buy to [`sale::Market::admit`].
     Request(Request),
-    /// An OTP response — the relay memo returned; the OTP queue takes it.
-    Response(OtpMemo),
+    /// An OTP response — the relay memo returned; the OTP queue reads it.
+    Response {
+        name: Name,
+        ua: UnifiedAddress,
+        memo: MemoBytes,
+    },
     /// A payment with no parseable message: the deciding pass logs it once and
     /// the sweep keeps the value; the queue names it by its txid.
     Unrecognized,
@@ -333,8 +337,12 @@ impl MintInbound {
     /// Classifies one Treasury memo: OTP response, request, or
     /// unrecognized payment. Called once per memo, at block application.
     pub fn decode<P: Parameters>(network: &P, memo: &MemoBytes) -> Self {
-        if let Some(response) = OtpMemo::decode(network, memo) {
-            Self::Response(response)
+        if let Some((_, name, _, ua, _)) = treasury::read_respond(network, memo) {
+            Self::Response {
+                name,
+                ua,
+                memo: memo.clone(),
+            }
         } else if let Some(request) = Request::decode(network, memo) {
             Self::Request(request)
         } else {

@@ -424,22 +424,22 @@ async fn main() {
                     // sent it, so it goes back to the memo address. Once the
                     // code is right, the controller it was relayed to paid,
                     // and it goes back to that controller.
-                    MintInbound::Response(response) => {
+                    MintInbound::Response { name, ua, memo } => {
                         let mut refund = |to: &UnifiedAddress, amount| {
-                            refunds.admit(txid, to, &response.name, next_height, amount)
+                            refunds.admit(txid, to, &name, next_height, amount)
                         };
                         // A buy holds the name. A code already issued cannot
                         // apply an update, release, list, or delist, and its
                         // payment returns.
-                        if !market.allows_transition(&response.name) {
-                            challenges.remove(&response.name);
-                            refund(&response.ua, paid);
+                        if !market.allows_transition(&name) {
+                            challenges.remove(&name);
+                            refund(&ua, paid);
                             continue;
                         }
                         // The controller of a relayed challenge this code
                         // answers, whatever terms the response repeats.
                         let backing = challenges
-                            .answered_by(&response)
+                            .answered_by(&NETWORK, &memo)
                             .map(|challenge| (challenge.txid(), challenge.controller().clone()));
                         // The code stays until the wallet holds its request.
                         // An earlier reply is refunded.
@@ -452,13 +452,11 @@ async fn main() {
                                 continue;
                             }
                         }
-                        let Some(sent) = challenges.answer(&response) else {
+                        let Some(sent) = challenges.answer(&NETWORK, &memo) else {
                             // A wrong code, or no live challenge, goes back to
                             // the memo address; the right code with other
                             // terms, to its controller.
-                            let to = backing
-                                .as_ref()
-                                .map_or(&response.ua, |(_, controller)| controller);
+                            let to = backing.as_ref().map_or(&ua, |(_, controller)| controller);
                             refund(to, paid);
                             continue;
                         };
