@@ -245,31 +245,13 @@ impl Market {
         });
     }
 
-    /// On a tip after the payment's block, sign a sale while the captured
-    /// note is live. The sale leaves once that note is gone.
-    pub fn poll(&mut self, registry: &Registry, tip: BlockHeight) -> Vec<NameNote> {
-        let mut notes = Vec::new();
-        self.sales.retain_mut(|sale| {
-            if !matches!(sale.phase, Phase::Paid { height } if height < tip) {
-                return true;
-            }
-            let Some(record) = registry.record(&sale.name) else {
-                return false;
-            };
-            if *record.ua() == sale.bob
-                || *record.ua() != sale.alice
-                || record.commitment != sale.held
-            {
-                return false;
-            }
-            let Some(note) = registry.sale_transfer(&sale.name, &sale.bob, sale.term, sale.held)
-            else {
-                return false;
-            };
-            notes.push(note);
-            true
-        });
-        notes
+    /// The sale notes for buys paid before `tip`.
+    pub fn poll(&self, registry: &Registry, tip: BlockHeight) -> Vec<NameNote> {
+        self.sales
+            .iter()
+            .filter(|sale| matches!(sale.phase, Phase::Paid { height } if height < tip))
+            .filter_map(|sale| registry.sale_transfer(&sale.name, &sale.bob, sale.term, sale.held))
+            .collect()
     }
 
     /// False while a buy is open on `name`: from its OTP until it expires

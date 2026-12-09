@@ -1,5 +1,14 @@
 # Changelog
 
+## The owner's buy of her own name completes (#702)
+
+2026-12-09
+
+`Market::poll` only signs the sale notes for paid buys. It no longer
+re-checks the record, which `Market::reconcile` checks after every block.
+One case changes: an owner who buys her own name and pays now gets the
+sale, which ends the listing. Before, the buy was dropped with no sale.
+
 ## The listing sits under the registry, and the Market under the treasury (#700)
 
 2026-12-09
