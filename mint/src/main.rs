@@ -19,14 +19,14 @@ use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::mint::mtp::MtpTracker;
 use zns_mint::mint::note::assemble;
-use zns_mint::mint::sale::Market;
+use zns_mint::mint::sale::{listable, Market, MarketRefusal};
 use zns_mint::mint::{
     note, relay, sale, Action, MintInbound, Request, Term, UnifiedAddress, REGISTRY_ACCOUNT,
     TREASURY_ACCOUNT,
 };
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
-use zns_mint::treasury::{self, OtpQueue};
+use zns_mint::treasury::{self, OtpCode, OtpQueue};
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
 use zns_mint::{metrics, mint, NETWORK};
@@ -386,20 +386,152 @@ async fn main() {
             market.reconcile(&registry);
             for (txid, inbound, paid) in arrivals {
                 match inbound {
-                    MintInbound::Request(
-                        request @ (Request::List(_) | Request::Delist { .. } | Request::Buy { .. }),
-                    ) => {
-                        let returned = market.admit(
-                            txid,
-                            &request,
-                            paid,
-                            &registry,
-                            &mut challenges,
-                            next_height,
+                    // A list challenge. Its code authorizes the list note
+                    // that starts the listing.
+                    MintInbound::Request(Request::List(listing)) => {
+                        let name = &listing.name;
+                        let Some(record) = registry.record(name) else {
+                            tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                "list fee kept: name is not live"
+                            );
+                            continue;
+                        };
+                        let refused = if paid < treasury::CHALLENGE_FEE
+                            || record.is_release_due(trigger_mtp)
+                            || name_notes.note_pending(name)
+                        {
+                            Some("list fee kept: listing not opened")
+                        } else {
+                            match listable(&listing.ask, next_height) {
+                                Err(MarketRefusal::BadTerms) => {
+                                    Some("list fee kept: bad auction terms")
+                                }
+                                Err(MarketRefusal::Ended) => {
+                                    Some("list fee kept: the auction has ended")
+                                }
+                                Err(_) => Some("list fee kept: lister is not the owner"),
+                                Ok(()) if listing.ua != *record.ua() => {
+                                    Some("list fee kept: lister is not the owner")
+                                }
+                                Ok(()) if !market.allows_transition(name) => {
+                                    Some("list fee kept: a buy is open")
+                                }
+                                Ok(()) => None,
+                            }
+                        };
+                        if let Some(reason) = refused {
+                            tracing::info!(%txid, name = %name.as_str(), "{reason}");
+                            continue;
+                        }
+                        let request = Request::List(listing);
+                        challenges.paid_by(&request, txid);
+                        challenges.open(request, txid, record.ua().clone(), trigger_mtp);
+                    }
+                    // A delist challenge. Its code authorizes the delist note
+                    // that ends the listing.
+                    MintInbound::Request(Request::Delist { name, ua }) => {
+                        let refused = if paid < treasury::CHALLENGE_FEE
+                            || name_notes.note_pending(&name)
+                            || registry
+                                .record(&name)
+                                .is_none_or(|record| *record.ua() != ua)
+                        {
+                            Some("delist fee kept: listing unchanged")
+                        } else if !market.allows_transition(&name) {
+                            Some("delist fee kept: a buy is open")
+                        } else if registry.listing(&name).is_none() {
+                            Some("delist fee kept: listing unchanged")
+                        } else {
+                            None
+                        };
+                        if let Some(reason) = refused {
+                            tracing::info!(%txid, name = %name.as_str(), "{reason}");
+                            continue;
+                        }
+                        let controller = ua.clone();
+                        let request = Request::Delist { name, ua };
+                        challenges.paid_by(&request, txid);
+                        challenges.open(request, txid, controller, trigger_mtp);
+                    }
+                    // A buy that opens removes the name's challenges. An
+                    // intent that did not win an auction goes back.
+                    MintInbound::Request(Request::Buy { name, ua: bob }) => {
+                        if registry.record(&name).is_none() {
+                            tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                paid = paid.into_u64(),
+                                "buy fee kept: name is not live"
+                            );
+                            continue;
+                        }
+                        if paid < treasury::CHALLENGE_FEE {
+                            tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                paid = paid.into_u64(),
+                                "buy fee kept: sale not opened"
+                            );
+                            continue;
+                        }
+                        let ruling = registry
+                            .authorize_buy(&name, next_height, trigger_mtp)
+                            .and_then(|terms| {
+                                if name_notes.note_pending(&name) {
+                                    Err(MarketRefusal::InFlight)
+                                } else {
+                                    Ok(terms)
+                                }
+                            });
+                        let refusal = match market.open_buy(
+                            &name,
+                            &bob,
+                            ruling,
+                            OtpCode::generate(),
                             trigger_mtp,
-                            |name| name_notes.note_pending(name),
-                        );
-                        if let Some(back) = returned {
+                        ) {
+                            Ok(_) => {
+                                challenges.remove(&name);
+                                continue;
+                            }
+                            Err(refusal) => refusal,
+                        };
+                        match refusal {
+                            MarketRefusal::Held { .. } => tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                "buy returned: the name is held"
+                            ),
+                            MarketRefusal::Early { .. } => tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                "buy returned: the auction has not started"
+                            ),
+                            MarketRefusal::NotListed => tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                "buy fee kept: name is not listed"
+                            ),
+                            MarketRefusal::AlreadyOpen => tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                "buy fee kept: sale already open"
+                            ),
+                            MarketRefusal::PaymentTaken => tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                "buy fee kept: that payment is already open"
+                            ),
+                            _ => tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                paid = paid.into_u64(),
+                                "buy fee kept: sale not opened"
+                            ),
+                        }
+                        if let Some(back) = sale::returned_intent(&name, &bob, refusal) {
                             refunds.admit_with_note(
                                 txid,
                                 &back.recipient,

@@ -13,13 +13,10 @@ use zcash_primitives::block::Block;
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
-use zcash_protocol::TxId;
 
-use crate::mint::{
-    Action, Expiry, Name, NameCommitment, NameNote, Request, Timestamp, UnifiedAddress,
-};
+use crate::mint::{Action, Expiry, Name, NameCommitment, NameNote, Timestamp, UnifiedAddress};
 use crate::registry::Registry;
-use crate::treasury::{OtpCode, OtpQueue, CHALLENGE_FEE, D_OTP};
+use crate::treasury::{OtpCode, D_OTP};
 
 /// The mint's reply. The verb is `buyotp`, so a wallet cannot read it
 /// as an update or release challenge (`ZNS:otp`).
@@ -321,7 +318,7 @@ pub enum MarketRefusal {
 }
 
 /// An auction lists through its end block. A later height quotes no price.
-pub(crate) fn listable(ask: &Ask, height: BlockHeight) -> Result<(), MarketRefusal> {
+pub fn listable(ask: &Ask, height: BlockHeight) -> Result<(), MarketRefusal> {
     let Ask::Dutch(terms) = ask else {
         return Ok(());
     };
@@ -507,8 +504,8 @@ impl Market {
     /// Opens a buy on the registry's ruling and returns the OTP to send
     /// Bob. A sale already on the name refuses first: an auction sale
     /// holds the name until its deadline. A flat quote stays payable for
-    /// [`D_OTP`], an auction quote for [`D_DUTCH`]. The caller drops any
-    /// challenge already queued for the name.
+    /// [`D_OTP`], an auction quote for [`D_DUTCH`]. The caller removes the
+    /// name's challenges.
     pub fn open_buy(
         &mut self,
         name: &Name,
@@ -551,228 +548,6 @@ impl Market {
             dutch: terms.dutch.then_some((terms.price, until)),
         })
     }
-
-    /// Opens a list challenge. Its code authorizes the list note that
-    /// starts the listing.
-    pub fn propose_list(
-        &mut self,
-        challenges: &mut OtpQueue,
-        listing: &Listing,
-        owner: &UnifiedAddress,
-        txid: TxId,
-        mtp: Timestamp,
-        height: BlockHeight,
-    ) -> Result<(), MarketRefusal> {
-        listable(&listing.ask, height)?;
-        if listing.ua != *owner {
-            return Err(MarketRefusal::NotOwner);
-        }
-        if self.is_open(&listing.name) {
-            return Err(MarketRefusal::BuyOpen);
-        }
-        let request = Request::List(listing.clone());
-        challenges.paid_by(&request, txid);
-        challenges.open(request, txid, owner.clone(), mtp);
-        Ok(())
-    }
-
-    /// Opens a delist challenge. Its code authorizes the delist note that
-    /// ends the listing.
-    pub fn propose_delist(
-        &mut self,
-        challenges: &mut OtpQueue,
-        registry: &Registry,
-        name: &Name,
-        ua: &UnifiedAddress,
-        txid: TxId,
-        mtp: Timestamp,
-    ) -> Result<(), MarketRefusal> {
-        if registry.record(name).is_none_or(|record| record.ua() != ua) {
-            return Err(MarketRefusal::NotOwner);
-        }
-        if self.is_open(name) {
-            return Err(MarketRefusal::BuyOpen);
-        }
-        if registry.listing(name).is_none() {
-            return Err(MarketRefusal::NotListed);
-        }
-        let request = Request::Delist {
-            name: name.clone(),
-            ua: ua.clone(),
-        };
-        challenges.paid_by(&request, txid);
-        challenges.open(request, txid, ua.clone(), mtp);
-        Ok(())
-    }
-
-    /// Applies one list, delist, or buy; any other request changes
-    /// nothing. A buy that opens drops the name's challenges. The return
-    /// is an intent payment to send back.
-    #[allow(clippy::too_many_arguments)]
-    pub fn admit(
-        &mut self,
-        txid: TxId,
-        request: &Request,
-        paid: Zatoshis,
-        registry: &Registry,
-        challenges: &mut OtpQueue,
-        height: BlockHeight,
-        mtp: Timestamp,
-        pending: impl Fn(&Name) -> bool,
-    ) -> Option<ReturnedIntent> {
-        let fee_ok = paid >= CHALLENGE_FEE;
-        match request {
-            Request::Claim { .. } | Request::Update { .. } | Request::Release { .. } => None,
-            Request::List(listing) => {
-                let Some(record) = registry.record(&listing.name) else {
-                    tracing::info!(
-                        %txid,
-                        name = %listing.name.as_str(),
-                        "list fee kept: name is not live"
-                    );
-                    return None;
-                };
-                if !fee_ok || record.is_release_due(mtp) || pending(&listing.name) {
-                    tracing::info!(
-                        %txid,
-                        name = %listing.name.as_str(),
-                        "list fee kept: listing not opened"
-                    );
-                    return None;
-                }
-                match self.propose_list(challenges, listing, record.ua(), txid, mtp, height) {
-                    Ok(()) => {}
-                    Err(MarketRefusal::BuyOpen) => tracing::info!(
-                        %txid,
-                        name = %listing.name.as_str(),
-                        "list fee kept: a buy is open"
-                    ),
-                    Err(MarketRefusal::BadTerms) => tracing::info!(
-                        %txid,
-                        name = %listing.name.as_str(),
-                        "list fee kept: bad auction terms"
-                    ),
-                    Err(MarketRefusal::Ended) => tracing::info!(
-                        %txid,
-                        name = %listing.name.as_str(),
-                        "list fee kept: the auction has ended"
-                    ),
-                    Err(_) => tracing::info!(
-                        %txid,
-                        name = %listing.name.as_str(),
-                        "list fee kept: lister is not the owner"
-                    ),
-                }
-                None
-            }
-            Request::Delist { name, ua } => {
-                if !fee_ok || pending(name) {
-                    tracing::info!(
-                        %txid,
-                        name = %name.as_str(),
-                        "delist fee kept: listing unchanged"
-                    );
-                    return None;
-                }
-                match self.propose_delist(challenges, registry, name, ua, txid, mtp) {
-                    Ok(()) => {}
-                    Err(MarketRefusal::BuyOpen) => tracing::info!(
-                        %txid,
-                        name = %name.as_str(),
-                        "delist fee kept: a buy is open"
-                    ),
-                    Err(_) => tracing::info!(
-                        %txid,
-                        name = %name.as_str(),
-                        "delist fee kept: listing unchanged"
-                    ),
-                }
-                None
-            }
-            Request::Buy { name, ua: bob } => {
-                if registry.record(name).is_none() {
-                    tracing::info!(
-                        %txid,
-                        name = %name.as_str(),
-                        paid = paid.into_u64(),
-                        "buy fee kept: name is not live"
-                    );
-                    return None;
-                }
-                if !fee_ok {
-                    tracing::info!(
-                        %txid,
-                        name = %name.as_str(),
-                        paid = paid.into_u64(),
-                        "buy fee kept: sale not opened"
-                    );
-                    return None;
-                }
-                let ruling = registry.authorize_buy(name, height, mtp).and_then(|terms| {
-                    if pending(name) {
-                        Err(MarketRefusal::InFlight)
-                    } else {
-                        Ok(terms)
-                    }
-                });
-                match self.open_buy(name, bob, ruling, OtpCode::generate(), mtp) {
-                    Ok(_) => {
-                        challenges.remove(name);
-                        None
-                    }
-                    Err(MarketRefusal::Held { until }) => {
-                        tracing::info!(
-                            %txid,
-                            name = %name.as_str(),
-                            "buy returned: the name is held"
-                        );
-                        returned_intent(name, bob, MarketRefusal::Held { until })
-                    }
-                    Err(MarketRefusal::Early { start }) => {
-                        tracing::info!(
-                            %txid,
-                            name = %name.as_str(),
-                            "buy returned: the auction has not started"
-                        );
-                        returned_intent(name, bob, MarketRefusal::Early { start })
-                    }
-                    Err(MarketRefusal::NotListed) => {
-                        tracing::info!(
-                            %txid,
-                            name = %name.as_str(),
-                            "buy fee kept: name is not listed"
-                        );
-                        None
-                    }
-                    Err(MarketRefusal::AlreadyOpen) => {
-                        tracing::info!(
-                            %txid,
-                            name = %name.as_str(),
-                            "buy fee kept: sale already open"
-                        );
-                        None
-                    }
-                    Err(MarketRefusal::PaymentTaken) => {
-                        tracing::info!(
-                            %txid,
-                            name = %name.as_str(),
-                            "buy fee kept: that payment is already open"
-                        );
-                        None
-                    }
-                    Err(_) => {
-                        tracing::info!(
-                            %txid,
-                            name = %name.as_str(),
-                            paid = paid.into_u64(),
-                            "buy fee kept: sale not opened"
-                        );
-                        None
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// An intent that did not win, and the sentence that goes back with it.
@@ -783,7 +558,7 @@ pub struct ReturnedIntent {
     pub note: String,
 }
 
-fn returned_intent(
+pub fn returned_intent(
     name: &Name,
     bob: &UnifiedAddress,
     refusal: MarketRefusal,

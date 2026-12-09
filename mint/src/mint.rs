@@ -320,7 +320,7 @@ impl Request {
 pub enum MintInbound {
     /// A request decoded from a Treasury memo. A claim, update, or
     /// release goes to the Registry's `authorize_*` family; a list,
-    /// delist, or buy to [`sale::Market::admit`].
+    /// delist, or buy is decided at its block.
     Request(Request),
     /// An OTP response — the relay memo returned; the OTP queue reads it.
     Response {
