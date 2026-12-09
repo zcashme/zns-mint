@@ -290,39 +290,47 @@ pub struct BuyTerms {
     pub held: NameCommitment,
 }
 
-/// Why a list, delist, or buy did not change the market.
+/// Why the registry refuses a buy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MarketRefusal {
+pub enum BuyRefusal {
     /// The name has no listing.
     NotListed,
-    /// A name note is already in flight.
-    InFlight,
-    /// The purchased term has passed.
-    ReleaseDue,
-    /// This name already has a buy.
-    AlreadyOpen,
-    /// An open buy already pays this address the same total.
-    PaymentTaken,
     /// The auction has not reached its start block.
     Early { start: BlockHeight },
-    /// An auction sale still reserves the name.
-    Held { until: Timestamp },
+    /// The purchased term has passed.
+    ReleaseDue,
+}
+
+/// Why an ask cannot be listed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListRefusal {
     /// The end is not after the start, or the price does not fall.
     BadTerms,
     /// This block is after the auction's end block.
     Ended,
 }
 
+/// Why the Market does not open a buy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarketRefusal {
+    /// This name already has a buy.
+    AlreadyOpen,
+    /// An auction sale still reserves the name.
+    Held { until: Timestamp },
+    /// An open buy already pays this address the same total.
+    PaymentTaken,
+}
+
 /// An auction lists through its end block. A later height quotes no price.
-pub fn listable(ask: &Ask, height: BlockHeight) -> Result<(), MarketRefusal> {
+pub fn listable(ask: &Ask, height: BlockHeight) -> Result<(), ListRefusal> {
     let Ask::Dutch(terms) = ask else {
         return Ok(());
     };
     if !terms.is_valid() {
-        return Err(MarketRefusal::BadTerms);
+        return Err(ListRefusal::BadTerms);
     }
     if height > terms.end {
-        return Err(MarketRefusal::Ended);
+        return Err(ListRefusal::Ended);
     }
     Ok(())
 }
@@ -430,10 +438,6 @@ impl Market {
         }
     }
 
-    fn get(&self, name: &Name) -> Option<&Sale> {
-        self.sales.iter().find(|sale| sale.name == *name)
-    }
-
     /// Drops an unpaid sale whose code has expired.
     pub fn expire(&mut self, mtp: Timestamp) {
         self.sales.retain(|sale| match &sale.phase {
@@ -484,27 +488,28 @@ impl Market {
         !self.sales.iter().any(|sale| sale.name == *name)
     }
 
-    /// Opens a buy on the registry's ruling and returns the OTP to send
-    /// Bob. A sale already on the name refuses first: an auction sale
-    /// holds the name until its deadline. A flat quote stays payable for
-    /// [`D_OTP`], an auction quote for [`D_DUTCH`]. The caller removes the
-    /// name's challenges.
+    /// Refuses while a buy is on `name`. An auction buy holds the name
+    /// until its deadline.
+    pub fn allows_buy(&self, name: &Name) -> Result<(), MarketRefusal> {
+        match self.sales.iter().find(|sale| sale.name == *name) {
+            Some(sale) if sale.dutch => Err(MarketRefusal::Held { until: sale.until }),
+            Some(_) => Err(MarketRefusal::AlreadyOpen),
+            None => Ok(()),
+        }
+    }
+
+    /// Opens a buy on `terms` and returns the OTP to send Bob. A flat
+    /// quote stays payable for [`D_OTP`], an auction quote for
+    /// [`D_DUTCH`]. The caller removes the name's challenges.
     pub fn open_buy(
         &mut self,
         name: &Name,
         bob: &UnifiedAddress,
-        ruling: Result<BuyTerms, MarketRefusal>,
+        terms: BuyTerms,
         code: OtpCode,
         mtp: Timestamp,
     ) -> Result<BuyOtp, MarketRefusal> {
-        if let Some(sale) = self.get(name) {
-            return Err(if sale.dutch {
-                MarketRefusal::Held { until: sale.until }
-            } else {
-                MarketRefusal::AlreadyOpen
-            });
-        }
-        let terms = ruling?;
+        self.allows_buy(name)?;
         if self.same_payment(terms.pay_to, terms.price, &code) {
             return Err(MarketRefusal::PaymentTaken);
         }
@@ -531,33 +536,4 @@ impl Market {
             dutch: terms.dutch.then_some((terms.price, until)),
         })
     }
-}
-
-/// An intent that did not win, and the sentence that goes back with it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReturnedIntent {
-    pub recipient: UnifiedAddress,
-    pub name: Name,
-    pub note: String,
-}
-
-pub fn returned_intent(
-    name: &Name,
-    bob: &UnifiedAddress,
-    refusal: MarketRefusal,
-) -> Option<ReturnedIntent> {
-    let note = match refusal {
-        MarketRefusal::Held { until } => {
-            format!("ZNS:held:{}:{}", name.as_str(), until.as_seconds())
-        }
-        MarketRefusal::Early { start } => {
-            format!("ZNS:wait:{}:{}", name.as_str(), u32::from(start))
-        }
-        _ => return None,
-    };
-    Some(ReturnedIntent {
-        recipient: bob.clone(),
-        name: name.clone(),
-        note,
-    })
 }

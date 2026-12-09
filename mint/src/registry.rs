@@ -15,7 +15,7 @@ use orchard::note::Nullifier;
 use time::Timestamp;
 use zcash_protocol::consensus::BlockHeight;
 
-use crate::mint::sale::{listable, Ask, BuyTerms, Listing, MarketRefusal};
+use crate::mint::sale::{listable, Ask, BuyRefusal, BuyTerms, Listing};
 use crate::mint::{Action, Expiry, Name, NameCommitment, NameNote, Request, Term, UnifiedAddress};
 
 // ---------------------------------------------------------------------------
@@ -181,21 +181,21 @@ impl Registry {
         name: &Name,
         height: BlockHeight,
         mtp: Timestamp,
-    ) -> Result<BuyTerms, MarketRefusal> {
-        let record = self.record(name).ok_or(MarketRefusal::NotListed)?;
-        let listing = record.listing().ok_or(MarketRefusal::NotListed)?;
+    ) -> Result<BuyTerms, BuyRefusal> {
+        let record = self.record(name).ok_or(BuyRefusal::NotListed)?;
+        let listing = record.listing().ok_or(BuyRefusal::NotListed)?;
         let (price, dutch) = match &listing.ask {
             Ask::Flat(price) => (*price, false),
             Ask::Dutch(terms) => {
                 if height < terms.start {
-                    return Err(MarketRefusal::Early { start: terms.start });
+                    return Err(BuyRefusal::Early { start: terms.start });
                 }
-                let price = terms.price_at(height).ok_or(MarketRefusal::NotListed)?;
+                let price = terms.price_at(height).ok_or(BuyRefusal::NotListed)?;
                 (price, true)
             }
         };
         if record.is_release_due(mtp) {
-            return Err(MarketRefusal::ReleaseDue);
+            return Err(BuyRefusal::ReleaseDue);
         }
         Ok(BuyTerms {
             alice: listing.ua.clone(),

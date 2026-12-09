@@ -1,5 +1,15 @@
 # Changelog
 
+## Each component states its own refusal (#696)
+
+2026-12-09
+
+`MarketRefusal` is three enums: `BuyRefusal` from the registry, `ListRefusal`
+from the listing check, and `MarketRefusal` for the Market's own. `InFlight`,
+`ReturnedIntent` and `returned_intent` are gone. `Market::open_buy` takes the
+buy's terms, and `Market::allows_buy` says whether a buy is already on the
+name. No behaviour changes.
+
 ## The run loop decides a list, a delist and a buy (#694)
 
 2026-12-09
