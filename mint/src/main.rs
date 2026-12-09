@@ -822,7 +822,7 @@ async fn main() {
                     challenges.paid_by(&request, txid);
                     challenges.open(request.clone(), txid, record.ua().clone(), mtp_now);
                 }
-                // The market admits these at their block; they are never recorded.
+                // Decided at their block; they are never recorded.
                 Request::List(_) | Request::Delist { .. } | Request::Buy { .. } => {}
             }
         }
@@ -877,7 +877,7 @@ async fn main() {
         // A paid sale binds the buyer while the holder is unchanged, on a
         // tip after the payment's block, before the lifecycle admits its
         // own release of the same name.
-        for note in market.poll(&registry, tip, |name| name_notes.note_pending(name)) {
+        for note in market.poll(&registry, tip) {
             let name = note.name().clone();
             if name_notes.admit(tip, note) {
                 challenges.remove(&name);

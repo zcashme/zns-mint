@@ -293,10 +293,6 @@ pub struct BuyTerms {
 /// Why a list, delist, or buy did not change the market.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarketRefusal {
-    /// A buy is open, so the listing stays as it was.
-    BuyOpen,
-    /// The caller does not own the name, or the t1 is not hers.
-    NotOwner,
     /// The name has no listing.
     NotListed,
     /// A name note is already in flight.
@@ -438,11 +434,6 @@ impl Market {
         self.sales.iter().find(|sale| sale.name == *name)
     }
 
-    /// A buy is open from the OTP until it expires unpaid or Bob holds the name.
-    fn is_open(&self, name: &Name) -> bool {
-        self.sales.iter().any(|sale| sale.name == *name)
-    }
-
     /// Drops an unpaid sale whose code has expired.
     pub fn expire(&mut self, mtp: Timestamp) {
         self.sales.retain(|sale| match &sale.phase {
@@ -462,18 +453,10 @@ impl Market {
 
     /// On a tip after the payment's block, sign a sale while the captured
     /// note is live. The sale leaves once that note is gone.
-    pub fn poll(
-        &mut self,
-        registry: &Registry,
-        tip: BlockHeight,
-        pending: impl Fn(&Name) -> bool,
-    ) -> Vec<NameNote> {
+    pub fn poll(&mut self, registry: &Registry, tip: BlockHeight) -> Vec<NameNote> {
         let mut notes = Vec::new();
         self.sales.retain_mut(|sale| {
             if !matches!(sale.phase, Phase::Paid { height } if height < tip) {
-                return true;
-            }
-            if pending(&sale.name) {
                 return true;
             }
             let Some(record) = registry.record(&sale.name) else {
@@ -495,10 +478,10 @@ impl Market {
         notes
     }
 
-    /// An update, a release, an OTP response, or a lifecycle release
-    /// may proceed. False while a buy is open.
+    /// False while a buy is open on `name`: from its OTP until it expires
+    /// unpaid or Bob holds the name.
     pub fn allows_transition(&self, name: &Name) -> bool {
-        !self.is_open(name)
+        !self.sales.iter().any(|sale| sale.name == *name)
     }
 
     /// Opens a buy on the registry's ruling and returns the OTP to send

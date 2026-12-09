@@ -1,5 +1,14 @@
 # Changelog
 
+## The run loop decides a list, a delist and a buy (#694)
+
+2026-12-09
+
+`Market::admit`, `propose_list` and `propose_delist` are gone. The run loop's
+block step asks the registry, the Name Notes and the Market, then opens the
+challenge or the buy. `Market::poll` no longer takes a closure about Name
+Notes. The Market holds only open buys. No behaviour changes.
+
 ## OtpMemo is gone, and each challenge carries its own payment and controller (#693)
 
 2026-12-09
