@@ -136,12 +136,12 @@ fn network_label() -> &'static str {
     zns_canon::network_label(NETWORK.network_type())
 }
 
-/// Ceremony adoption has closed. The live set may sit below standing
-/// size after a Registry spend that seated no successor.
+/// The ceremony's anchors were adopted. The live set may sit below
+/// standing size after a Registry spend that seated no successor.
 fn require_established_ceremony(registry: &Registry) {
     assert!(
-        registry.anchor_adoption_closed(),
-        "FATAL: ceremony adoption has not closed"
+        registry.anchors_adopted(),
+        "FATAL: the ceremony's anchors were not adopted"
     );
 }
 
@@ -447,8 +447,8 @@ impl Boot {
             "boot: synced to chain tip"
         );
 
-        // 5. Genesis sanity checks. Ceremony adoption has closed. A later
-        // Registry spend may leave the live set short.
+        // 5. Genesis sanity checks. The ceremony's anchors were adopted. A
+        // later Registry spend may leave the live set short.
         require_established_ceremony(&registry);
         let anchor_count = registry.anchor_pool().len();
         // Boot refuses to run with a treasury below MIN_TREASURY_BALANCE.

@@ -1,5 +1,16 @@
 # Changelog
 
+## A keygen-shaped transaction refills the anchor pool (#698)
+
+2026-12-09
+
+A transaction with 40 zero-value Registry outputs and no Name Note now
+fills the pool's empty slots, in action order, up to 40. Before, the pool
+took anchors only until it first held 40, so a lost anchor was lost for
+good. The pool no longer records when it was first filled: boot asks
+whether it has ever held an anchor. A resolver that rebuilds the pool must
+apply the same rule.
+
 ## Each component states its own refusal (#696)
 
 2026-12-09

@@ -362,10 +362,13 @@ impl Registry {
             })
     }
 
-    /// Ceremony filling: a zero-value Registry output joins the
-    /// lineage pool below standing size.
-    pub fn adopt_anchor(&mut self, height: BlockHeight, nf: Nullifier) {
-        self.anchors.adopt(height, nf);
+    /// Fills the pool's empty slots with `anchors`, in order.
+    pub fn adopt_anchors(
+        &mut self,
+        height: BlockHeight,
+        anchors: impl IntoIterator<Item = Nullifier>,
+    ) {
+        self.anchors.adopt(height, anchors);
     }
 
     /// Offers a confirmed claim candidate; true when it spent one
@@ -543,9 +546,9 @@ impl Registry {
         self.anchor_pool().iter().copied().find(|&nf| spendable(nf))
     }
 
-    /// Whether ceremony adoption has reached standing size and stays closed.
-    pub fn anchor_adoption_closed(&self) -> bool {
-        self.anchors.adoption_closed()
+    /// Whether the pool has ever held an anchor.
+    pub fn anchors_adopted(&self) -> bool {
+        self.anchors.adopted()
     }
 
     /// Truncates every name's record chain to `height` and rebuilds the

@@ -475,9 +475,8 @@ pub fn apply_block(
             .filter(|output| *output.account_id() == REGISTRY_ACCOUNT)
             .collect();
 
-        // The keygen transaction carries every standing anchor and no
-        // name note. A zero-value note in any other transaction does not
-        // join. A claim's successor still enters through `accept_claim`.
+        // A keygen-shaped transaction fills the pool's empty slots. A
+        // claim's successor enters through `accept_claim`.
         let name_notes = notes_by_tx.get(&txid).map(Vec::len).unwrap_or(0);
         let ceremony: Vec<_> = registry_outputs
             .iter()
@@ -485,9 +484,7 @@ pub fn apply_block(
             .filter_map(|output| output.nf().copied())
             .collect();
         if registry::is_ceremony_fill(ceremony.len(), name_notes) {
-            for nf in ceremony {
-                registry.adopt_anchor(height, nf);
-            }
+            registry.adopt_anchors(height, ceremony);
         }
 
         let notes: &[usize] = notes_by_tx.get(&txid).map(Vec::as_slice).unwrap_or(&[]);

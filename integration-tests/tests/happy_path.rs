@@ -86,7 +86,7 @@ async fn boot_then_claim_update_release() -> Result<()> {
     let tip_height = BlockHeight::from_u32(birthday);
     assert_eq!(boot.wallet.tip().block_height(), tip_height);
     assert_eq!(boot.registry.anchor_pool().len(), fixture::ANCHOR_POOL_SIZE);
-    assert!(boot.registry.anchor_adoption_closed());
+    assert!(boot.registry.anchors_adopted());
     assert!(boot.oracle.current().into_u64() > 0);
 
     let doc: Value = serde_json::from_str(
