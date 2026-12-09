@@ -1,5 +1,5 @@
-//! The protected-names table, cached in memory and read on
-//! every tip pass. Claims are judged against the current MTP; a
+//! The protected-names table, cached in memory and read at
+//! every tip. Claims are judged against the current MTP; a
 //! failed read keeps the last table. Codes are derived in the TEE.
 
 use std::collections::btree_map::Entry;
@@ -11,10 +11,6 @@ use http_body_util::{BodyExt, Empty, Limited};
 use hyper::body::Bytes;
 use hyper::header::CONTENT_RANGE;
 use hyper::{Request, Uri};
-use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
-use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::client::legacy::Client;
-use hyper_util::rt::{TokioExecutor, TokioTimer};
 use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Error as JsonError, Value};
@@ -22,11 +18,11 @@ use subtle::ConstantTimeEq;
 use thiserror::Error;
 use time::format_description::well_known::Rfc3339;
 use time::{OffsetDateTime, Timestamp};
-use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use zns_canon::access_code::{self, purpose_key};
 
+use crate::boot::HttpsClient;
 use crate::mint::Name;
 
 /// Supabase project HTTP origin. PostgREST only.
@@ -43,26 +39,6 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Whole-table body cap; over it, the read is refused.
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
-
-/// Keeps the connection pooled across tip passes.
-const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
-
-pub(crate) type HttpsClient = Client<HttpsConnector<HttpConnector>, Empty<Bytes>>;
-
-/// The one client every read goes through, built at boot.
-pub(crate) fn https_client() -> HttpsClient {
-    let connector = HttpsConnectorBuilder::new()
-        .with_webpki_roots()
-        .https_only()
-        .enable_http1()
-        .build();
-    // The idle timeout never fires without a timer: nothing wakes the
-    // pool to evict the connection.
-    Client::builder(TokioExecutor::new())
-        .pool_idle_timeout(POOL_IDLE_TIMEOUT)
-        .pool_timer(TokioTimer::new())
-        .build(connector)
-}
 
 fn protection_rest_url() -> String {
     format!("{PROTECTION_HOST}/rest/v1/{PROTECTION_TABLE}")
@@ -223,36 +199,6 @@ pub enum FetchError {
 pub async fn fetch(client: &HttpsClient) -> Result<ProtectedNames, FetchError> {
     let (rows, landed, total) = fetch_rows(client).await.ok_or(FetchError::Unavailable)?;
     complete(rows, landed, total)
-}
-
-/// A table read running in the background, started before the tip
-/// pass needs it. Dropping it before `install` cancels the read.
-pub struct PendingRead(JoinHandle<Result<ProtectedNames, FetchError>>);
-
-impl PendingRead {
-    pub fn start(client: &HttpsClient) -> Self {
-        let client = client.clone();
-        Self(tokio::spawn(async move { fetch(&client).await }))
-    }
-
-    /// Waits out the read into `names`; a failed read keeps the last table.
-    pub async fn install(mut self, names: &mut ProtectedNames) {
-        match (&mut self.0)
-            .await
-            .expect("FATAL: protected-names read task panicked")
-        {
-            Ok(fresh) => *names = fresh,
-            Err(error) => {
-                tracing::warn!(%error, "protected-names read failed; the last table stands")
-            }
-        }
-    }
-}
-
-impl Drop for PendingRead {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
 }
 
 /// Installs only when the exact count matches the rows that landed.

@@ -22,7 +22,7 @@ secrecy = "0.8"
 zns-canon = { path = "../canon" }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt"] }
-ureq = { version = "2", default-features = false, features = ["json", "tls"] }
+ureq = { version = "3.6", default-features = false, features = ["json", "rustls"] }
 
 zcash_protocol = { version = "0.11", default-features = false }
 zcash_address = "0.14"

@@ -7,16 +7,13 @@ use std::time::Duration;
 use http_body_util::{BodyExt, Empty, Limited};
 use hyper::body::Bytes;
 use hyper::{Request, Uri};
-use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
-use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::client::legacy::Client;
-use hyper_util::rt::TokioExecutor;
 use rust_decimal::Decimal;
 use serde_json::Value;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 use zcash_protocol::value::{Zatoshis, COIN};
 
+use crate::boot::HttpsClient;
 use crate::mint::{Name, Term};
 
 /// ZEC spot-price provider
@@ -92,18 +89,6 @@ const MAX_BODY_BYTES: usize = 64 * 1024;
 /// The plausible ZEC/USD price band, enforced per exchange before the round
 /// aggregates. A value outside it is a bug or an attack, and either way it poisons the rate.
 const MAX_USD_PRICE: u64 = 1_000_000;
-
-/// The HTTP client to fetch pricing from exchanges.
-type HttpsClient = Client<HttpsConnector<HttpConnector>, Empty<Bytes>>;
-
-fn https_client() -> HttpsClient {
-    let connector = HttpsConnectorBuilder::new()
-        .with_webpki_roots()
-        .https_only()
-        .enable_http1()
-        .build();
-    Client::builder(TokioExecutor::new()).build(connector)
-}
 
 /// Fetches one venue's last price. Every failure mode — DNS, TCP, TLS, HTTP
 /// status, JSON shape, pointer miss, malformed decimal, oversized body,
@@ -219,8 +204,7 @@ fn aggregate(quotes: Vec<(&'static str, Decimal)>) -> Option<Decimal> {
     }
 }
 
-pub async fn fetch_round() -> Option<Decimal> {
-    let client = https_client();
+pub async fn fetch_round(client: &HttpsClient) -> Option<Decimal> {
     let mut set = JoinSet::new();
     for exchange in EXCHANGES.iter() {
         let client = client.clone();

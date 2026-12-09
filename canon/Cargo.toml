@@ -26,7 +26,7 @@ sigstore-verify = "0.16"
 thiserror = "1"
 toml = "1"
 tracing = "0.1"
-ureq = { version = "2", default-features = false, features = ["json", "tls"] }
+ureq = { version = "3.6", default-features = false, features = ["json", "rustls"] }
 x25519-dalek = { version = "3", features = ["static_secrets", "zeroize"] }
 zcash_protocol = { version = "0.11", default-features = false }
 zeroize = { version = "1.7", features = ["zeroize_derive"] }

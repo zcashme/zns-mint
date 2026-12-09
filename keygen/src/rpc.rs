@@ -25,15 +25,20 @@ impl Rpc {
             "id": 0,
         });
         let mut request = ureq::post(RPC_URL)
-            .set("content-type", "application/json")
-            .timeout(std::time::Duration::from_secs(10));
+            .header("content-type", "application/json")
+            .config()
+            .timeout_global(Some(std::time::Duration::from_secs(10)))
+            .build();
         if let Some(authorization) = cookie_header() {
-            request = request.set("authorization", &authorization);
+            request = request.header("authorization", &authorization);
         }
-        let resp = request
-            .send_json(serde_json::to_value(&body).expect("FATAL: encode RPC request"))
+        let mut resp = request
+            .send_json(&body)
             .map_err(|e| format!("RPC transport: {e}"))?;
-        let parsed: RpcResp<R> = resp.into_json().map_err(|e| format!("RPC decode: {e}"))?;
+        let parsed: RpcResp<R> = resp
+            .body_mut()
+            .read_json()
+            .map_err(|e| format!("RPC decode: {e}"))?;
         match parsed {
             RpcResp {
                 result: Some(r),

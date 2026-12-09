@@ -1,5 +1,19 @@
 # Changelog
 
+## A tip pass no longer waits on HTTPS (#704)
+
+2026-12-09
+
+The price round and the protected-names read start when a tip arrives and
+run beside the pass. Each updates its own value when it comes back, and the
+pass reads the latest one. A newly protected name takes effect one block
+later than before. `PendingRead` is gone. The mint has one HTTPS client,
+made at boot.
+
+canon and keygen move from `ureq` 2 to 3.6, so the mint links one crypto
+library and boot no longer picks one. The mint asks for TLS 1.2 itself. The
+AMD certificate fetch refuses a body over 1 MiB, where it used to cut it off.
+
 ## The owner's buy of her own name completes (#702)
 
 2026-12-09

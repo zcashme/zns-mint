@@ -31,7 +31,7 @@ use sev::firmware::guest::Firmware;
 use sev::firmware::host::TcbVersion;
 use sev::parser::ByteParser;
 use sev::Generation;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -563,15 +563,17 @@ fn pem_certificates(bundle: &[u8]) -> Result<Vec<Certificate>, String> {
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn https_get(url: &str) -> Result<Vec<u8>, String> {
-    let response = ureq::get(url)
-        .timeout(std::time::Duration::from_secs(30))
+    let mut response = ureq::get(url)
+        .config()
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .build()
         .call()
         .map_err(|error| format!("AMD KDS request failed: {error}"))?;
-    let mut body = Vec::new();
-    response
-        .into_reader()
-        .take(1024 * 1024)
-        .read_to_end(&mut body)
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(1024 * 1024)
+        .read_to_vec()
         .map_err(|error| format!("AMD KDS response: {error}"))?;
     if body.is_empty() {
         return Err("AMD KDS response was empty".into());
