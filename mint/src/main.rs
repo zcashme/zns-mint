@@ -11,6 +11,7 @@
 //! through every claim.
 
 use futures_util::{stream, StreamExt};
+use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
@@ -48,11 +49,11 @@ async fn main() {
         sapling_spend,
         sapling_output,
         mut mtp,
-        mut oracle,
+        oracle,
         mut challenges,
         access_code_key,
-        mut protected_names,
-        protection_client,
+        protected_names,
+        https_client,
         mut registry,
         mut name_notes,
         mut requests,
@@ -89,6 +90,10 @@ async fn main() {
         let change = session.next().await;
         Some((change, session))
     }));
+    // Each HTTPS read updates its own value when it comes back. The run
+    // loop reads the latest and never waits for one.
+    let (oracle_tx, oracle) = watch::channel(oracle);
+    let (table_tx, protected_names) = watch::channel(protected_names);
     'run: loop {
         // Every pass ends here, however it ended: the names the queues
         // still hold are in flight until the next tip.
@@ -207,9 +212,29 @@ async fn main() {
             }
             }
         };
-        // The protected-names read runs while the blocks below are fetched and
-        // applied. If this pass restarts, the read is cancelled.
-        let protection_read = protection::PendingRead::start(&protection_client);
+        // The HTTPS reads start at the tip and run beside the pass.
+        tokio::spawn({
+            let client = https_client.clone();
+            let oracle_tx = oracle_tx.clone();
+            async move {
+                let round = fetch_round(&client).await;
+                oracle_tx.send_modify(|oracle| oracle.record(round));
+            }
+        });
+        tokio::spawn({
+            let client = https_client.clone();
+            let table_tx = table_tx.clone();
+            async move {
+                match protection::fetch(&client).await {
+                    Ok(fresh) => {
+                        table_tx.send_replace(fresh);
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "protected-names read failed; the last table stands")
+                    }
+                }
+            }
+        });
 
         // The fork point is the highest block the wallet shares with Zebra's
         // best chain, read from fetched blocks alone. A fetched block the
@@ -618,6 +643,7 @@ async fn main() {
                         // the price; otherwise, all of it goes back.
                         let rest = match &sent.request {
                             Request::Update { term, .. } if *term != Term::Existing => oracle
+                                .borrow()
                                 .quote(name, *term)
                                 .filter(|price| paid >= *price)
                                 .map(|_| Zatoshis::ZERO),
@@ -706,14 +732,9 @@ async fn main() {
         let today = mtp
             .current_day()
             .expect("FATAL: MTP unavailable at the applied tip");
-        // The tip check below covers the price round and the protected-names
-        // read alike. Only the read's unspent timeout can delay the pass.
-        let (round, ()) =
-            tokio::join!(fetch_round(), protection_read.install(&mut protected_names));
-        // The rate when the requests below were first seen: this round
-        // does not reprice them.
-        let rate = oracle.current();
-        oracle.record(round);
+        // The rate the oracle holds now: the round this tip started is not
+        // in it yet, and does not reprice the requests below.
+        let rate = oracle.borrow().current();
         let exact_tip = source
             .canonical_tip()
             .await
@@ -724,7 +745,7 @@ async fn main() {
                 scanned_hash = %tip_hash,
                 zebra_height = u32::from(exact_tip.0),
                 zebra_hash = %exact_tip.1,
-                "tip moved during price fetch; skipping rules until next notification"
+                "tip moved since the scan; skipping rules until next notification"
             );
             continue;
         }
@@ -738,7 +759,7 @@ async fn main() {
             .expect("FATAL: treasury account missing from summary")
             .total()
             .into_u64();
-        metrics::snapshot(tip, treasury_zats, oracle.current().into_u64());
+        metrics::snapshot(tip, treasury_zats, oracle.borrow().current().into_u64());
 
         // Each request is decided once, in queue order.
         for (txid, request, paid, note_height) in requests.pending() {
@@ -752,7 +773,7 @@ async fn main() {
                 } => {
                     // A protected name claims only with its code. No code
                     // is no guess, and the payment is refunded.
-                    let protected = protected_names.is_protected(name, mtp_now);
+                    let protected = protected_names.borrow().is_protected(name, mtp_now);
                     if protected && code.is_none() {
                         refunds.admit(txid, ua, name, note_height, paid);
                         continue;

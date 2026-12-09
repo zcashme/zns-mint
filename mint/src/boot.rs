@@ -1,7 +1,9 @@
 //! The boot sequence: acquire and verify every capability the run loop
 //! cannot acquire for itself, then hand them over as one contract.
+mod https;
 mod key;
 
+pub use https::HttpsClient;
 pub use key::{RegistryKeys, TreasuryKeys};
 
 use std::env;
@@ -19,7 +21,6 @@ use std::str::FromStr;
 use blake2b_simd::Params;
 #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
 use libc::{ELOOP, O_NOFOLLOW, O_NONBLOCK};
-use rustls::crypto::aws_lc_rs;
 use sapling::circuit::{OutputParameters, SpendParameters};
 use secrecy::{ExposeSecret, Secret};
 use tokio::time::sleep;
@@ -49,7 +50,7 @@ use zns_canon::{custody, identity};
 use crate::mint::mtp::MtpTracker;
 use crate::mint::note::NameNoteQueue;
 use crate::mint::{MIN_TREASURY_BALANCE, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
-use crate::registry::protection::{self, AccessCodeDerivationKey, HttpsClient, ProtectedNames};
+use crate::registry::protection::{self, AccessCodeDerivationKey, ProtectedNames};
 use crate::registry::Registry;
 use crate::treasury::pricing::{self, Oracle};
 use crate::treasury::{Market, OtpQueue, RefundQueue, RequestQueue};
@@ -108,8 +109,8 @@ pub struct Boot {
     pub access_code_key: AccessCodeDerivationKey,
     /// must not: fail-closed at birth — the table or no start
     pub protected_names: ProtectedNames,
-    /// initialized: the one client every protected-names read goes through
-    pub protection_client: HttpsClient,
+    /// initialized: the one client every HTTPS read goes through
+    pub https_client: HttpsClient,
     /// produced: scanned and verified during boot sync
     pub registry: Registry,
     /// initialized: pending Name Note authorizations
@@ -281,10 +282,6 @@ async fn require_anchor_on_chain(
 impl Boot {
     /// Boot sequence for this build's network.
     pub async fn start() -> Self {
-        // ring and aws-lc-rs are both linked. Rustls will not choose a
-        // process default, and the first HTTPS client panics without one.
-        let _ = aws_lc_rs::default_provider().install_default();
-
         tracing::info!("boot: starting");
 
         #[cfg(feature = "non-tee")]
@@ -473,7 +470,8 @@ impl Boot {
         );
 
         // 6. Price fetch (MTP is now at the tip).
-        let price = pricing::fetch_round()
+        let https_client = https::client();
+        let price = pricing::fetch_round(&https_client)
             .await
             .expect("FATAL: initial price fetch failed; restart when exchanges are reachable");
         let oracle = Oracle::new(price);
@@ -484,9 +482,8 @@ impl Boot {
         );
 
         // 6b. Protected names: fail-closed at birth — no table, no start.
-        let protection_client = protection::https_client();
         let protected_names = loop {
-            match protection::fetch(&protection_client).await {
+            match protection::fetch(&https_client).await {
                 Ok(names) => {
                     tracing::info!("boot: protected names fetched");
                     break names;
@@ -578,7 +575,7 @@ impl Boot {
             challenges,
             access_code_key,
             protected_names,
-            protection_client,
+            https_client,
             registry,
             name_notes,
             requests,
