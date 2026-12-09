@@ -1,21 +1,22 @@
 //! The boot sequence: acquire and verify every capability the run loop
 //! cannot acquire for itself, then hand them over as one contract.
+mod ceremony;
 mod https;
 mod key;
+mod params;
 
 pub use https::HttpsClient;
 pub use key::{RegistryKeys, TreasuryKeys};
 
-use std::env;
+use std::fs;
 #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
 use std::fs::OpenOptions;
-use std::fs::{self, File};
 #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-use std::io::ErrorKind;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
+use std::path::Path;
 use std::str::FromStr;
 
 use blake2b_simd::Params;
@@ -27,14 +28,11 @@ use tokio::time::sleep;
 use zcash_client_backend::data_api::chain::ChainState;
 use zcash_client_backend::data_api::WalletRead as _;
 use zcash_keys::keys::{ReceiverRequirement, UnifiedAddressRequest};
-use zcash_primitives::block::Block;
 use zcash_protocol::consensus::{BlockHeight, Parameters as _};
-use zcash_protocol::TxId;
 use zip32::fingerprint::SeedFingerprint;
-use zns_canon::capsule::{hash as capsule_hash, parse_capsule, read_capsule_file, unseal_seed};
-use zns_canon::genesis::Anchor;
 #[cfg(not(feature = "non-tee"))]
-use zns_canon::genesis::{GenesisRecord, NetworkId};
+use zns_canon::attestation;
+use zns_canon::capsule::{hash as capsule_hash, parse_capsule, read_capsule_file, unseal_seed};
 use zns_canon::identity::Mode;
 #[cfg(not(feature = "non-tee"))]
 use zns_canon::sealing::derive_sealing_key;
@@ -43,9 +41,15 @@ use zns_canon::sealing::dev_sealing_key;
 #[cfg(not(feature = "non-tee"))]
 use zns_canon::sealing::get_attestation;
 use zns_canon::sealing::{SealingKey, TeeError};
-#[cfg(not(feature = "non-tee"))]
-use zns_canon::{attestation, genesis};
 use zns_canon::{custody, identity};
+
+#[cfg(not(feature = "non-tee"))]
+use ceremony::write_genesis_statement;
+use ceremony::{
+    anchor_txid, load_manifest, require_anchor_on_chain, require_ceremony_network,
+    require_established_ceremony,
+};
+use params::{load_sapling_output_params, load_sapling_spend_params};
 
 use crate::mint::mtp::MtpTracker;
 use crate::mint::note::NameNoteQueue;
@@ -136,36 +140,12 @@ fn network_label() -> &'static str {
     zns_canon::network_label(NETWORK.network_type())
 }
 
-/// The ceremony's anchors were adopted. The live set may sit below
-/// standing size after a Registry spend that seated no successor.
-fn require_established_ceremony(registry: &Registry) {
-    assert!(
-        registry.anchors_adopted(),
-        "FATAL: the ceremony's anchors were not adopted"
-    );
-}
-
-fn require_ceremony_network(custody: &custody::Custody) {
-    assert_eq!(
-        custody.network,
-        network_label(),
-        "FATAL: {} network does not match {} build",
-        custody::PATH,
-        network_label()
-    );
-}
-
 /// SEV-SNP attestation report length. Any other size is not a report.
 #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
 const ATTESTATION_REPORT_LEN: usize = 1184;
 
 /// The boot identity document: written once, at attestation time.
 const IDENTITY_DOC_FILE: &str = "zns_mint_identity.json";
-
-/// Genesis facts and the hex-encoded SNP report, one file. `keys/` is
-/// read-only in production, so this stays in the working directory.
-#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-const GENESIS_RECORD_FILE: &str = "zns_genesis_record.json";
 
 /// The keygen report has to cover this capsule file. It carries
 /// `BLAKE2b-512(fingerprint ‖ capsule hash)` under the AMD signature.
@@ -210,73 +190,6 @@ fn read_attestation_report(path: &Path) -> Vec<u8> {
     file.read_exact(&mut bytes)
         .unwrap_or_else(|error| panic!("FATAL: cannot read {}: {error}", path.display()));
     bytes
-}
-
-/// Attests the ceremony anchor after the seed is gone. `non-tee` builds
-/// skip this: no device.
-#[cfg(not(feature = "non-tee"))]
-fn write_genesis_statement(capsule_hash: [u8; 32], fingerprint: [u8; 32], anchor: &Anchor) {
-    let record = GenesisRecord::new(
-        NetworkId::try_from(NETWORK.network_type())
-            .expect("regtest turns on non-tee, which compiles the genesis statement out"),
-        fingerprint,
-        capsule_hash,
-        anchor,
-    );
-    let report_data = genesis::genesis_report_data(&record);
-    let attestation = get_attestation(&report_data)
-        .expect("FATAL: failed to obtain the genesis attestation report");
-    let document = genesis::document(&record, attestation.as_bytes());
-    // One file, like the identity document. A torn write is a partial file.
-    fs::write(GENESIS_RECORD_FILE, &document)
-        .unwrap_or_else(|error| panic!("FATAL: failed to write {GENESIS_RECORD_FILE}: {error}"));
-    tracing::info!(
-        txid = %anchor_txid(anchor),
-        birthday = record.birthday,
-        "boot: genesis attestation written"
-    );
-}
-
-/// Reads `keys/zns_custody_manifest.toml`. Missing, malformed, or a non-hex
-/// txid refuses boot: the manifest is the only record of which transaction
-/// anchored the mint, and a missing file must not silently skip the
-/// anchor check.
-fn load_manifest() -> (custody::Custody, Anchor) {
-    let text = fs::read_to_string(custody::PATH)
-        .unwrap_or_else(|error| panic!("FATAL: cannot read {}: {error}", custody::PATH));
-    let anchor =
-        Anchor::read(&text).unwrap_or_else(|error| panic!("FATAL: {} {error}", custody::PATH));
-    let custody = custody::Custody::read(&text)
-        .unwrap_or_else(|error| panic!("FATAL: {} {error}", custody::PATH));
-    (custody, anchor)
-}
-
-/// Internal order, for `tx.txid()` equality in the chain check. The file
-/// holds display order: `from_hex` inverts it, `from_bytes` would not.
-fn anchor_txid(anchor: &Anchor) -> TxId {
-    TxId::from_hex(&hex::encode(anchor.txid)).expect("32 bytes are a txid")
-}
-
-/// The anchor, verified against the chain: the stored txid must be
-/// mined at the manifest birthday. A fabricated (birthday, txid) pair
-/// refuses boot here.
-async fn require_anchor_on_chain(
-    fetch_block: impl AsyncFnOnce(BlockHeight) -> Result<Block, zcash::TransportError>,
-    birthday: BlockHeight,
-    anchor: TxId,
-) {
-    let block = fetch_block(birthday).await.unwrap_or_else(|error| {
-        panic!("FATAL: cannot fetch block at the manifest birthday {birthday}: {error}")
-    });
-    assert!(
-        block.vtx().iter().any(|tx| tx.txid() == anchor),
-        "FATAL: ceremony anchor {anchor} is not mined at the manifest birthday {birthday}"
-    );
-    tracing::info!(
-        txid = %anchor,
-        birthday = u32::from(birthday),
-        "boot: ceremony anchor verified on chain"
-    );
 }
 
 impl Boot {
@@ -673,85 +586,6 @@ async fn origin_checkpoint(
     );
 
     chain_state
-}
-
-// ---------------------------------------------------------------------------
-// Step 4: Sapling proving parameters
-// ---------------------------------------------------------------------------
-
-/// The BLAKE2b-512 hash of the canonical `sapling-spend.params` file.
-const SAPLING_SPEND_HASH: &str = "8270785a1a0d0bc77196f000ee6d221c9c9894f55307bd9357c3f0105d31ca63991ab91324160d8f53e2bbd3c2633a6eb8bdf5205d822e7f3f73edac51b2b70c";
-
-/// The BLAKE2b-512 hash of the canonical `sapling-output.params` file.
-const SAPLING_OUTPUT_HASH: &str = "657e3d38dbb5cb5e7dd2970e8b03d69b4787dd907285b5a7f0790dcc8072f60bf593b32cc2d1c030e00ff5ae64bf84c5c3beb84ddc841d48264b4a171744d028";
-
-/// Expected file sizes for the Sapling parameter files.
-const SAPLING_SPEND_BYTES: u64 = 47_958_396;
-const SAPLING_OUTPUT_BYTES: u64 = 3_592_860;
-
-fn sapling_params_dir() -> PathBuf {
-    if let Ok(dir) = env::var("ZCASH_PARAMS_DIR") {
-        return PathBuf::from(dir);
-    }
-    let home = env::var("HOME").unwrap_or_else(|_| "/root".to_string());
-    PathBuf::from(home).join(".zcash-params")
-}
-
-fn read_verified_sapling_params(path: &Path, expected_hash: &str, expected_bytes: u64) -> Vec<u8> {
-    let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    assert_eq!(
-        size,
-        expected_bytes,
-        "Sapling params size mismatch at {}: expected {expected_bytes}, got {size}",
-        path.display(),
-    );
-
-    let mut file = File::open(path).unwrap_or_else(|e| {
-        panic!(
-            "FATAL: cannot open Sapling params at {}: {e}",
-            path.display()
-        )
-    });
-    let mut bytes = Vec::with_capacity(size as usize);
-    file.read_to_end(&mut bytes).unwrap_or_else(|e| {
-        panic!(
-            "FATAL: cannot read Sapling params at {}: {e}",
-            path.display()
-        )
-    });
-
-    let hash_hex = blake2b_simd::blake2b(&bytes).to_hex();
-    assert_eq!(
-        hash_hex.as_str(),
-        expected_hash,
-        "Sapling params hash mismatch at {}: expected {expected_hash}, got {hash_hex}",
-        path.display(),
-    );
-    bytes
-}
-
-/// Loads and verifies the Sapling spend prover: size, BLAKE2b-512 hash,
-/// then upstream's own deserializer.
-///
-/// `verify_point_encodings: false` is upstream-documented for exactly this
-/// pattern: verify the parameters another way, "such as checking the hash of
-/// the parameters file on disk" (sapling-crypto 0.7.0, circuit.rs).
-fn load_sapling_spend_params() -> SpendParameters {
-    let dir = sapling_params_dir();
-    let path = dir.join("sapling-spend.params");
-    let bytes = read_verified_sapling_params(&path, SAPLING_SPEND_HASH, SAPLING_SPEND_BYTES);
-    SpendParameters::read(&bytes[..], false)
-        .expect("FATAL: failed to deserialize sapling-spend.params")
-}
-
-/// Loads and verifies the Sapling output prover. See
-/// [`load_sapling_spend_params`].
-fn load_sapling_output_params() -> OutputParameters {
-    let dir = sapling_params_dir();
-    let path = dir.join("sapling-output.params");
-    let bytes = read_verified_sapling_params(&path, SAPLING_OUTPUT_HASH, SAPLING_OUTPUT_BYTES);
-    OutputParameters::read(&bytes[..], false)
-        .expect("FATAL: failed to deserialize sapling-output.params")
 }
 
 // ---------------------------------------------------------------------------
