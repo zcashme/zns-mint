@@ -1,5 +1,6 @@
 //! The name-chain state machine and transition authorization.
 
+pub mod listing;
 pub mod protection;
 
 mod anchor_pool;
@@ -7,6 +8,7 @@ mod anchor_pool;
 use anchor_pool::AnchorPool;
 
 pub use anchor_pool::{is_ceremony_fill, ANCHOR_POOL_SIZE};
+use listing::{listable, Ask, BuyRefusal, BuyTerms, Listing};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -15,7 +17,6 @@ use orchard::note::Nullifier;
 use time::Timestamp;
 use zcash_protocol::consensus::BlockHeight;
 
-use crate::mint::sale::{listable, Ask, BuyRefusal, BuyTerms, Listing};
 use crate::mint::{Action, Expiry, Name, NameCommitment, NameNote, Request, Term, UnifiedAddress};
 
 // ---------------------------------------------------------------------------

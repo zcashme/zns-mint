@@ -24,8 +24,8 @@ use zip32::AccountId;
 
 pub mod assemble;
 
-use crate::mint::sale::{decode_terms, encode_terms, Listing};
 use crate::mint::{Action, Name, NameCommitment, JULIAN_YEAR, TREASURY_ACCOUNT};
+use crate::registry::listing::{decode_terms, encode_terms, Listing};
 use crate::registry::Registry;
 use crate::{RegistryKeys, TreasuryKeys, NETWORK};
 

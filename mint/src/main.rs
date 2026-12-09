@@ -19,14 +19,14 @@ use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::mint::mtp::MtpTracker;
 use zns_mint::mint::note::assemble;
-use zns_mint::mint::sale::{listable, BuyRefusal, ListRefusal, Market, MarketRefusal};
 use zns_mint::mint::{
-    note, relay, sale, Action, MintInbound, Request, Term, UnifiedAddress, REGISTRY_ACCOUNT,
+    note, relay, Action, MintInbound, Request, Term, UnifiedAddress, REGISTRY_ACCOUNT,
     TREASURY_ACCOUNT,
 };
+use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
-use zns_mint::treasury::{self, OtpCode, OtpQueue};
+use zns_mint::treasury::{self, Market, MarketRefusal, OtpCode, OtpQueue};
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
 use zns_mint::{metrics, mint, NETWORK};
@@ -326,7 +326,7 @@ async fn main() {
                 );
                 continue 'run;
             }
-            let payments = sale::transparent_payments(&block);
+            let payments = treasury::transparent_payments(&block);
             // `block_mtp` is the block's own clock: a challenge expired
             // by it completes nothing in it, and the law reads it.
             let (arrivals, block_mtp) = mint::apply_block(
