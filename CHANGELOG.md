@@ -1,5 +1,18 @@
 # Changelog
 
+## The keygen report is a plain read, and verification decides (#717)
+
+2026-12-10
+
+Boot reads `keys/zns_attestation.bin` with `fs::read`, as keygen does, and
+`attestation::verify` decides whether it is the genuine report for this
+capsule. The no-follow open, the regular-file check and
+`ATTESTATION_REPORT_LEN` are gone, and the mint no longer depends on
+`libc`. A wrong-size report now fails verification with `expected 1184
+bytes, got N`. A pipe or an endless file at that path, such as a symlink to
+`/dev/zero`, would block boot or exhaust its memory rather than fail it;
+only the host, which writes the state disk, can put one there.
+
 ## The identity document is written in one place (#715)
 
 2026-12-10

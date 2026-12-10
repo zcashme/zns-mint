@@ -4928,7 +4928,6 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "incrementalmerkletree",
- "libc",
  "metrics",
  "metrics-exporter-prometheus",
  "orchard",
