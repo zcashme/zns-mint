@@ -170,7 +170,7 @@ fn page(handle: &PrometheusHandle) -> String {
     page
 }
 
-/// The identity the attestation binds. The Registry UFVK is public by design.
+/// The identity the attestation binds. The Registry view key is public by design.
 pub fn identity(identity: &Identity) {
     metrics::gauge!(
         "zns_mint_identity_info",
@@ -187,6 +187,7 @@ pub struct Identity {
 }
 
 /// The capsule this boot loaded, for the upgrade manifest.
+/// A re-seal keeps the fingerprint and changes the hash.
 pub fn ceremony(ceremony: &Ceremony) {
     metrics::gauge!(
         "zns_mint_ceremony_info",
@@ -203,6 +204,7 @@ pub struct Ceremony {
 }
 
 /// Launch facts from the mint's own report. Absent in dev mode.
+/// A verifier compares `measurement` to the manifest's `to_measurement`.
 pub fn guest(guest: &Guest) {
     metrics::gauge!(
         "zns_mint_guest_info",

@@ -97,9 +97,9 @@ pub struct Boot {
     pub refunds: RefundQueue,
     /// initialized: open buys
     pub market: Market,
-    /// The exact encoded identity written to the boot identity document.
+    /// for the identity gauge: the attested Treasury address and Registry view key
     pub identity: metrics::Identity,
-    /// Verified capsule fingerprint and hash, retained after the seed is wiped.
+    /// for the ceremony gauge: kept after the seed is wiped
     pub ceremony: metrics::Ceremony,
     #[cfg(not(feature = "non-tee"))]
     pub guest: metrics::Guest,
