@@ -1,5 +1,14 @@
 # Changelog
 
+## The identity document is written in one place (#715)
+
+2026-12-10
+
+Boot builds, writes and logs `zns_mint_identity.json` once for both builds.
+Hardware builds still get and verify the attestation report first, and the
+build, never a runtime fallback, picks the mode. `non-tee` builds now log the
+same line as hardware builds; the document's `mode` field still says `dev`.
+
 ## The custody manifest is one type (#712)
 
 2026-12-10
