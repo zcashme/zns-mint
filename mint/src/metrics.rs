@@ -170,11 +170,7 @@ fn page(handle: &PrometheusHandle) -> String {
     page
 }
 
-/// The account identity the attestation binds. Set once at boot.
-///
-/// The Registry viewing key is public by design: the registry account is
-/// name-notes-only and never spends, so the key discloses nothing beyond
-/// the public registry log — resolvers run on it.
+/// The identity the attestation binds. The Registry UFVK is public by design.
 pub fn identity(identity: &Identity) {
     metrics::gauge!(
         "zns_mint_identity_info",
@@ -190,10 +186,7 @@ pub struct Identity {
     pub registry_ufvk: String,
 }
 
-/// The verified fingerprint and hash of the capsule loaded at this boot.
-/// Set once at boot; these supply the upgrade manifest's seed fingerprint
-/// and source capsule hash. Re-sealing preserves the fingerprint but changes
-/// the capsule hash.
+/// The capsule this boot loaded, for the upgrade manifest.
 pub fn ceremony(ceremony: &Ceremony) {
     metrics::gauge!(
         "zns_mint_ceremony_info",
@@ -209,10 +202,7 @@ pub struct Ceremony {
     pub capsule_hash: String,
 }
 
-/// Hardware-attested launch facts, quoted from the mint's own PSP report.
-/// Set once at boot; TEE builds only — non-TEE builds have no report, and
-/// the gauge's absence is the dev-mode signal. A verifier compares the
-/// measurement against the upgrade manifest's `to_measurement`.
+/// Launch facts from the mint's own report. Absent in dev mode.
 pub fn guest(guest: &Guest) {
     metrics::gauge!(
         "zns_mint_guest_info",
