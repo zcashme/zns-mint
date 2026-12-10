@@ -158,10 +158,7 @@ impl Boot {
                     custody::PATH
                 );
             }
-            // The keygen report has to cover this capsule file. It carries
-            // `BLAKE2b-512(fingerprint ‖ capsule hash)` under the AMD
-            // signature. A missing report, or one that does not cover this
-            // file, refuses boot.
+            // The AMD-signed keygen report must cover this capsule file.
             #[cfg(not(feature = "non-tee"))]
             {
                 let report = fs::read("keys/zns_attestation.bin").unwrap_or_else(|error| {
