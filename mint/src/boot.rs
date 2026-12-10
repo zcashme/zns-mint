@@ -18,19 +18,19 @@ use std::os::unix::fs::OpenOptionsExt;
 #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
 use std::path::Path;
 use std::path::PathBuf;
-use std::str::FromStr;
 
 use blake2b_simd::Params;
 #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
 use libc::{ELOOP, O_NOFOLLOW, O_NONBLOCK};
 use sapling::circuit::{OutputParameters, SpendParameters};
-use secrecy::{ExposeSecret, Secret};
+use secrecy::ExposeSecret;
 use tokio::time::sleep;
 use zcash_client_backend::data_api::chain::ChainState;
 use zcash_client_backend::data_api::WalletRead as _;
 use zcash_keys::keys::{ReceiverRequirement, UnifiedAddressRequest};
 use zcash_proofs::{load_parameters, ZcashParameters, SAPLING_OUTPUT_NAME, SAPLING_SPEND_NAME};
 use zcash_protocol::consensus::{BlockHeight, Parameters as _};
+#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
 use zip32::fingerprint::SeedFingerprint;
 #[cfg(not(feature = "non-tee"))]
 use zns_canon::attestation;
@@ -203,21 +203,14 @@ impl Boot {
 
         // Ceremony facts — the custody manifest, every network: keygen
         // writes it in deployment, the fixture on regtest.
-        let (custody, ceremony) = load_manifest();
-        let mint_birthday = BlockHeight::from_u32(ceremony.birthday);
+        let manifest = load_manifest();
 
         // 2. Seed intake + verification: read capsule, require the keygen
         //    report for this file, unseal, then
         //    derive keys. The seed lives only inside this block — Secret's
         //    Drop wipes it. The access-code key derives from the seed: an
         //    X25519 scalar agreed with the issuer's public key.
-        let (
-            treasury_keys,
-            registry_keys,
-            ceremony_fingerprint,
-            ceremony_capsule_hash,
-            access_code_key,
-        ) = {
+        let (treasury_keys, registry_keys, ceremony_capsule_hash, access_code_key) = {
             tracing::info!("boot: reading seed capsule from keys/zns_seed.capsule");
             let blob = read_capsule_file("keys/zns_seed.capsule").expect(
                 "FATAL: failed to read keys/zns_seed.capsule. The mint cannot boot without the sealed seed.",
@@ -225,27 +218,23 @@ impl Boot {
             let capsule = parse_capsule(&blob).expect("FATAL: failed to parse zns_seed.capsule");
             // Manifest, capsule field, and the attested fingerprint are one
             // value. Unseal then requires that value of the decrypted seed.
-            let expected = SeedFingerprint::from_str(custody.seed_fingerprint.trim())
-                .unwrap_or_else(|_| panic!("FATAL: invalid seed_fingerprint in {}", custody::PATH));
-            if expected.to_bytes() != capsule.fingerprint {
+            if manifest.seed_fingerprint.to_bytes() != capsule.fingerprint {
                 panic!(
                     "FATAL: capsule fingerprint does not match {}",
                     custody::PATH
                 );
             }
             #[cfg(not(feature = "non-tee"))]
-            require_keygen_attestation(&blob, &expected);
+            require_keygen_attestation(&blob, &manifest.seed_fingerprint);
             tracing::info!("boot: resolving capsule sealing key");
             let capsule_key = sealing_key().expect("FATAL: sealing key unavailable");
             let seed = unseal_seed(&capsule_key, &capsule)
                 .expect("FATAL: failed to unseal seed. Capsule tampering, wrong TEE, or wrong capsule for this instance.");
             let access_code_key = AccessCodeDerivationKey::from_seed(seed.expose_secret());
-            verify_fingerprint(&seed, custody.seed_fingerprint.trim());
             let sealed_hash = capsule_hash(&blob);
             (
                 TreasuryKeys::derive(&seed),
                 RegistryKeys::derive(&seed),
-                capsule.fingerprint,
                 sealed_hash,
                 access_code_key,
             )
@@ -254,16 +243,16 @@ impl Boot {
 
         // 2b. The anchor, verified against the chain before anything
         //     downstream trusts the ceremony file.
-        require_anchor_on_chain(|height| source.get_block(height), &ceremony).await;
+        require_anchor_on_chain(|height| source.get_block(height), &manifest).await;
 
         // The genesis attestation, written after the seed is wiped;
         // `non-tee` builds have no device.
         #[cfg(not(feature = "non-tee"))]
-        write_genesis_statement(ceremony_capsule_hash, ceremony_fingerprint, &ceremony);
+        write_genesis_statement(ceremony_capsule_hash, &manifest);
 
         // 3. Born complete: fetch the origin checkpoint and build the wallet
         // from its frontiers.
-        let origin = origin_checkpoint(mint_birthday, async |height| {
+        let origin = origin_checkpoint(manifest.birthday, async |height| {
             source.chain_state_at(height).await
         })
         .await;
@@ -495,7 +484,7 @@ impl Boot {
             market,
             treasury_address,
             registry_ufvk,
-            seed_fingerprint: hex::encode(ceremony_fingerprint),
+            seed_fingerprint: hex::encode(manifest.seed_fingerprint.to_bytes()),
             capsule_hash: hex::encode(ceremony_capsule_hash),
             #[cfg(not(feature = "non-tee"))]
             guest,
@@ -531,23 +520,6 @@ async fn connect_zebra() -> (ChainClient, CanonicalBlockSource) {
     );
 
     (chain, source)
-}
-
-fn verify_fingerprint(seed: &Secret<[u8; 32]>, expected: &str) {
-    let actual = SeedFingerprint::from_seed(seed.expose_secret())
-        .expect("seed is 32 bytes, within ZIP-32's 32..=252 range");
-
-    let expected_fp = SeedFingerprint::from_str(expected)
-        .unwrap_or_else(|_| panic!("FATAL: invalid seed_fingerprint in {}", custody::PATH));
-
-    if actual != expected_fp {
-        // Redacted panic: do not print either fingerprint.
-        panic!(
-            "FATAL: SEED FINGERPRINT MISMATCH — decrypted seed does not match {}",
-            custody::PATH
-        );
-    }
-    tracing::info!("boot: seed fingerprint verified");
 }
 
 /// Fetches the treestate immediately before the wallet scan window.
