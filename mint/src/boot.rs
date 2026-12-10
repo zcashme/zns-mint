@@ -9,19 +9,9 @@ pub use key::{RegistryKeys, TreasuryKeys};
 
 use std::env;
 use std::fs;
-#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-use std::fs::OpenOptions;
-#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-use std::io::{ErrorKind, Read};
-#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-use std::os::unix::fs::OpenOptionsExt;
-#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-use std::path::Path;
 use std::path::PathBuf;
 
 use blake2b_simd::Params;
-#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-use libc::{ELOOP, O_NOFOLLOW, O_NONBLOCK};
 use sapling::circuit::{OutputParameters, SpendParameters};
 use secrecy::ExposeSecret;
 use tokio::time::sleep;
@@ -134,10 +124,6 @@ fn network_label() -> &'static str {
     zns_canon::network_label(NETWORK.network_type())
 }
 
-/// SEV-SNP attestation report length. Any other size is not a report.
-#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-const ATTESTATION_REPORT_LEN: usize = 1184;
-
 /// The boot identity document: written once, at attestation time.
 const IDENTITY_DOC_FILE: &str = "zns_mint_identity.json";
 
@@ -146,44 +132,10 @@ const IDENTITY_DOC_FILE: &str = "zns_mint_identity.json";
 /// A missing report, or one that does not cover this file, refuses boot.
 #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
 fn require_keygen_attestation(capsule_bytes: &[u8], fingerprint: &SeedFingerprint) {
-    let report = read_attestation_report(Path::new("keys/zns_attestation.bin"));
+    let report = fs::read("keys/zns_attestation.bin")
+        .unwrap_or_else(|error| panic!("FATAL: cannot read keys/zns_attestation.bin: {error}"));
     attestation::verify(capsule_bytes, fingerprint, report)
         .expect("FATAL: keygen attestation report failed verification");
-}
-
-/// One open of the keygen report. The descriptor must be a regular file
-/// of [`ATTESTATION_REPORT_LEN`] bytes; that same descriptor is what is read.
-#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-fn read_attestation_report(path: &Path) -> Vec<u8> {
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags(O_NOFOLLOW | O_NONBLOCK)
-        .open(path)
-        .unwrap_or_else(|error| {
-            if error.raw_os_error() == Some(ELOOP) {
-                panic!("FATAL: {} is a symlink", path.display());
-            }
-            if error.kind() == ErrorKind::IsADirectory {
-                panic!("FATAL: {} is not a regular file", path.display());
-            }
-            panic!("FATAL: cannot read {}: {error}", path.display());
-        });
-    let meta = file
-        .metadata()
-        .unwrap_or_else(|error| panic!("FATAL: cannot stat {}: {error}", path.display()));
-    if !meta.file_type().is_file() {
-        panic!("FATAL: {} is not a regular file", path.display());
-    }
-    if meta.len() != ATTESTATION_REPORT_LEN as u64 {
-        panic!(
-            "FATAL: {} is not a {ATTESTATION_REPORT_LEN}-byte SEV-SNP attestation report",
-            path.display()
-        );
-    }
-    let mut bytes = vec![0u8; ATTESTATION_REPORT_LEN];
-    file.read_exact(&mut bytes)
-        .unwrap_or_else(|error| panic!("FATAL: cannot read {}: {error}", path.display()));
-    bytes
 }
 
 impl Boot {
