@@ -438,8 +438,7 @@ impl Boot {
             &registry_ufvk,
             mode,
         );
-        // Regenerated every boot. A torn write is a partial file; a consumer
-        // accepts the document only after the report binding checks.
+        // Rewritten every boot; a verifier rejects a partial file, since its report won't match.
         fs::write(IDENTITY_DOC_FILE, &doc).expect("FATAL: failed to write identity doc to disk");
         tracing::info!(
             doc_hash = %Params::new().hash_length(32).hash(&doc).to_hex(),
