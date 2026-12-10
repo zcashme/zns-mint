@@ -5,9 +5,10 @@
 2026-12-10
 
 Boot loads the Sapling proving parameters right after the seed step, before
-any chain work. A missing or corrupt parameter file now refuses boot in
-seconds, not after the sync and the price fetch. The parameters still load
-before both attestations. They are held in memory during the sync.
+the anchor check and the sync. A missing or corrupt parameter file now
+refuses boot in seconds, not after the sync and the price fetch. The
+parameters still load before both attestations. They are held in memory
+during the sync.
 
 ## The keygen report is a plain read, and verification decides (#717)
 
