@@ -162,8 +162,21 @@ impl Boot {
         };
         tracing::info!("boot: keys derived (treasury=acct0, registry=acct1); seed wiped");
 
-        // 2b. The anchor, verified against the chain before anything
-        //     downstream trusts the ceremony file.
+        // 3. Sapling parameters, before the sync: a bad file stops boot in
+        //    seconds, and a mint that attests can prove what it must send.
+        let params_dir = env::var("ZCASH_PARAMS_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| {
+                let home = env::var("HOME").unwrap_or_else(|_| "/root".to_string());
+                PathBuf::from(home).join(".zcash-params")
+            });
+        let sapling_prover = LocalTxProver::new(
+            &params_dir.join(SAPLING_SPEND_NAME),
+            &params_dir.join(SAPLING_OUTPUT_NAME),
+        );
+
+        // 4. The anchor, verified against the chain before anything
+        //    downstream trusts the ceremony file.
         require_anchor_on_chain(|height| source.get_block(height), &manifest).await;
 
         // The genesis attestation, written after the seed is wiped;
@@ -171,7 +184,7 @@ impl Boot {
         #[cfg(not(feature = "non-tee"))]
         write_genesis_statement(ceremony_capsule_hash, &manifest);
 
-        // 3. Born complete: fetch the origin checkpoint and build the wallet
+        // 5. Born complete: fetch the origin checkpoint and build the wallet
         // from its frontiers.
         let origin = origin_checkpoint(manifest.birthday, async |height| {
             source.chain_state_at(height).await
@@ -192,7 +205,7 @@ impl Boot {
             "boot: wallet born complete from the origin checkpoint"
         );
 
-        // 3d. MTP backfill: the 11 header timestamps through the origin
+        // 5b. MTP backfill: the 11 header timestamps through the origin
         // checkpoint, the block before the birthday, so the MTP window is
         // complete before the first scan. Their median is the birthday
         // block's MTP: the day-zero anchor for `current_day`.
@@ -212,7 +225,7 @@ impl Boot {
             u32::from(checkpoint_height)
         );
 
-        // 4. Boot sync: scan from checkpoint to chain tip. The body is
+        // 6. Boot sync: scan from checkpoint to chain tip. The body is
         // `apply_block` — the same one the run loop calls — with scratch
         // queues: arrivals from history are balance, not instruction, so
         // each block's intake lands in a queue that falls out of scope with
@@ -250,7 +263,7 @@ impl Boot {
             "boot: synced to chain tip"
         );
 
-        // 5. Genesis sanity checks. The ceremony's anchors were adopted. A
+        // 7. Genesis sanity checks. The ceremony's anchors were adopted. A
         // later Registry spend may leave the live set short.
         require_established_ceremony(&registry);
         let anchor_count = registry.anchor_pool().len();
@@ -276,7 +289,7 @@ impl Boot {
             "boot: genesis sanity checks passed"
         );
 
-        // 6. Price fetch (MTP is now at the tip).
+        // 8. Price fetch (MTP is now at the tip).
         let https_client = https::client();
         let price = pricing::fetch_round(&https_client)
             .await
@@ -288,7 +301,7 @@ impl Boot {
             "boot: initial price ingested"
         );
 
-        // 6b. Protected names: fail-closed at birth — no table, no start.
+        // 8b. Protected names: fail-closed at birth — no table, no start.
         let protected_names = loop {
             match protection::fetch(&https_client).await {
                 Ok(names) => {
@@ -308,22 +321,7 @@ impl Boot {
         let challenges = OtpQueue::default();
         let market = Market::default();
 
-        // 7. Sapling proving parameters. Loading and hash verification happen
-        // before attestation: a mint that produces a report can also prove
-        // every transaction shape it is responsible for broadcasting.
-        // `zcash_proofs` refuses a file of the wrong size or BLAKE2b-512 hash.
-        let params_dir = env::var("ZCASH_PARAMS_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                let home = env::var("HOME").unwrap_or_else(|_| "/root".to_string());
-                PathBuf::from(home).join(".zcash-params")
-            });
-        let sapling_prover = LocalTxProver::new(
-            &params_dir.join(SAPLING_SPEND_NAME),
-            &params_dir.join(SAPLING_OUTPUT_NAME),
-        );
-
-        // 8. Identity. Nothing fallible is acquired after this point.
+        // 9. Identity. Nothing fallible is acquired after this point.
         //
         // Regtest selects non-tee, so its identity document declares
         // development mode and contains no attestation report.
