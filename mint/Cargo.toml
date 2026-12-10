@@ -84,7 +84,7 @@ zip32 = "0.3"
 zcash_primitives = { version = "0.31", default-features = false, features = ["unsafe-zns", "non-standard-fees"] }
 sapling = { package = "sapling-crypto", version = "0.9", default-features = false, features = ["multicore"] }
 # Sapling parameter loading: size and BLAKE2b-512 checks, then parsing.
-zcash_proofs = { version = "0.31", default-features = false }
+zcash_proofs = "0.31"
 
 # ZIP-321 payment requests for upstream proposal construction
 # (`propose_transfer` consumes a `zip321::TransactionRequest`).

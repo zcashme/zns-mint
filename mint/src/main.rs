@@ -46,8 +46,7 @@ async fn main() {
         mut wallet,
         treasury_keys,
         registry_keys,
-        sapling_spend,
-        sapling_output,
+        sapling_prover,
         mut mtp,
         oracle,
         mut challenges,
@@ -197,8 +196,7 @@ async fn main() {
                 if relay(
                     &mut wallet,
                     &treasury_keys,
-                    &sapling_spend,
-                    &sapling_output,
+                    &sapling_prover,
                     &source,
                     &ua,
                     challenge.encode(&NETWORK),
@@ -883,8 +881,7 @@ async fn main() {
             if relay(
                 &mut wallet,
                 &treasury_keys,
-                &sapling_spend,
-                &sapling_output,
+                &sapling_prover,
                 &source,
                 record.ua(),
                 challenge.encode(&NETWORK),
@@ -901,8 +898,7 @@ async fn main() {
             if relay(
                 &mut wallet,
                 &treasury_keys,
-                &sapling_spend,
-                &sapling_output,
+                &sapling_prover,
                 &source,
                 &otp.ua,
                 otp.encode(&NETWORK),
@@ -1000,8 +996,7 @@ async fn main() {
                 &mut wallet,
                 &treasury_keys,
                 &registry_keys,
-                &sapling_spend,
-                &sapling_output,
+                &sapling_prover,
                 note.clone(),
                 authority_nf,
                 tip,
@@ -1059,13 +1054,7 @@ async fn main() {
         // like a sweep. One the Treasury cannot fund yet, or the node
         // refused, stays due.
         for refund in refunds.due(tip) {
-            match treasury::issue_refund(
-                &mut wallet,
-                &treasury_keys,
-                &sapling_spend,
-                &sapling_output,
-                &refund,
-            ) {
+            match treasury::issue_refund(&mut wallet, &treasury_keys, &sapling_prover, &refund) {
                 Ok(Some(tx)) => {
                     if source.submit(&tx, "refund").await {
                         refunds.paid(&refund);
@@ -1086,12 +1075,7 @@ async fn main() {
         // A new MTP day sweeps the Treasury to the vault once. While a
         // refund is queued, its money stays and the sweep waits a day.
         if today > previous_day && refunds.is_empty() {
-            match treasury::sweep_to_vault(
-                &mut wallet,
-                &treasury_keys,
-                &sapling_spend,
-                &sapling_output,
-            ) {
+            match treasury::sweep_to_vault(&mut wallet, &treasury_keys, &sapling_prover) {
                 Ok(Some(tx)) => {
                     source.submit(&tx, "vault sweep").await;
                 }

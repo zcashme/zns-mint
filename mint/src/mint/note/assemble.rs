@@ -9,7 +9,6 @@ use orchard::note::{Note, Nullifier, RandomSeedBytes};
 use orchard::tree::MerklePath;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
-use sapling::circuit::{OutputParameters, SpendParameters};
 use thiserror::Error;
 use time::OffsetDateTime;
 use zcash_client_backend::data_api::wallet::TargetHeight;
@@ -20,6 +19,7 @@ use zcash_primitives::transaction::fees::transparent::InputSize;
 use zcash_primitives::transaction::fees::zip317::{FeeError, FeeRule};
 use zcash_primitives::transaction::fees::FeeRule as _;
 use zcash_primitives::transaction::Transaction;
+use zcash_proofs::prover::LocalTxProver;
 use zcash_protocol::consensus::BlockHeight;
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
@@ -65,8 +65,7 @@ pub fn prepare(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
     registry_keys: &RegistryKeys,
-    spend_prover: &SpendParameters,
-    output_prover: &OutputParameters,
+    sapling_prover: &LocalTxProver,
     note: NameNote,
     authority_nf: Nullifier,
     tip: BlockHeight,
@@ -195,8 +194,8 @@ pub fn prepare(
             &[],
             &[treasury_keys.orchard_ask(), registry_keys.orchard_ask()],
             UnwrapErr(SysRng),
-            spend_prover,
-            output_prover,
+            sapling_prover,
+            sapling_prover,
             &fee_rule,
         )
         .map_err(PrepareError::Builder)?;

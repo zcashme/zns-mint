@@ -12,13 +12,13 @@ use std::fs;
 use std::path::PathBuf;
 
 use blake2b_simd::Params;
-use sapling::circuit::{OutputParameters, SpendParameters};
 use secrecy::ExposeSecret;
 use tokio::time::sleep;
 use zcash_client_backend::data_api::chain::ChainState;
 use zcash_client_backend::data_api::WalletRead as _;
 use zcash_keys::keys::{ReceiverRequirement, UnifiedAddressRequest};
-use zcash_proofs::{load_parameters, ZcashParameters, SAPLING_OUTPUT_NAME, SAPLING_SPEND_NAME};
+use zcash_proofs::prover::LocalTxProver;
+use zcash_proofs::{SAPLING_OUTPUT_NAME, SAPLING_SPEND_NAME};
 use zcash_protocol::consensus::{BlockHeight, Parameters as _};
 #[cfg(not(feature = "non-tee"))]
 use zns_canon::attestation;
@@ -82,9 +82,7 @@ pub struct Boot {
     /// produced: derived from the seed
     pub registry_keys: RegistryKeys,
     /// must not fail after attestation: hash-verified before the report
-    pub sapling_spend: SpendParameters,
-    /// must not fail after attestation: hash-verified before the report
-    pub sapling_output: OutputParameters,
+    pub sapling_prover: LocalTxProver,
     /// produced: backfilled before the first scan
     pub mtp: MtpTracker,
     /// must not: fail-closed at birth — the first price or no start
@@ -339,14 +337,9 @@ impl Boot {
                 let home = env::var("HOME").unwrap_or_else(|_| "/root".to_string());
                 PathBuf::from(home).join(".zcash-params")
             });
-        let ZcashParameters {
-            spend_params: sapling_spend,
-            output_params: sapling_output,
-            ..
-        } = load_parameters(
+        let sapling_prover = LocalTxProver::new(
             &params_dir.join(SAPLING_SPEND_NAME),
             &params_dir.join(SAPLING_OUTPUT_NAME),
-            None,
         );
 
         // 8. Identity. Nothing fallible is acquired after this point.
@@ -398,8 +391,7 @@ impl Boot {
             wallet,
             treasury_keys,
             registry_keys,
-            sapling_spend,
-            sapling_output,
+            sapling_prover,
             mtp,
             oracle,
             challenges,

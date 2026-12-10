@@ -14,13 +14,13 @@ use std::convert::Infallible;
 use std::str::Split;
 
 use orchard::note::{ExtractedNoteCommitment, Nullifier};
-use sapling::circuit::{OutputParameters, SpendParameters};
 use transparent::keys::TransparentKeyScope;
 use zcash_address::unified::{Address, Container as _, Encoding, Revision};
 use zcash_client_backend::scanning::full::{decrypt_block, scan_block};
 use zcash_client_backend::scanning::SpendIdentifiers;
 use zcash_primitives::block::Block;
 use zcash_primitives::transaction::TxId;
+use zcash_proofs::prover::LocalTxProver;
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::{Memo, MemoBytes};
 use zcash_protocol::value::Zatoshis;
@@ -560,27 +560,25 @@ pub fn apply_block(
 pub async fn relay(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
-    spend_prover: &SpendParameters,
-    output_prover: &OutputParameters,
+    sapling_prover: &LocalTxProver,
     source: &CanonicalBlockSource,
     to: &UnifiedAddress,
     memo: MemoBytes,
     name: &Name,
     action: Action,
 ) -> bool {
-    let transaction =
-        match treasury::challenge(wallet, treasury_keys, spend_prover, output_prover, to, memo) {
-            Ok(transaction) => transaction,
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    name = %name.as_str(),
-                    action = action.as_str(),
-                    "OTP not built"
-                );
-                return false;
-            }
-        };
+    let transaction = match treasury::challenge(wallet, treasury_keys, sapling_prover, to, memo) {
+        Ok(transaction) => transaction,
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                name = %name.as_str(),
+                action = action.as_str(),
+                "OTP not built"
+            );
+            return false;
+        }
+    };
     if source.submit(&transaction, "otp").await {
         tracing::info!(
             txid = %transaction.txid(),
