@@ -1,13 +1,18 @@
 //! The custody manifest, `keys/zns_custody_manifest.toml`: which seed the
-//! capsule beside it holds, and how keygen sealed and attested it.
+//! capsule beside it holds, how keygen sealed and attested it, and where
+//! the Registry starts.
 //!
 //! keygen writes the [`Record`] once, at the ceremony. Every boot reads its
-//! [`Custody`]. migrate carries the file's bytes to the next guest unparsed.
-//! The same file also records where the Registry starts: that is
-//! [`crate::genesis::Anchor`].
+//! [`Manifest`]. migrate carries the file's bytes to the next guest unparsed.
+
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
+use zcash_protocol::consensus::{BlockHeight, NetworkType};
+use zcash_protocol::TxId;
+use zip32::fingerprint::SeedFingerprint;
+
+use crate::network_label;
 
 /// The manifest's file name, beside the capsule.
 pub const FILE: &str = "zns_custody_manifest.toml";
@@ -15,42 +20,52 @@ pub const FILE: &str = "zns_custody_manifest.toml";
 /// The manifest's path in the guest's working directory.
 pub const PATH: &str = "keys/zns_custody_manifest.toml";
 
-/// Why a manifest's custody fields were refused.
-#[derive(Debug, Error, PartialEq, Eq)]
-pub enum CustodyError {
-    #[error("is invalid: {0}")]
-    Invalid(String),
-    #[error("has no network")]
-    NoNetwork,
-    #[error("has no seed fingerprint")]
-    NoSeedFingerprint,
+/// The fields every boot reads. The file's other fields are ignored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "Raw")]
+pub struct Manifest {
+    pub network: NetworkType,
+    pub seed_fingerprint: SeedFingerprint,
+    /// The transaction that anchored the Registry.
+    pub anchor_txid: TxId,
+    /// The height the anchor transaction was mined at.
+    pub birthday: BlockHeight,
 }
 
-/// The custody fields every boot checks: the build's network and the seed
-/// the capsule must hold.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Custody {
-    pub network: String,
-    pub seed_fingerprint: String,
+/// The same fields as the file writes them.
+#[derive(Deserialize)]
+struct Raw {
+    network: String,
+    seed_fingerprint: String,
+    anchor_txid: String,
+    birthday: u32,
 }
 
-impl Custody {
-    /// Reads the custody fields out of a manifest's text. Other fields are
-    /// ignored.
-    pub fn read(text: &str) -> Result<Self, CustodyError> {
-        #[derive(Deserialize)]
-        struct Raw {
-            network: Option<String>,
-            seed_fingerprint: Option<String>,
-        }
-        let raw: Raw =
-            toml::from_str(text).map_err(|error| CustodyError::Invalid(error.to_string()))?;
+impl TryFrom<Raw> for Manifest {
+    type Error = String;
+
+    fn try_from(raw: Raw) -> Result<Self, Self::Error> {
+        let network = [NetworkType::Main, NetworkType::Test, NetworkType::Regtest]
+            .into_iter()
+            .find(|network| network_label(*network) == raw.network)
+            .ok_or_else(|| format!("no known network {:?}", raw.network))?;
         Ok(Self {
-            network: raw.network.ok_or(CustodyError::NoNetwork)?,
-            seed_fingerprint: raw
-                .seed_fingerprint
-                .ok_or(CustodyError::NoSeedFingerprint)?,
+            network,
+            seed_fingerprint: SeedFingerprint::from_str(raw.seed_fingerprint.trim())
+                .map_err(|_| "invalid seed fingerprint")?,
+            // Display order, as the file writes it; `from_hex` reverses it.
+            anchor_txid: TxId::from_hex(raw.anchor_txid.trim())
+                .ok_or("anchor txid is not 64 hex digits")?,
+            birthday: BlockHeight::from_u32(raw.birthday),
         })
+    }
+}
+
+impl FromStr for Manifest {
+    type Err = toml::de::Error;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        toml::from_str(text)
     }
 }
 

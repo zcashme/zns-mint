@@ -1,5 +1,21 @@
 # Changelog
 
+## The custody manifest is one type (#712)
+
+2026-12-10
+
+`custody::Manifest` holds the four fields boot reads from
+`zns_custody_manifest.toml`, as `NetworkType`, `SeedFingerprint`, `TxId`
+and `BlockHeight`. It parses the file once, and a bad field refuses boot
+with its reason. `Custody`, `Anchor` and their error enums are gone, and
+`GenesisRecord::new` takes the manifest. Boot no longer converts a field
+itself. A malformed seed fingerprint now refuses boot when the manifest is
+read, before the capsule is opened. Boot compares the manifest's
+fingerprint with the capsule's once; the later check of the unsealed seed
+is gone, since unsealing already checks the seed against the capsule. No
+signed byte changes, and the genesis vectors now parse their manifest the
+way boot does.
+
 ## A tip pass no longer waits on HTTPS (#704)
 
 2026-12-09

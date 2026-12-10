@@ -5,11 +5,10 @@
 //! transaction has a confirmed birthday.
 //! Ceremony orchestration stays in `zns-keygen`; this is the canonical record.
 
-use serde::Deserialize;
-use thiserror::Error;
 use zcash_protocol::consensus::NetworkType;
 
 use crate::attestation::REPORT_DATA_LEN;
+use crate::custody::Manifest;
 
 /// Domain separation for [`genesis_report_data`].
 pub const GENESIS_DOMAIN: &[u8] = b"ZNS_GENESIS_V1";
@@ -62,21 +61,19 @@ pub struct GenesisRecord {
 }
 
 impl GenesisRecord {
-    /// The record of a finished ceremony. The anchor txid stays in display
-    /// order, as the custody manifest and the published document write it.
-    pub fn new(
-        network: NetworkId,
-        seed_fingerprint: [u8; 32],
-        capsule_hash: [u8; 32],
-        anchor: &Anchor,
-    ) -> Self {
+    /// The record of a finished ceremony. It keeps the anchor txid in
+    /// display order, as the custody manifest and the published document
+    /// write it.
+    pub fn new(network: NetworkId, manifest: &Manifest, capsule_hash: [u8; 32]) -> Self {
+        let mut anchor_txid = *manifest.anchor_txid.as_ref();
+        anchor_txid.reverse();
         Self {
             version: 1,
             network,
-            seed_fingerprint,
+            seed_fingerprint: manifest.seed_fingerprint.to_bytes(),
             capsule_hash,
-            anchor_txid: anchor.txid,
-            birthday: anchor.birthday,
+            anchor_txid,
+            birthday: u32::from(manifest.birthday),
         }
     }
 }
@@ -128,53 +125,4 @@ fn write_bytes(out: &mut [u8], offset: &mut usize, bytes: &[u8]) {
     let end = *offset + bytes.len();
     out[*offset..end].copy_from_slice(bytes);
     *offset = end;
-}
-
-/// Why a manifest's anchor fields were refused.
-#[derive(Debug, Error, PartialEq, Eq)]
-pub enum AnchorError {
-    #[error("is invalid: {0}")]
-    Invalid(String),
-    #[error("has no anchor txid")]
-    NoAnchorTxid,
-    #[error("txid is not hex")]
-    TxidNotHex,
-    #[error("txid is not 32 bytes")]
-    TxidLength,
-    #[error("has no birthday")]
-    NoBirthday,
-}
-
-/// Where the Registry starts, as the custody manifest records it: the
-/// anchor transaction and the height it was mined at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Anchor {
-    /// Display order, as the file writes it: `Transaction::txid`'s
-    /// `Display`.
-    pub txid: [u8; 32],
-    pub birthday: u32,
-}
-
-impl Anchor {
-    /// Reads `anchor_txid` and `birthday` out of a manifest's text. Other
-    /// fields are ignored.
-    pub fn read(text: &str) -> Result<Self, AnchorError> {
-        #[derive(Deserialize)]
-        struct Raw {
-            anchor_txid: Option<String>,
-            birthday: Option<u32>,
-        }
-        let raw: Raw =
-            toml::from_str(text).map_err(|error| AnchorError::Invalid(error.to_string()))?;
-        let txid = raw
-            .anchor_txid
-            .filter(|txid| !txid.trim().is_empty())
-            .ok_or(AnchorError::NoAnchorTxid)?;
-        let birthday = raw.birthday.ok_or(AnchorError::NoBirthday)?;
-        let txid = hex::decode(txid.trim())
-            .map_err(|_| AnchorError::TxidNotHex)?
-            .try_into()
-            .map_err(|_| AnchorError::TxidLength)?;
-        Ok(Self { txid, birthday })
-    }
 }

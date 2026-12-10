@@ -4624,6 +4624,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "zcash_proofs"
+version = "0.31.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2ec0c92cb3bca94f8d875260b09eaad8f97eb8ebe7b5ca099ad0ae10eb19d84"
+dependencies = [
+ "bellman",
+ "blake2b_simd",
+ "bls12_381",
+ "document-features",
+ "groth16",
+ "group 0.14.0",
+ "jubjub",
+ "rand_core 0.10.1",
+ "redjubjub",
+ "sapling-crypto",
+ "tracing",
+ "zcash_primitives",
+]
+
+[[package]]
 name = "zcash_protocol"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4917,6 +4937,7 @@ dependencies = [
  "zcash_keys",
  "zcash_note_encryption",
  "zcash_primitives",
+ "zcash_proofs",
  "zcash_protocol",
  "zcash_transparent",
  "zebra-indexer-proto",
