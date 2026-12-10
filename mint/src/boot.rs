@@ -3,11 +3,11 @@
 mod ceremony;
 mod https;
 mod key;
-mod params;
 
 pub use https::HttpsClient;
 pub use key::{RegistryKeys, TreasuryKeys};
 
+use std::env;
 use std::fs;
 #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
 use std::fs::OpenOptions;
@@ -17,6 +17,7 @@ use std::io::{ErrorKind, Read};
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
 use std::path::Path;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use blake2b_simd::Params;
@@ -28,6 +29,7 @@ use tokio::time::sleep;
 use zcash_client_backend::data_api::chain::ChainState;
 use zcash_client_backend::data_api::WalletRead as _;
 use zcash_keys::keys::{ReceiverRequirement, UnifiedAddressRequest};
+use zcash_proofs::{load_parameters, ZcashParameters, SAPLING_OUTPUT_NAME, SAPLING_SPEND_NAME};
 use zcash_protocol::consensus::{BlockHeight, Parameters as _};
 use zip32::fingerprint::SeedFingerprint;
 #[cfg(not(feature = "non-tee"))]
@@ -46,7 +48,6 @@ use zns_canon::{custody, identity};
 #[cfg(not(feature = "non-tee"))]
 use ceremony::write_genesis_statement;
 use ceremony::{load_manifest, require_anchor_on_chain, require_established_ceremony};
-use params::{load_sapling_output_params, load_sapling_spend_params};
 
 use crate::mint::mtp::MtpTracker;
 use crate::mint::note::NameNoteQueue;
@@ -401,8 +402,22 @@ impl Boot {
         // 7. Sapling proving parameters. Loading and hash verification happen
         // before attestation: a mint that produces a report can also prove
         // every transaction shape it is responsible for broadcasting.
-        let sapling_spend = load_sapling_spend_params();
-        let sapling_output = load_sapling_output_params();
+        // `zcash_proofs` refuses a file of the wrong size or BLAKE2b-512 hash.
+        let params_dir = env::var("ZCASH_PARAMS_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| {
+                let home = env::var("HOME").unwrap_or_else(|_| "/root".to_string());
+                PathBuf::from(home).join(".zcash-params")
+            });
+        let ZcashParameters {
+            spend_params: sapling_spend,
+            output_params: sapling_output,
+            ..
+        } = load_parameters(
+            &params_dir.join(SAPLING_SPEND_NAME),
+            &params_dir.join(SAPLING_OUTPUT_NAME),
+            None,
+        );
 
         // 8. Identity. Nothing fallible is acquired after this point.
         //
