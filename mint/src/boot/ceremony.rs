@@ -2,8 +2,7 @@
 //! chain, and the genesis statement that attests it.
 use std::fs;
 
-use zcash_primitives::block::Block;
-use zcash_protocol::consensus::{BlockHeight, Parameters as _};
+use zcash_protocol::consensus::Parameters as _;
 use zns_canon::custody::{self, Manifest};
 #[cfg(not(feature = "non-tee"))]
 use zns_canon::genesis::{self, GenesisRecord, NetworkId};
@@ -11,7 +10,7 @@ use zns_canon::genesis::{self, GenesisRecord, NetworkId};
 use zns_canon::sealing::get_attestation;
 
 use crate::registry::Registry;
-use crate::zcash;
+use crate::zcash::CanonicalBlockSource;
 use crate::NETWORK;
 
 /// The ceremony's anchors were adopted. The live set may sit below
@@ -75,16 +74,13 @@ pub(super) fn load_manifest() -> Manifest {
 /// The anchor, verified against the chain: the stored txid must be
 /// mined at the manifest birthday. A fabricated (birthday, txid) pair
 /// refuses boot here.
-pub(super) async fn require_anchor_on_chain(
-    fetch_block: impl AsyncFnOnce(BlockHeight) -> Result<Block, zcash::TransportError>,
-    manifest: &Manifest,
-) {
+pub(super) async fn require_anchor_on_chain(source: &CanonicalBlockSource, manifest: &Manifest) {
     let Manifest {
         anchor_txid,
         birthday,
         ..
     } = *manifest;
-    let block = fetch_block(birthday).await.unwrap_or_else(|error| {
+    let block = source.get_block(birthday).await.unwrap_or_else(|error| {
         panic!("FATAL: cannot fetch block at the manifest birthday {birthday}: {error}")
     });
     assert!(
