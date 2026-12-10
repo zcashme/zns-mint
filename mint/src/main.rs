@@ -44,8 +44,7 @@ async fn main() {
         chain,
         source,
         mut wallet,
-        treasury_keys,
-        registry_keys,
+        keys,
         sapling_prover,
         mut mtp,
         oracle,
@@ -165,7 +164,7 @@ async fn main() {
                 let candidate = note::decrypt_treasury_transaction(
                     &tx,
                     tip,
-                    &treasury_keys,
+                    &keys.treasury,
                 )
                 .into_iter()
                 .filter_map(|(paid, memo)| match MintInbound::decode(&NETWORK, &memo) {
@@ -195,7 +194,7 @@ async fn main() {
                 let challenge = challenges.open(request, txid, ua.clone(), mtp_now);
                 if relay(
                     &mut wallet,
-                    &treasury_keys,
+                    &keys.treasury,
                     &sapling_prover,
                     &source,
                     &ua,
@@ -353,8 +352,7 @@ async fn main() {
             // `block_mtp` is the block's own clock: a challenge expired
             // by it completes nothing in it, and the law reads it.
             let (arrivals, block_mtp) = mint::apply_block(
-                &registry_keys,
-                &treasury_keys,
+                &keys,
                 block,
                 next_height,
                 &mut wallet,
@@ -880,7 +878,7 @@ async fn main() {
             };
             if relay(
                 &mut wallet,
-                &treasury_keys,
+                &keys.treasury,
                 &sapling_prover,
                 &source,
                 record.ua(),
@@ -897,7 +895,7 @@ async fn main() {
         for otp in market.unrelayed() {
             if relay(
                 &mut wallet,
-                &treasury_keys,
+                &keys.treasury,
                 &sapling_prover,
                 &source,
                 &otp.ua,
@@ -994,8 +992,7 @@ async fn main() {
             };
             let (transaction, fee) = match assemble::prepare(
                 &mut wallet,
-                &treasury_keys,
-                &registry_keys,
+                &keys,
                 &sapling_prover,
                 note.clone(),
                 authority_nf,
@@ -1054,7 +1051,7 @@ async fn main() {
         // like a sweep. One the Treasury cannot fund yet, or the node
         // refused, stays due.
         for refund in refunds.due(tip) {
-            match treasury::issue_refund(&mut wallet, &treasury_keys, &sapling_prover, &refund) {
+            match treasury::issue_refund(&mut wallet, &keys.treasury, &sapling_prover, &refund) {
                 Ok(Some(tx)) => {
                     if source.submit(&tx, "refund").await {
                         refunds.paid(&refund);
@@ -1075,7 +1072,7 @@ async fn main() {
         // A new MTP day sweeps the Treasury to the vault once. While a
         // refund is queued, its money stays and the sweep waits a day.
         if today > previous_day && refunds.is_empty() {
-            match treasury::sweep_to_vault(&mut wallet, &treasury_keys, &sapling_prover) {
+            match treasury::sweep_to_vault(&mut wallet, &keys.treasury, &sapling_prover) {
                 Ok(Some(tx)) => {
                     source.submit(&tx, "vault sweep").await;
                 }

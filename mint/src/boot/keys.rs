@@ -43,14 +43,12 @@ pub struct AccountKeys<A: MintAccount> {
     marker: PhantomData<fn() -> A>,
 }
 
-/// The Treasury's keys.
 pub type TreasuryKeys = AccountKeys<Treasury>;
-/// The Registry's keys.
 pub type RegistryKeys = AccountKeys<Registry>;
 
 impl<A: MintAccount> AccountKeys<A> {
     /// Derives the account's keys from the sealed seed; panics only on a cryptographically broken seed.
-    pub(super) fn derive(seed: &Secret<[u8; 32]>) -> Self {
+    fn derive(seed: &Secret<[u8; 32]>) -> Self {
         let usk = UnifiedSpendingKey::from_seed(&NETWORK, seed.expose_secret(), A::ACCOUNT_ID)
             .expect("FATAL: key derivation");
         Self {
@@ -76,9 +74,23 @@ impl<A: MintAccount> AccountKeys<A> {
 }
 
 impl AccountKeys<Treasury> {
-    /// Copies the Treasury spending capability into the upstream wallet
-    /// wrapper for one payment construction call.
+    /// Copies the Treasury USK into upstream's `SpendingKeys` for one payment.
     pub(crate) fn spending_keys(&self) -> SpendingKeys {
         SpendingKeys::new(self.spending.clone())
+    }
+}
+
+/// The keys of both mint accounts, derived together from one seed.
+pub struct MintKeys {
+    pub treasury: TreasuryKeys,
+    pub registry: RegistryKeys,
+}
+
+impl MintKeys {
+    pub(super) fn derive(seed: &Secret<[u8; 32]>) -> Self {
+        Self {
+            treasury: TreasuryKeys::derive(seed),
+            registry: RegistryKeys::derive(seed),
+        }
     }
 }

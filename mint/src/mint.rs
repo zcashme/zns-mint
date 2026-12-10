@@ -31,7 +31,7 @@ use crate::registry::protection::AccessCode;
 use crate::treasury;
 use crate::wallet::{Wallet, WalletError};
 use crate::zcash::CanonicalBlockSource;
-use crate::{registry, Network, RegistryKeys, TreasuryKeys, NETWORK};
+use crate::{registry, MintKeys, Network, TreasuryKeys, NETWORK};
 
 pub const TREASURY_ACCOUNT: AccountId = AccountId::const_from_u32(0);
 pub const REGISTRY_ACCOUNT: AccountId = AccountId::const_from_u32(1);
@@ -407,10 +407,8 @@ impl Name {
 /// Returns Treasury arrivals, which the caller routes, and the block's
 /// MTP, the time the law judged it at.
 /// Never fetches, never broadcasts.
-#[allow(clippy::too_many_arguments)]
 pub fn apply_block(
-    registry_keys: &RegistryKeys,
-    treasury_keys: &TreasuryKeys,
+    keys: &MintKeys,
     block: Block,
     height: BlockHeight,
     wallet: &mut Wallet<Network>,
@@ -432,8 +430,8 @@ pub fn apply_block(
     let block_mtp = mtp
         .admit(height, block.header().time)
         .unwrap_or_else(|reason| panic!("FATAL: {reason} at height {}", u32::from(height)));
-    let candidates = decrypt_name_notes(&block, registry_keys);
-    let treasury_memos = note::decrypt_treasury_memos(&block, height, treasury_keys);
+    let candidates = decrypt_name_notes(&block, &keys.registry);
+    let treasury_memos = note::decrypt_treasury_memos(&block, height, &keys.treasury);
 
     let (header, batches) = decrypt_block(&NETWORK, block, wallet.scanning_keys());
     let spend_identifiers = SpendIdentifiers::unspent(wallet)

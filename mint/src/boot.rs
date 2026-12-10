@@ -2,10 +2,10 @@
 //! cannot acquire for itself, then hand them over as one contract.
 mod ceremony;
 mod https;
-mod key;
+mod keys;
 
 pub use https::HttpsClient;
-pub use key::{RegistryKeys, TreasuryKeys};
+pub use keys::{MintKeys, RegistryKeys, TreasuryKeys};
 
 use std::env;
 use std::fs;
@@ -78,9 +78,7 @@ pub struct Boot {
     /// produced: trees seeded from the verified origin
     pub wallet: Wallet<Network>,
     /// produced: derived from the seed — the seed dies before this exists
-    pub treasury_keys: TreasuryKeys,
-    /// produced: derived from the seed
-    pub registry_keys: RegistryKeys,
+    pub keys: MintKeys,
     /// must not fail after attestation: hash-verified before the report
     pub sapling_prover: LocalTxProver,
     /// produced: backfilled before the first scan
@@ -137,12 +135,9 @@ impl Boot {
         // writes it in deployment, the fixture on regtest.
         let manifest = load_manifest();
 
-        // 2. Seed intake + verification: read capsule, require the keygen
-        //    report for this file, unseal, then
-        //    derive keys. The seed lives only inside this block — Secret's
-        //    Drop wipes it. The access-code key derives from the seed: an
-        //    X25519 scalar agreed with the issuer's public key.
-        let (treasury_keys, registry_keys, ceremony_capsule_hash, access_code_key) = {
+        // 2. Seed: read the capsule, check keygen's report, unseal, derive.
+        //    The seed lives only in this block; Secret's Drop wipes it.
+        let (keys, ceremony_capsule_hash, access_code_key) = {
             tracing::info!("boot: reading seed capsule from keys/zns_seed.capsule");
             let blob = read_capsule_file("keys/zns_seed.capsule").expect(
                 "FATAL: failed to read keys/zns_seed.capsule. The mint cannot boot without the sealed seed.",
@@ -171,12 +166,7 @@ impl Boot {
                 .expect("FATAL: failed to unseal seed. Capsule tampering, wrong TEE, or wrong capsule for this instance.");
             let access_code_key = AccessCodeDerivationKey::from_seed(seed.expose_secret());
             let sealed_hash = capsule_hash(&blob);
-            (
-                TreasuryKeys::derive(&seed),
-                RegistryKeys::derive(&seed),
-                sealed_hash,
-                access_code_key,
-            )
+            (MintKeys::derive(&seed), sealed_hash, access_code_key)
         };
         tracing::info!("boot: keys derived (treasury=acct0, registry=acct1); seed wiped");
 
@@ -198,8 +188,8 @@ impl Boot {
         let checkpoint_height = origin.block_height();
         let mut wallet = Wallet::new(
             [
-                (TREASURY_ACCOUNT, treasury_keys.fvk()),
-                (REGISTRY_ACCOUNT, registry_keys.fvk()),
+                (TREASURY_ACCOUNT, keys.treasury.fvk()),
+                (REGISTRY_ACCOUNT, keys.registry.fvk()),
             ],
             &origin,
             NETWORK,
@@ -255,8 +245,7 @@ impl Boot {
                 .expect("FATAL: block unavailable during boot sync");
 
             mint::apply_block(
-                &registry_keys,
-                &treasury_keys,
+                &keys,
                 block,
                 next_height,
                 &mut wallet,
@@ -346,7 +335,7 @@ impl Boot {
         //
         // Regtest selects non-tee, so its identity document declares
         // development mode and contains no attestation report.
-        let (treasury_address, registry_ufvk) = mint_identity(&treasury_keys, &registry_keys);
+        let (treasury_address, registry_ufvk) = mint_identity(&keys);
         #[cfg(not(feature = "non-tee"))]
         let (report, guest) = {
             let report_data = identity::report_data(&treasury_address, &registry_ufvk);
@@ -389,8 +378,7 @@ impl Boot {
             chain: chain_client,
             source,
             wallet,
-            treasury_keys,
-            registry_keys,
+            keys,
             sapling_prover,
             mtp,
             oracle,
@@ -480,14 +468,15 @@ pub const TREASURY_ADDRESS_REQUEST: UnifiedAddressRequest = UnifiedAddressReques
 
 /// The mint's public identity: the Treasury's shielded default address and
 /// the Registry's UFVK, in exactly the encoded form the attestation binds.
-fn mint_identity(treasury_keys: &TreasuryKeys, registry_keys: &RegistryKeys) -> (String, String) {
-    let (treasury_addr, _) = treasury_keys
+fn mint_identity(keys: &MintKeys) -> (String, String) {
+    let (treasury_addr, _) = keys
+        .treasury
         .fvk()
         .default_address(TREASURY_ADDRESS_REQUEST)
         .expect("FATAL: Treasury FVK missing default address");
     (
         treasury_addr.encode(&NETWORK),
-        registry_keys
+        keys.registry
             .fvk()
             .encode(&NETWORK)
             .expect("FATAL: Registry UFVK encoding failed"),

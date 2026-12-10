@@ -27,7 +27,7 @@ use zcash_protocol::value::Zatoshis;
 use super::NameNote;
 use crate::mint::{REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 use crate::wallet::{TreeError, Wallet};
-use crate::{treasury, Network, RegistryKeys, TreasuryKeys, NETWORK};
+use crate::{treasury, MintKeys, Network, NETWORK};
 
 /// Why a Name Note transaction was not built. The caller retries next tip.
 /// Only [`PrepareError::FeeUnfunded`] means the Treasury could not cover
@@ -60,11 +60,9 @@ pub enum PrepareError {
 /// Builds a Name Note transaction and its fee without recording a send.
 /// `authority_nf` is the claim anchor or the predecessor; Treasury fee
 /// notes cover the fee at the Treasury's fixed fee rule.
-#[allow(clippy::too_many_arguments)]
 pub fn prepare(
     wallet: &mut Wallet<Network>,
-    treasury_keys: &TreasuryKeys,
-    registry_keys: &RegistryKeys,
+    keys: &MintKeys,
     sapling_prover: &LocalTxProver,
     note: NameNote,
     authority_nf: Nullifier,
@@ -121,8 +119,8 @@ pub fn prepare(
     let authority_note = *authority.note();
     let authority_path = witness_at(wallet, &authority, tip)?;
 
-    let registry_fvk = registry_keys.orchard_fvk();
-    let treasury_fvk = treasury_keys.orchard_fvk();
+    let registry_fvk = keys.registry.orchard_fvk();
+    let treasury_fvk = keys.treasury.orchard_fvk();
 
     let mut builder = Builder::new(
         NETWORK,
@@ -192,7 +190,7 @@ pub fn prepare(
         .build(
             &Default::default(),
             &[],
-            &[treasury_keys.orchard_ask(), registry_keys.orchard_ask()],
+            &[keys.treasury.orchard_ask(), keys.registry.orchard_ask()],
             UnwrapErr(SysRng),
             sapling_prover,
             sapling_prover,

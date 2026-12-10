@@ -56,7 +56,7 @@ pub const NETWORK: Network = LocalNetwork {
 };
 
 pub mod boot;
-pub use boot::{RegistryKeys, TreasuryKeys};
+pub use boot::{MintKeys, RegistryKeys, TreasuryKeys};
 pub mod metrics;
 pub mod mint;
 pub mod registry;
