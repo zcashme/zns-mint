@@ -46,7 +46,7 @@ use crate::treasury::pricing::{self, Oracle};
 use crate::treasury::{Market, OtpQueue, RefundQueue, RequestQueue};
 use crate::wallet::{Wallet, CONFIRMATIONS};
 use crate::zcash::{self, CanonicalBlockSource, ChainClient};
-use crate::{mint, Network, NETWORK};
+use crate::{metrics, mint, Network, NETWORK};
 
 /// `non-tee` builds use the public test key, even on an SNP guest.
 /// Hardware builds require the guest sealing key.
@@ -59,12 +59,6 @@ fn sealing_key() -> Result<SealingKey, TeeError> {
     {
         derive_sealing_key()
     }
-}
-
-/// Public launch facts extracted from the verified identity attestation.
-pub struct GuestInfo {
-    pub measurement: String,
-    pub guest_policy: String,
 }
 
 /// The boot product: constructed only after every boot check succeeds.
@@ -103,14 +97,12 @@ pub struct Boot {
     pub refunds: RefundQueue,
     /// initialized: open buys
     pub market: Market,
-    /// The exact encoded identity written to the boot identity document.
-    pub treasury_address: String,
-    pub registry_ufvk: String,
-    /// Verified capsule fingerprint and hash, retained after the seed is wiped.
-    pub seed_fingerprint: String,
-    pub capsule_hash: String,
+    /// for the identity gauge: the attested Treasury address and Registry view key
+    pub identity: metrics::Identity,
+    /// for the ceremony gauge: kept after the seed is wiped
+    pub ceremony: metrics::Ceremony,
     #[cfg(not(feature = "non-tee"))]
-    pub guest: GuestInfo,
+    pub guest: metrics::Guest,
 }
 
 /// The boot identity document: written once, at attestation time.
@@ -343,7 +335,7 @@ impl Boot {
                 .expect("FATAL: failed to obtain TEE attestation report");
             let parsed = attestation::stored(report.as_bytes().to_vec(), &report_data)
                 .expect("FATAL: failed to verify TEE identity attestation report");
-            let guest = GuestInfo {
+            let guest = metrics::Guest {
                 measurement: hex::encode(parsed.measurement),
                 guest_policy: format!("0x{:x}", parsed.guest_policy),
             };
@@ -391,10 +383,14 @@ impl Boot {
             requests,
             refunds,
             market,
-            treasury_address,
-            registry_ufvk,
-            seed_fingerprint: hex::encode(manifest.seed_fingerprint.to_bytes()),
-            capsule_hash: hex::encode(ceremony_capsule_hash),
+            identity: metrics::Identity {
+                treasury_address,
+                registry_ufvk,
+            },
+            ceremony: metrics::Ceremony {
+                seed_fingerprint: hex::encode(manifest.seed_fingerprint.to_bytes()),
+                capsule_hash: hex::encode(ceremony_capsule_hash),
+            },
             #[cfg(not(feature = "non-tee"))]
             guest,
         }
