@@ -177,7 +177,7 @@ impl Boot {
 
         // 4. The anchor, verified against the chain before anything
         //    downstream trusts the ceremony file.
-        require_anchor_on_chain(|height| source.get_block(height), &manifest).await;
+        require_anchor_on_chain(&source, &manifest).await;
 
         // The genesis attestation, written after the seed is wiped;
         // `non-tee` builds have no device.
@@ -186,10 +186,7 @@ impl Boot {
 
         // 5. Born complete: fetch the origin checkpoint and build the wallet
         // from its frontiers.
-        let origin = origin_checkpoint(manifest.birthday, async |height| {
-            source.chain_state_at(height).await
-        })
-        .await;
+        let origin = origin_checkpoint(&source, manifest.birthday).await;
         let checkpoint_height = origin.block_height();
         let mut wallet = Wallet::new(
             [
@@ -431,13 +428,11 @@ async fn connect_zebra() -> (ChainClient, CanonicalBlockSource) {
 ///
 /// Zebra is part of the same measured TEE image; its identity is guaranteed
 /// by the SEV-SNP attestation, not by runtime RPC checks.
-async fn origin_checkpoint(
-    birthday: BlockHeight,
-    treestate: impl AsyncFnOnce(BlockHeight) -> Result<ChainState, zcash::TransportError>,
-) -> ChainState {
+async fn origin_checkpoint(source: &CanonicalBlockSource, birthday: BlockHeight) -> ChainState {
     let checkpoint_height = birthday - 1;
 
-    let chain_state = treestate(checkpoint_height)
+    let chain_state = source
+        .chain_state_at(checkpoint_height)
         .await
         .expect("FATAL: wallet origin treestate unavailable from Zebra");
 
