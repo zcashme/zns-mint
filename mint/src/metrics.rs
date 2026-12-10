@@ -175,39 +175,57 @@ fn page(handle: &PrometheusHandle) -> String {
 /// The Registry viewing key is public by design: the registry account is
 /// name-notes-only and never spends, so the key discloses nothing beyond
 /// the public registry log — resolvers run on it.
-pub fn identity(treasury_address: &str, registry_ufvk: &str) {
+pub fn identity(identity: &Identity) {
     metrics::gauge!(
         "zns_mint_identity_info",
-        "treasury_address" => treasury_address.to_owned(),
-        "registry_ufvk" => registry_ufvk.to_owned(),
+        "treasury_address" => identity.treasury_address.clone(),
+        "registry_ufvk" => identity.registry_ufvk.clone(),
     )
     .set(1);
+}
+
+/// The labels of `zns_mint_identity_info`.
+pub struct Identity {
+    pub treasury_address: String,
+    pub registry_ufvk: String,
 }
 
 /// The verified fingerprint and hash of the capsule loaded at this boot.
 /// Set once at boot; these supply the upgrade manifest's seed fingerprint
 /// and source capsule hash. Re-sealing preserves the fingerprint but changes
 /// the capsule hash.
-pub fn ceremony(seed_fingerprint: &str, capsule_hash: &str) {
+pub fn ceremony(ceremony: &Ceremony) {
     metrics::gauge!(
         "zns_mint_ceremony_info",
-        "seed_fingerprint" => seed_fingerprint.to_owned(),
-        "capsule_hash" => capsule_hash.to_owned(),
+        "seed_fingerprint" => ceremony.seed_fingerprint.clone(),
+        "capsule_hash" => ceremony.capsule_hash.clone(),
     )
     .set(1);
+}
+
+/// The labels of `zns_mint_ceremony_info`.
+pub struct Ceremony {
+    pub seed_fingerprint: String,
+    pub capsule_hash: String,
 }
 
 /// Hardware-attested launch facts, quoted from the mint's own PSP report.
 /// Set once at boot; TEE builds only — non-TEE builds have no report, and
 /// the gauge's absence is the dev-mode signal. A verifier compares the
 /// measurement against the upgrade manifest's `to_measurement`.
-pub fn guest(measurement: &str, guest_policy: &str) {
+pub fn guest(guest: &Guest) {
     metrics::gauge!(
         "zns_mint_guest_info",
-        "measurement" => measurement.to_owned(),
-        "guest_policy" => guest_policy.to_owned(),
+        "measurement" => guest.measurement.clone(),
+        "guest_policy" => guest.guest_policy.clone(),
     )
     .set(1);
+}
+
+/// The labels of `zns_mint_guest_info`.
+pub struct Guest {
+    pub measurement: String,
+    pub guest_policy: String,
 }
 
 /// Counts relayed challenges that expired with their request never

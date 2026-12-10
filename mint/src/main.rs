@@ -57,19 +57,17 @@ async fn main() {
         mut requests,
         mut refunds,
         mut market,
-        treasury_address,
-        registry_ufvk,
-        seed_fingerprint,
-        capsule_hash,
+        identity,
+        ceremony,
         #[cfg(not(feature = "non-tee"))]
         guest,
     } = Boot::start().await;
 
     metrics::install();
-    metrics::identity(&treasury_address, &registry_ufvk);
-    metrics::ceremony(&seed_fingerprint, &capsule_hash);
+    metrics::identity(&identity);
+    metrics::ceremony(&ceremony);
     #[cfg(not(feature = "non-tee"))]
-    metrics::guest(&guest.measurement, &guest.guest_policy);
+    metrics::guest(&guest);
     tracing::info!(
         height = u32::from(wallet.tip().block_height()),
         hash = %wallet.tip().block_hash(),
