@@ -29,16 +29,6 @@ pub(super) fn require_established_ceremony(registry: &Registry) {
     );
 }
 
-pub(super) fn require_ceremony_network(custody: &custody::Custody) {
-    assert_eq!(
-        custody.network,
-        network_label(),
-        "FATAL: {} network does not match {} build",
-        custody::PATH,
-        network_label()
-    );
-}
-
 /// Genesis facts and the hex-encoded SNP report, one file. `keys/` is
 /// read-only in production, so this stays in the working directory.
 #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
@@ -73,10 +63,10 @@ pub(super) fn write_genesis_statement(
     );
 }
 
-/// Reads `keys/zns_custody_manifest.toml`. Missing, malformed, or a non-hex
-/// txid refuses boot: the manifest is the only record of which transaction
-/// anchored the mint, and a missing file must not silently skip the
-/// anchor check.
+/// Reads `keys/zns_custody_manifest.toml`. Missing, malformed, a non-hex
+/// txid, or another network's manifest refuses boot: the manifest is the
+/// only record of which transaction anchored the mint, and a missing file
+/// must not silently skip the anchor check.
 pub(super) fn load_manifest() -> (custody::Custody, Anchor) {
     let text = fs::read_to_string(custody::PATH)
         .unwrap_or_else(|error| panic!("FATAL: cannot read {}: {error}", custody::PATH));
@@ -84,12 +74,19 @@ pub(super) fn load_manifest() -> (custody::Custody, Anchor) {
         Anchor::read(&text).unwrap_or_else(|error| panic!("FATAL: {} {error}", custody::PATH));
     let custody = custody::Custody::read(&text)
         .unwrap_or_else(|error| panic!("FATAL: {} {error}", custody::PATH));
+    assert_eq!(
+        custody.network,
+        network_label(),
+        "FATAL: {} network does not match {} build",
+        custody::PATH,
+        network_label()
+    );
     (custody, anchor)
 }
 
 /// Internal order, for `tx.txid()` equality in the chain check. The file
 /// holds display order: `from_hex` inverts it, `from_bytes` would not.
-pub(super) fn anchor_txid(anchor: &Anchor) -> TxId {
+fn anchor_txid(anchor: &Anchor) -> TxId {
     TxId::from_hex(&hex::encode(anchor.txid)).expect("32 bytes are a txid")
 }
 
@@ -98,9 +95,10 @@ pub(super) fn anchor_txid(anchor: &Anchor) -> TxId {
 /// refuses boot here.
 pub(super) async fn require_anchor_on_chain(
     fetch_block: impl AsyncFnOnce(BlockHeight) -> Result<Block, zcash::TransportError>,
-    birthday: BlockHeight,
-    anchor: TxId,
+    anchor: &Anchor,
 ) {
+    let birthday = BlockHeight::from_u32(anchor.birthday);
+    let anchor = anchor_txid(anchor);
     let block = fetch_block(birthday).await.unwrap_or_else(|error| {
         panic!("FATAL: cannot fetch block at the manifest birthday {birthday}: {error}")
     });

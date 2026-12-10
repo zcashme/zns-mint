@@ -45,10 +45,7 @@ use zns_canon::{custody, identity};
 
 #[cfg(not(feature = "non-tee"))]
 use ceremony::write_genesis_statement;
-use ceremony::{
-    anchor_txid, load_manifest, require_anchor_on_chain, require_ceremony_network,
-    require_established_ceremony,
-};
+use ceremony::{load_manifest, require_anchor_on_chain, require_established_ceremony};
 use params::{load_sapling_output_params, load_sapling_spend_params};
 
 use crate::mint::mtp::MtpTracker;
@@ -206,7 +203,6 @@ impl Boot {
         // Ceremony facts — the custody manifest, every network: keygen
         // writes it in deployment, the fixture on regtest.
         let (custody, ceremony) = load_manifest();
-        require_ceremony_network(&custody);
         let mint_birthday = BlockHeight::from_u32(ceremony.birthday);
 
         // 2. Seed intake + verification: read capsule, require the keygen
@@ -257,12 +253,7 @@ impl Boot {
 
         // 2b. The anchor, verified against the chain before anything
         //     downstream trusts the ceremony file.
-        require_anchor_on_chain(
-            |height| source.get_block(height),
-            mint_birthday,
-            anchor_txid(&ceremony),
-        )
-        .await;
+        require_anchor_on_chain(|height| source.get_block(height), &ceremony).await;
 
         // The genesis attestation, written after the seed is wiped;
         // `non-tee` builds have no device.
