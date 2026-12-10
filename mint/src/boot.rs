@@ -414,48 +414,37 @@ impl Boot {
         // development mode and contains no attestation report.
         let (treasury_address, registry_ufvk) = mint_identity(&treasury_keys, &registry_keys);
         #[cfg(not(feature = "non-tee"))]
-        let guest = {
+        let (report, guest) = {
             let report_data = identity::report_data(&treasury_address, &registry_ufvk);
             let report = get_attestation(&report_data)
                 .expect("FATAL: failed to obtain TEE attestation report");
             let parsed = attestation::stored(report.as_bytes().to_vec(), &report_data)
                 .expect("FATAL: failed to verify TEE identity attestation report");
-            let doc = identity::document(
-                NETWORK.network_type(),
-                &treasury_address,
-                &registry_ufvk,
-                Mode::Hardware {
-                    report: report.as_bytes(),
-                },
-            );
-            // Regenerated every boot. A torn write is a partial file; a
-            // consumer accepts the document only after the report binding checks.
-            fs::write(IDENTITY_DOC_FILE, &doc)
-                .expect("FATAL: failed to write identity doc to disk");
-            tracing::info!(
-                doc_hash = %Params::new().hash_length(32).hash(&doc).to_hex(),
-                "boot: identity doc written to zns_mint_identity.json"
-            );
-            GuestInfo {
+            let guest = GuestInfo {
                 measurement: hex::encode(parsed.measurement),
                 guest_policy: format!("0x{:x}", parsed.guest_policy),
-            }
+            };
+            (report, guest)
+        };
+        #[cfg(not(feature = "non-tee"))]
+        let mode = Mode::Hardware {
+            report: report.as_bytes(),
         };
         #[cfg(feature = "non-tee")]
-        {
-            let doc = identity::document(
-                NETWORK.network_type(),
-                &treasury_address,
-                &registry_ufvk,
-                Mode::Dev,
-            );
-            fs::write(IDENTITY_DOC_FILE, &doc)
-                .expect("FATAL: failed to write identity doc to disk");
-            tracing::info!(
-                doc_hash = %Params::new().hash_length(32).hash(&doc).to_hex(),
-                "boot: DEV identity doc written (no attestation)"
-            );
-        }
+        let mode = Mode::Dev;
+        let doc = identity::document(
+            NETWORK.network_type(),
+            &treasury_address,
+            &registry_ufvk,
+            mode,
+        );
+        // Regenerated every boot. A torn write is a partial file; a consumer
+        // accepts the document only after the report binding checks.
+        fs::write(IDENTITY_DOC_FILE, &doc).expect("FATAL: failed to write identity doc to disk");
+        tracing::info!(
+            doc_hash = %Params::new().hash_length(32).hash(&doc).to_hex(),
+            "boot: identity doc written to zns_mint_identity.json"
+        );
 
         tracing::info!(
             network = network_label(),
