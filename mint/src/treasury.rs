@@ -17,7 +17,6 @@ use std::convert::Infallible;
 
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
-use sapling::circuit::{OutputParameters, SpendParameters};
 use thiserror::Error;
 use zcash_client_backend::data_api::locking::LockedInputPolicy;
 use zcash_client_backend::data_api::wallet::input_selection::{
@@ -39,6 +38,7 @@ use zcash_primitives::transaction::fees::zip317::{
     P2PKH_STANDARD_OUTPUT_SIZE,
 };
 use zcash_primitives::transaction::{Transaction, TxId};
+use zcash_proofs::prover::LocalTxProver;
 use zcash_protocol::consensus::{BlockHeight, MainNetwork, NetworkType, Parameters, TestNetwork};
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::{BalanceError, Zatoshis};
@@ -128,8 +128,7 @@ pub enum BuildFailure<ProposalError, TransactionError> {
 pub fn issue_refund(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
-    spend_prover: &SpendParameters,
-    output_prover: &OutputParameters,
+    sapling_prover: &LocalTxProver,
     refund: &RefundRequest,
 ) -> Result<Option<Transaction>, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
     let fee_rule = fee_rule();
@@ -182,8 +181,8 @@ pub fn issue_refund(
         &NETWORK,
         &SystemClock,
         &mut UnwrapErr(SysRng),
-        spend_prover,
-        output_prover,
+        sapling_prover,
+        sapling_prover,
         &spending_keys,
         OvkPolicy::Sender,
         &proposal,
@@ -274,8 +273,7 @@ fn propose_vault_sweep(
 pub fn sweep_to_vault(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
-    spend_prover: &SpendParameters,
-    output_prover: &OutputParameters,
+    sapling_prover: &LocalTxProver,
 ) -> Result<Option<Transaction>, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
     let fee_rule = fee_rule();
     let Some(proposal) = propose_vault_sweep(wallet, &fee_rule)? else {
@@ -288,8 +286,8 @@ pub fn sweep_to_vault(
         &NETWORK,
         &SystemClock,
         &mut UnwrapErr(SysRng),
-        spend_prover,
-        output_prover,
+        sapling_prover,
+        sapling_prover,
         &spending_keys,
         OvkPolicy::Sender,
         &proposal,
@@ -315,8 +313,7 @@ pub fn sweep_to_vault(
 pub fn challenge(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
-    spend_prover: &SpendParameters,
-    output_prover: &OutputParameters,
+    sapling_prover: &LocalTxProver,
     controller: &UnifiedAddress,
     memo: MemoBytes,
 ) -> Result<Transaction, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
@@ -372,8 +369,8 @@ pub fn challenge(
         &NETWORK,
         &SystemClock,
         &mut UnwrapErr(SysRng),
-        spend_prover,
-        output_prover,
+        sapling_prover,
+        sapling_prover,
         &spending_keys,
         OvkPolicy::Sender,
         &proposal,
