@@ -10,7 +10,6 @@ use zns_canon::genesis::{self, GenesisRecord, NetworkId};
 #[cfg(not(feature = "non-tee"))]
 use zns_canon::sealing::get_attestation;
 
-use super::network_label;
 use crate::registry::Registry;
 use crate::zcash;
 use crate::NETWORK;
@@ -68,7 +67,7 @@ pub(super) fn load_manifest() -> Manifest {
         NETWORK.network_type(),
         "FATAL: {} network does not match {} build",
         custody::PATH,
-        network_label()
+        zns_canon::network_label(NETWORK.network_type())
     );
     manifest
 }

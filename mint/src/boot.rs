@@ -20,8 +20,6 @@ use zcash_client_backend::data_api::WalletRead as _;
 use zcash_keys::keys::{ReceiverRequirement, UnifiedAddressRequest};
 use zcash_proofs::{load_parameters, ZcashParameters, SAPLING_OUTPUT_NAME, SAPLING_SPEND_NAME};
 use zcash_protocol::consensus::{BlockHeight, Parameters as _};
-#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-use zip32::fingerprint::SeedFingerprint;
 #[cfg(not(feature = "non-tee"))]
 use zns_canon::attestation;
 use zns_canon::capsule::{hash as capsule_hash, parse_capsule, read_capsule_file, unseal_seed};
@@ -119,24 +117,8 @@ pub struct Boot {
     pub guest: GuestInfo,
 }
 
-/// The build's network as the custody manifest and the logs name it.
-fn network_label() -> &'static str {
-    zns_canon::network_label(NETWORK.network_type())
-}
-
 /// The boot identity document: written once, at attestation time.
 const IDENTITY_DOC_FILE: &str = "zns_mint_identity.json";
-
-/// The keygen report has to cover this capsule file. It carries
-/// `BLAKE2b-512(fingerprint ‖ capsule hash)` under the AMD signature.
-/// A missing report, or one that does not cover this file, refuses boot.
-#[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
-fn require_keygen_attestation(capsule_bytes: &[u8], fingerprint: &SeedFingerprint) {
-    let report = fs::read("keys/zns_attestation.bin")
-        .unwrap_or_else(|error| panic!("FATAL: cannot read keys/zns_attestation.bin: {error}"));
-    attestation::verify(capsule_bytes, fingerprint, report)
-        .expect("FATAL: keygen attestation report failed verification");
-}
 
 impl Boot {
     /// Boot sequence for this build's network.
@@ -176,8 +158,18 @@ impl Boot {
                     custody::PATH
                 );
             }
+            // The keygen report has to cover this capsule file. It carries
+            // `BLAKE2b-512(fingerprint ‖ capsule hash)` under the AMD
+            // signature. A missing report, or one that does not cover this
+            // file, refuses boot.
             #[cfg(not(feature = "non-tee"))]
-            require_keygen_attestation(&blob, &manifest.seed_fingerprint);
+            {
+                let report = fs::read("keys/zns_attestation.bin").unwrap_or_else(|error| {
+                    panic!("FATAL: cannot read keys/zns_attestation.bin: {error}")
+                });
+                attestation::verify(&blob, &manifest.seed_fingerprint, report)
+                    .expect("FATAL: keygen attestation report failed verification");
+            }
             tracing::info!("boot: resolving capsule sealing key");
             let capsule_key = sealing_key().expect("FATAL: sealing key unavailable");
             let seed = unseal_seed(&capsule_key, &capsule)
@@ -398,7 +390,7 @@ impl Boot {
         );
 
         tracing::info!(
-            network = network_label(),
+            network = zns_canon::network_label(NETWORK.network_type()),
             "boot: complete at tip {}",
             u32::from(wallet.tip().block_height())
         );
