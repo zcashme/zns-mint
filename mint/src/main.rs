@@ -21,13 +21,12 @@ use zns_mint::boot::Boot;
 use zns_mint::mint::mtp::MtpTracker;
 use zns_mint::mint::note::assemble;
 use zns_mint::mint::{
-    note, relay, Action, MintInbound, Request, Term, UnifiedAddress, REGISTRY_ACCOUNT,
-    TREASURY_ACCOUNT,
+    note, Action, MintInbound, Request, Term, UnifiedAddress, REGISTRY_ACCOUNT, TREASURY_ACCOUNT,
 };
 use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
-use zns_mint::treasury::{self, Market, MarketRefusal, OtpCode, OtpQueue};
+use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue};
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
 use zns_mint::{metrics, mint, NETWORK};

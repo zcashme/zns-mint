@@ -1,5 +1,5 @@
 //! Treasury wallet view and Treasury policy for the mint: the vault
-//! sweep, the challenge relay builder, the request queue, and refunds
+//! sweep, the challenge relay, the request queue, and refunds
 //! of underpaid payments.
 //!
 
@@ -45,8 +45,9 @@ use zcash_protocol::value::{BalanceError, Zatoshis};
 use zcash_protocol::ShieldedPool;
 use zip321::{Payment, TransactionRequest};
 
-use crate::mint::{Name, Request, TREASURY_ACCOUNT};
+use crate::mint::{Action, Name, Request, TREASURY_ACCOUNT};
 use crate::wallet::{Wallet, CONFIRMATIONS};
+use crate::zcash::CanonicalBlockSource;
 use crate::{Network, TreasuryKeys, NETWORK};
 
 type TreasuryProposalError = ProposeTransferErrT<
@@ -310,7 +311,7 @@ pub fn sweep_to_vault(
 /// Builds and records a zero-value Treasury payment carrying an OTP memo.
 /// Inputs and change are Ironwood when the recipient has an Orchard
 /// receiver, otherwise Sapling.
-pub fn challenge(
+fn challenge(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
     sapling_prover: &LocalTxProver,
@@ -382,6 +383,49 @@ pub fn challenge(
         .get_transaction(*txids.first())
         .expect("FATAL: challenge transaction lookup failed")
         .expect("FATAL: challenge transaction was not recorded"))
+}
+
+/// Builds a payment carrying `memo` to `to` and submits it. Returns false
+/// when the Treasury cannot fund it yet, or the node refuses it.
+#[allow(clippy::too_many_arguments)]
+pub async fn relay(
+    wallet: &mut Wallet<Network>,
+    treasury_keys: &TreasuryKeys,
+    sapling_prover: &LocalTxProver,
+    source: &CanonicalBlockSource,
+    to: &UnifiedAddress,
+    memo: MemoBytes,
+    name: &Name,
+    action: Action,
+) -> bool {
+    let transaction = match challenge(wallet, treasury_keys, sapling_prover, to, memo) {
+        Ok(transaction) => transaction,
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                name = %name.as_str(),
+                action = action.as_str(),
+                "OTP not built"
+            );
+            return false;
+        }
+    };
+    if source.submit(&transaction, "otp").await {
+        tracing::info!(
+            txid = %transaction.txid(),
+            name = %name.as_str(),
+            action = action.as_str(),
+            "OTP sent"
+        );
+        true
+    } else {
+        tracing::debug!(
+            name = %name.as_str(),
+            action = action.as_str(),
+            "OTP rejected — deferred"
+        );
+        false
+    }
 }
 
 // ---------------------------------------------------------------------------

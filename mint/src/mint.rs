@@ -20,7 +20,6 @@ use zcash_client_backend::scanning::full::{decrypt_block, scan_block};
 use zcash_client_backend::scanning::SpendIdentifiers;
 use zcash_primitives::block::Block;
 use zcash_primitives::transaction::TxId;
-use zcash_proofs::prover::LocalTxProver;
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::{Memo, MemoBytes};
 use zcash_protocol::value::Zatoshis;
@@ -30,8 +29,7 @@ use crate::registry::listing::{decode_terms, Ask, Listing};
 use crate::registry::protection::AccessCode;
 use crate::treasury;
 use crate::wallet::{Wallet, WalletError};
-use crate::zcash::CanonicalBlockSource;
-use crate::{registry, MintKeys, Network, TreasuryKeys, NETWORK};
+use crate::{registry, MintKeys, Network, NETWORK};
 
 pub const TREASURY_ACCOUNT: AccountId = AccountId::const_from_u32(0);
 pub const REGISTRY_ACCOUNT: AccountId = AccountId::const_from_u32(1);
@@ -546,51 +544,4 @@ pub fn apply_block(
         "canonical block applied"
     );
     (arrivals, block_mtp)
-}
-
-// ===========================================================================
-// OTP submission
-// ===========================================================================
-
-/// Builds a payment carrying `memo` to `to` and submits it. Returns false
-/// when the Treasury cannot fund it yet, or the node refuses it.
-#[allow(clippy::too_many_arguments)]
-pub async fn relay(
-    wallet: &mut Wallet<Network>,
-    treasury_keys: &TreasuryKeys,
-    sapling_prover: &LocalTxProver,
-    source: &CanonicalBlockSource,
-    to: &UnifiedAddress,
-    memo: MemoBytes,
-    name: &Name,
-    action: Action,
-) -> bool {
-    let transaction = match treasury::challenge(wallet, treasury_keys, sapling_prover, to, memo) {
-        Ok(transaction) => transaction,
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                name = %name.as_str(),
-                action = action.as_str(),
-                "OTP not built"
-            );
-            return false;
-        }
-    };
-    if source.submit(&transaction, "otp").await {
-        tracing::info!(
-            txid = %transaction.txid(),
-            name = %name.as_str(),
-            action = action.as_str(),
-            "OTP sent"
-        );
-        true
-    } else {
-        tracing::debug!(
-            name = %name.as_str(),
-            action = action.as_str(),
-            "OTP rejected — deferred"
-        );
-        false
-    }
 }
