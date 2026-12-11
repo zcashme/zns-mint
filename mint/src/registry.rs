@@ -18,7 +18,7 @@ use time::Timestamp;
 use zcash_keys::address::UnifiedAddress;
 use zcash_protocol::consensus::BlockHeight;
 
-use crate::mint::Request;
+use crate::note::request::Request;
 use crate::note::{Action, Expiry, Name, NameCommitment, NameNote, Term};
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
-//! Name Notes: the transition types, their memo codec, and the rseed
-//! derivation.
+//! Name Notes: the name and the transition types, their memo codec, the
+//! rseed derivation, the block scan that finds them, and the queue of
+//! the ones the mint decided to write.
 
-use std::collections::HashMap;
 use std::str;
 
 use blake2b_simd::Params;
@@ -12,22 +12,17 @@ use orchard::note_encryption::IronwoodDomain;
 use orchard::value::NoteValue;
 use time::{Duration, Timestamp};
 use zcash_address::unified::{Address, Container as _, Encoding, Revision};
-use zcash_client_backend::data_api::DecryptedTransaction;
-use zcash_client_backend::{decrypt_transaction, TransferType};
 use zcash_keys::address::UnifiedAddress;
-use zcash_keys::keys::UnifiedFullViewingKey;
 use zcash_primitives::block::Block;
-use zcash_primitives::transaction::{Transaction, TxId};
+use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::{BlockHeight, Parameters};
-use zcash_protocol::memo::MemoBytes;
-use zcash_protocol::value::Zatoshis;
-use zip32::AccountId;
 
 pub mod assemble;
+pub mod request;
 
 use crate::registry::listing::{decode_terms, encode_terms, Listing};
 use crate::registry::Registry;
-use crate::{RegistryKeys, TreasuryKeys, NETWORK, TREASURY_ACCOUNT};
+use crate::{RegistryKeys, NETWORK};
 
 /// A ZcashName
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -690,72 +685,6 @@ pub fn decrypt_name_notes(block: &Block, registry_keys: &RegistryKeys) -> Vec<De
         }
     }
     candidates
-}
-
-/// Trial-decrypts the block's Sapling outputs and Ironwood actions sent to
-/// the Treasury's external addresses, exposing each `(txid, paid, memo)`.
-/// The upstream scanner deliberately drops note plaintexts; request memos
-/// arrive through this pass instead.
-pub fn decrypt_treasury_memos(
-    block: &Block,
-    height: BlockHeight,
-    treasury_keys: &TreasuryKeys,
-) -> Vec<(TxId, Zatoshis, MemoBytes)> {
-    let ufvks = treasury_ufvk(treasury_keys);
-    let mut memos = Vec::new();
-    for tx in block.vtx() {
-        let decrypted = decrypt_transaction(&NETWORK, Some(height), None, tx, &ufvks);
-        for (paid, memo) in treasury_payments(&decrypted) {
-            memos.push((tx.txid(), paid, memo));
-        }
-    }
-    memos
-}
-
-/// Trial-decrypts one transaction's Sapling outputs and Ironwood actions
-/// using the Treasury's viewing capability. Intended for mempool
-/// transactions, whose memos are not yet available through block scanning;
-/// `tip_height` is the chain tip the transaction would follow.
-pub fn decrypt_treasury_transaction(
-    tx: &Transaction,
-    tip_height: BlockHeight,
-    treasury_keys: &TreasuryKeys,
-) -> Vec<(Zatoshis, MemoBytes)> {
-    let ufvks = treasury_ufvk(treasury_keys);
-    treasury_payments(&decrypt_transaction(
-        &NETWORK,
-        None,
-        Some(tip_height),
-        tx,
-        &ufvks,
-    ))
-}
-
-/// The Treasury UFVK, keyed as upstream's decryption takes it.
-fn treasury_ufvk(treasury_keys: &TreasuryKeys) -> HashMap<AccountId, UnifiedFullViewingKey> {
-    HashMap::from([(TREASURY_ACCOUNT, treasury_keys.fvk())])
-}
-
-/// The payments to the Treasury's external addresses: Sapling outputs,
-/// then Ironwood actions, each in bundle order. Change is not a payment.
-fn treasury_payments(
-    decrypted: &DecryptedTransaction<Transaction, AccountId>,
-) -> Vec<(Zatoshis, MemoBytes)> {
-    let mut payments = Vec::new();
-    for output in decrypted.sapling_outputs() {
-        if output.transfer_type() == TransferType::Incoming {
-            payments.push((output.note_value(), output.memo().clone()));
-        }
-    }
-    for output in decrypted.ironwood_outputs() {
-        if output.transfer_type() == TransferType::Incoming {
-            let (note, _pool) = output.note();
-            let paid = Zatoshis::from_u64(note.value().inner())
-                .expect("Ironwood note value is validated by consensus");
-            payments.push((paid, output.memo().clone()));
-        }
-    }
-    payments
 }
 
 // ---------------------------------------------------------------------------

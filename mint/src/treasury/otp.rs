@@ -14,7 +14,7 @@ use zcash_protocol::consensus::Parameters;
 use zcash_protocol::memo::{Memo, MemoBytes};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::mint::Request;
+use crate::note::request::Request;
 use crate::note::{decode_controller_ua, Action, Name};
 use crate::registry::listing::{decode_terms, encode_terms, Ask};
 

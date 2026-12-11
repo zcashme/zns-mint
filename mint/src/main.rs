@@ -19,8 +19,8 @@ use zcash_keys::address::UnifiedAddress;
 use zcash_protocol::consensus::BranchId;
 use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
-use zns_mint::mint::{MintInbound, Request};
-use zns_mint::note::{self, assemble, Action, Term};
+use zns_mint::note::request::{self, MintInbound, Request};
+use zns_mint::note::{assemble, Action, Term};
 use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
@@ -158,7 +158,7 @@ async fn main() {
                     .next()
                     .expect("FATAL: MTP unavailable before a mempool relay");
                 let target_height = tip + 1;
-                let candidate = note::decrypt_treasury_transaction(
+                let candidate = request::decrypt_treasury_transaction(
                     &tx,
                     tip,
                     &keys.treasury,
