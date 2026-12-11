@@ -40,7 +40,7 @@ use zcash_protocol::consensus::{BlockHeight, BranchId, Parameters};
 use zcash_protocol::local_consensus::LocalNetwork;
 use zcash_protocol::value::{ZatBalance, Zatoshis};
 use zip32::AccountId;
-use zns_mint::mint::MIN_TREASURY_BALANCE;
+use zns_mint::treasury::MIN_TREASURY_BALANCE;
 use zns_mint::NETWORK;
 
 pub(crate) use crate::Zallet;

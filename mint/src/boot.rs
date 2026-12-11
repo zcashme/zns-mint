@@ -39,14 +39,13 @@ use ceremony::{load_manifest, require_anchor_on_chain, require_established_cerem
 
 use crate::mint::mtp::MtpTracker;
 use crate::mint::note::NameNoteQueue;
-use crate::mint::{MIN_TREASURY_BALANCE, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 use crate::registry::protection::{self, AccessCodeDerivationKey, ProtectedNames};
 use crate::registry::Registry;
 use crate::treasury::pricing::{self, Oracle};
-use crate::treasury::{Market, OtpQueue, RefundQueue, RequestQueue};
+use crate::treasury::{Market, OtpQueue, RefundQueue, RequestQueue, MIN_TREASURY_BALANCE};
 use crate::wallet::{Wallet, CONFIRMATIONS};
 use crate::zcash::{self, CanonicalBlockSource, ChainClient};
-use crate::{metrics, mint, Network, NETWORK};
+use crate::{metrics, mint, Network, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 /// `non-tee` builds use the public test key, even on an SNP guest.
 /// Hardware builds require the guest sealing key.

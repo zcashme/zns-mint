@@ -24,10 +24,10 @@ use zip32::AccountId;
 
 pub mod assemble;
 
-use crate::mint::{Action, Name, NameCommitment, JULIAN_YEAR, TREASURY_ACCOUNT};
+use crate::mint::{Action, Name, NameCommitment};
 use crate::registry::listing::{decode_terms, encode_terms, Listing};
 use crate::registry::Registry;
-use crate::{RegistryKeys, TreasuryKeys, NETWORK};
+use crate::{RegistryKeys, TreasuryKeys, NETWORK, TREASURY_ACCOUNT};
 
 /// A Name transition (§3.2), typed so every action carries exactly its
 /// legal fields.
@@ -308,6 +308,9 @@ pub enum Term {
 
 /// The longest single term.
 pub const MAX_TERM_YEARS: u64 = 99;
+
+/// One Julian year (365.25 days), in seconds: the unit of a term.
+pub const JULIAN_YEAR: i64 = 31_557_600;
 
 impl Term {
     /// Parses a term field: `forever`, `none`, or `<N>y` — N is 1–99,

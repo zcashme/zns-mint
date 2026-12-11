@@ -20,16 +20,14 @@ use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::mint::mtp::MtpTracker;
 use zns_mint::mint::note::assemble;
-use zns_mint::mint::{
-    note, Action, MintInbound, Request, Term, UnifiedAddress, REGISTRY_ACCOUNT, TREASURY_ACCOUNT,
-};
+use zns_mint::mint::{note, Action, MintInbound, Request, Term, UnifiedAddress};
 use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
 use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue};
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
-use zns_mint::{metrics, mint, NETWORK};
+use zns_mint::{metrics, mint, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 #[tokio::main]
 async fn main() {

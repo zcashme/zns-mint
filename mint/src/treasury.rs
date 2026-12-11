@@ -45,10 +45,10 @@ use zcash_protocol::value::{BalanceError, Zatoshis};
 use zcash_protocol::ShieldedPool;
 use zip321::{Payment, TransactionRequest};
 
-use crate::mint::{Action, Name, Request, TREASURY_ACCOUNT};
+use crate::mint::{Action, Name, Request};
 use crate::wallet::{Wallet, CONFIRMATIONS};
 use crate::zcash::CanonicalBlockSource;
-use crate::{Network, TreasuryKeys, NETWORK};
+use crate::{Network, TreasuryKeys, NETWORK, TREASURY_ACCOUNT};
 
 type TreasuryProposalError = ProposeTransferErrT<
     Wallet<Network>,
@@ -76,6 +76,9 @@ pub fn fee_rule() -> FeeRule {
     )
     .expect("upstream ZIP-317 sizes are nonzero")
 }
+
+/// Minimum Treasury Ironwood balance after boot sync (0.002 ZEC).
+pub const MIN_TREASURY_BALANCE: u64 = 200_000;
 
 /// Minimum vault payment for a sweep to fire (1 ZEC): a floor on what
 /// actually moves, not on the balance behind it.

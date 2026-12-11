@@ -29,16 +29,7 @@ use crate::registry::listing::{decode_terms, Ask, Listing};
 use crate::registry::protection::AccessCode;
 use crate::treasury;
 use crate::wallet::{Wallet, WalletError};
-use crate::{registry, MintKeys, Network, NETWORK};
-
-pub const TREASURY_ACCOUNT: AccountId = AccountId::const_from_u32(0);
-pub const REGISTRY_ACCOUNT: AccountId = AccountId::const_from_u32(1);
-
-/// One Julian year (365.25 days), in seconds: the unit of a term.
-pub const JULIAN_YEAR: i64 = 31_557_600;
-
-/// Minimum Treasury Ironwood balance after boot sync (0.002 ZEC).
-pub const MIN_TREASURY_BALANCE: u64 = 200_000;
+use crate::{registry, MintKeys, Network, NETWORK, REGISTRY_ACCOUNT};
 
 /// The longest name a memo accepts.
 pub const MAX_NAME_LEN: usize = 63;

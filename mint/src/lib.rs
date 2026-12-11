@@ -17,6 +17,7 @@ use zcash_protocol::consensus::{MainNetwork, MAIN_NETWORK};
 use zcash_protocol::consensus::{TestNetwork, TEST_NETWORK};
 #[cfg(feature = "regtest")]
 use zcash_protocol::{consensus::BlockHeight, local_consensus::LocalNetwork};
+use zip32::AccountId;
 
 /// The build-selected network type; exactly one per build.
 #[cfg(not(feature = "regtest"))]
@@ -54,6 +55,11 @@ pub const NETWORK: Network = LocalNetwork {
     nu6_3: Some(BlockHeight::from_u32(4)),
     nu7: None,
 };
+
+/// The Treasury's ZIP-32 account: the user-facing payment lane.
+pub const TREASURY_ACCOUNT: AccountId = AccountId::const_from_u32(0);
+/// The Registry's ZIP-32 account: the sole Name Note signer.
+pub const REGISTRY_ACCOUNT: AccountId = AccountId::const_from_u32(1);
 
 pub mod boot;
 pub use boot::{MintKeys, RegistryKeys, TreasuryKeys};
