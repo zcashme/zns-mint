@@ -1,9 +1,5 @@
 //! Shared protocol logic for ZNS minting and wallet operations.
 
-pub mod note;
-
-// The Name Note type and its codec.
-pub use note::{decrypt_name_notes, DecryptedNameNote, Expiry, NameNote, Term};
 pub use time::Timestamp;
 
 pub use zcash_keys::address::UnifiedAddress;
@@ -24,6 +20,7 @@ use zcash_protocol::memo::{Memo, MemoBytes};
 use zcash_protocol::value::Zatoshis;
 use zip32::AccountId;
 
+use crate::note::{self, decrypt_name_notes, Term};
 use crate::registry::listing::{decode_terms, Ask, Listing};
 use crate::registry::protection::AccessCode;
 use crate::treasury;

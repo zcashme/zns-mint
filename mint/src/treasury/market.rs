@@ -10,7 +10,8 @@ use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 
 use super::{OtpCode, D_OTP};
-use crate::mint::{Expiry, Name, NameCommitment, NameNote, Timestamp, UnifiedAddress};
+use crate::mint::{Name, NameCommitment, Timestamp, UnifiedAddress};
+use crate::note::{Expiry, NameNote};
 use crate::registry::listing::{encode_zec, BuyTerms};
 use crate::registry::Registry;
 

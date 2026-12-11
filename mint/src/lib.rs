@@ -65,6 +65,7 @@ pub mod boot;
 pub use boot::{MintKeys, RegistryKeys, TreasuryKeys};
 pub mod metrics;
 pub mod mint;
+pub mod note;
 pub mod registry;
 pub mod treasury;
 pub mod wallet;

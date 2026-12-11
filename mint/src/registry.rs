@@ -17,7 +17,8 @@ use orchard::note::Nullifier;
 use time::Timestamp;
 use zcash_protocol::consensus::BlockHeight;
 
-use crate::mint::{Action, Expiry, Name, NameCommitment, NameNote, Request, Term, UnifiedAddress};
+use crate::mint::{Action, Name, NameCommitment, Request, UnifiedAddress};
+use crate::note::{Expiry, NameNote, Term};
 
 // ---------------------------------------------------------------------------
 // NameRecord — a confirmed state in one name's chain

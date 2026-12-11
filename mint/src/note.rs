@@ -24,7 +24,7 @@ use zip32::AccountId;
 
 pub mod assemble;
 
-use crate::mint::{Action, Name, NameCommitment};
+use crate::mint::{decode_controller_ua, Action, Name, NameCommitment};
 use crate::registry::listing::{decode_terms, encode_terms, Listing};
 use crate::registry::Registry;
 use crate::{RegistryKeys, TreasuryKeys, NETWORK, TREASURY_ACCOUNT};
@@ -385,7 +385,7 @@ impl NameNote {
         }
 
         let name = Name::parse(parts[2])?;
-        let ua = super::decode_controller_ua(params, parts[3])?;
+        let ua = decode_controller_ua(params, parts[3])?;
         let expires_at = Expiry::parse(parts[4])?;
 
         let mut prev_bytes = [0u8; 32];

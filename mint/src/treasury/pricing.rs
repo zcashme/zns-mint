@@ -14,7 +14,8 @@ use tokio::time::timeout;
 use zcash_protocol::value::{Zatoshis, COIN};
 
 use crate::boot::HttpsClient;
-use crate::mint::{Name, Term};
+use crate::mint::Name;
+use crate::note::Term;
 
 /// ZEC spot-price provider
 struct Exchange {

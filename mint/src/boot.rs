@@ -38,7 +38,7 @@ use zns_canon::{custody, identity};
 use ceremony::write_genesis_statement;
 use ceremony::{load_manifest, require_anchor_on_chain, require_established_ceremony};
 
-use crate::mint::note::NameNoteQueue;
+use crate::note::NameNoteQueue;
 use crate::registry::protection::{self, AccessCodeDerivationKey, ProtectedNames};
 use crate::registry::Registry;
 use crate::treasury::pricing::{self, Oracle};
