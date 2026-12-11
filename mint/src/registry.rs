@@ -19,7 +19,7 @@ use zcash_keys::address::UnifiedAddress;
 use zcash_protocol::consensus::BlockHeight;
 
 use crate::note::request::Request;
-use crate::note::{Action, Expiry, Name, NameCommitment, NameNote, Term};
+use crate::note::{Action, DecryptedNameNote, Expiry, Name, NameCommitment, NameNote, Term};
 
 // ---------------------------------------------------------------------------
 // NameRecord — a confirmed state in one name's chain
@@ -147,6 +147,16 @@ fn carries_forward(note: &NameNote, record: &NameRecord) -> bool {
         }
         _ => true,
     }
+}
+
+/// A Registry-account output of one transaction, as the block scan saw it.
+pub struct RegistryOutput {
+    /// The output's action index in its bundle.
+    pub index: usize,
+    /// The note's value, in zatoshis.
+    pub value: u64,
+    /// The nullifier the note reveals when spent, where the scan derived it.
+    pub nullifier: Option<Nullifier>,
 }
 
 // ---------------------------------------------------------------------------
@@ -365,20 +375,63 @@ impl Registry {
             })
     }
 
-    /// Fills the pool's empty slots with `anchors`, in order.
-    pub fn adopt_anchors(
+    /// Applies one confirmed transaction: the nullifiers it spent, its
+    /// Registry outputs, and the Name Notes found in it.
+    pub fn apply_transaction(
         &mut self,
         height: BlockHeight,
-        anchors: impl IntoIterator<Item = Nullifier>,
+        nfs: &[Nullifier],
+        outputs: &[RegistryOutput],
+        notes: &[&DecryptedNameNote],
     ) {
-        self.anchors.adopt(height, anchors);
+        // A keygen-shaped transaction fills the pool's empty slots. A
+        // claim's successor enters through `accept_claim`.
+        let ceremony: Vec<_> = outputs
+            .iter()
+            .filter(|output| output.value == 0)
+            .filter_map(|output| output.nullifier)
+            .collect();
+        if is_ceremony_fill(ceremony.len(), notes.len()) {
+            self.anchors.adopt(height, ceremony);
+        }
+
+        let [candidate] = notes else {
+            self.follow_spends(nfs, height);
+            return;
+        };
+        let commitment = NameCommitment::from_cmx(candidate.cmx);
+        match &candidate.payload {
+            note @ NameNote::Claim { .. } => {
+                // The successor anchor: besides its Name Note, a backed
+                // claim creates exactly one zero-value Registry output.
+                let others: Vec<_> = outputs
+                    .iter()
+                    .filter(|output| output.index != candidate.action_index)
+                    .collect();
+                let successor = match others.as_slice() {
+                    [only] if only.value == 0 => only.nullifier,
+                    _ => None,
+                };
+                self.accept_claim(
+                    note,
+                    commitment,
+                    candidate.nullifier,
+                    successor,
+                    nfs,
+                    height,
+                );
+            }
+            note => {
+                self.accept_transition(note, commitment, candidate.nullifier, nfs, height);
+            }
+        }
     }
 
     /// Offers a confirmed claim candidate; true when it spent one
     /// standing anchor, spent no Name Note, and the name was free.
     /// A rejected claim retires the anchor it spent and does not seat
     /// its successor.
-    pub fn accept_claim(
+    fn accept_claim(
         &mut self,
         note: &NameNote,
         commitment: NameCommitment,
@@ -387,7 +440,6 @@ impl Registry {
         nfs: &[Nullifier],
         height: BlockHeight,
     ) -> bool {
-        assert!(matches!(note, NameNote::Claim { .. }));
         let spent: Vec<_> = nfs
             .iter()
             .filter(|nf| self.anchors.contains(nf))
@@ -418,7 +470,7 @@ impl Registry {
     /// Offers a confirmed update, release, sale, list, or delist; true when
     /// the transaction spent this name's current note and the note follows
     /// it. Releases stay legal after the term.
-    pub fn accept_transition(
+    fn accept_transition(
         &mut self,
         note: &NameNote,
         commitment: NameCommitment,
@@ -426,7 +478,6 @@ impl Registry {
         nfs: &[Nullifier],
         height: BlockHeight,
     ) -> bool {
-        assert!(!matches!(note, NameNote::Claim { .. }));
         let Some(record) = self.predecessor_spent(note, nfs) else {
             // Unbacked, or malformed (an anchor, extra names, an
             // already released record): the pool and the records
@@ -491,7 +542,7 @@ impl Registry {
     /// A Registry spend landed without a single usable Name Note.
     /// The pool follows the spent anchors; spent live names are
     /// marked released.
-    pub fn follow_spends(&mut self, nfs: &[Nullifier], height: BlockHeight) {
+    fn follow_spends(&mut self, nfs: &[Nullifier], height: BlockHeight) {
         self.anchors.retire_spent(nfs, None, height);
         self.mark_released(nfs, height);
     }

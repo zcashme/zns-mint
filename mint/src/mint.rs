@@ -1,6 +1,5 @@
 //! Shared protocol logic for ZNS minting and wallet operations.
 
-use std::collections::BTreeMap;
 use std::convert::Infallible;
 
 use orchard::note::Nullifier;
@@ -14,11 +13,12 @@ use zcash_protocol::consensus::BlockHeight;
 use zcash_protocol::value::Zatoshis;
 use zip32::AccountId;
 
+use crate::note::decrypt_name_notes;
 use crate::note::request::{decrypt_treasury_memos, MintInbound};
-use crate::note::{decrypt_name_notes, NameCommitment};
+use crate::registry::{Registry, RegistryOutput};
 use crate::wallet::{Wallet, WalletError};
 use crate::zcash::mtp::MtpTracker;
-use crate::{registry, MintKeys, Network, NETWORK, REGISTRY_ACCOUNT};
+use crate::{MintKeys, Network, NETWORK, REGISTRY_ACCOUNT};
 
 // ---------------------------------------------------------------------------
 // Block application
@@ -34,7 +34,7 @@ pub fn apply_block(
     block: Block,
     height: BlockHeight,
     wallet: &mut Wallet<Network>,
-    registry: &mut registry::Registry,
+    registry: &mut Registry,
     mtp: &mut MtpTracker,
 ) -> (Vec<(TxId, MintInbound, Zatoshis)>, Timestamp) {
     let cursor = wallet.tip();
@@ -74,14 +74,6 @@ pub fn apply_block(
     // Two claims for one name in the same block: the lower vtx is
     // offered first and wins. The loser's payment is not returned.
     // Sequencing is here; the law is the Registry's.
-    let mut notes_by_tx: BTreeMap<TxId, Vec<usize>> = BTreeMap::new();
-    for (index, candidate) in candidates.iter().enumerate() {
-        notes_by_tx.entry(candidate.txid).or_default().push(index);
-    }
-    for notes in notes_by_tx.values_mut() {
-        notes.sort_by_key(|index| candidates[*index].action_index);
-    }
-
     for wtx in scanned.transactions() {
         let txid = wtx.txid();
         let nfs: Vec<Nullifier> = wtx
@@ -89,59 +81,21 @@ pub fn apply_block(
             .iter()
             .map(|spend| *spend.nf())
             .collect();
-        let registry_outputs: Vec<_> = wtx
+        let outputs: Vec<RegistryOutput> = wtx
             .ironwood_outputs()
             .iter()
             .filter(|output| *output.account_id() == REGISTRY_ACCOUNT)
+            .map(|output| RegistryOutput {
+                index: output.index(),
+                value: output.note().0.value().inner(),
+                nullifier: output.nf().copied(),
+            })
             .collect();
-
-        // A keygen-shaped transaction fills the pool's empty slots. A
-        // claim's successor enters through `accept_claim`.
-        let name_notes = notes_by_tx.get(&txid).map(Vec::len).unwrap_or(0);
-        let ceremony: Vec<_> = registry_outputs
+        let notes: Vec<_> = candidates
             .iter()
-            .filter(|output| output.note().0.value().inner() == 0)
-            .filter_map(|output| output.nf().copied())
+            .filter(|candidate| candidate.txid == txid)
             .collect();
-        if registry::is_ceremony_fill(ceremony.len(), name_notes) {
-            registry.adopt_anchors(height, ceremony);
-        }
-
-        let notes: &[usize] = notes_by_tx.get(&txid).map(Vec::as_slice).unwrap_or(&[]);
-        match notes {
-            [index] => {
-                let candidate = &candidates[*index];
-                if candidate.payload.action().is_claim() {
-                    // The successor anchor: besides its Name Note, a backed
-                    // claim creates exactly one zero-value Registry output.
-                    let others: Vec<_> = registry_outputs
-                        .iter()
-                        .filter(|output| output.index() != candidate.action_index)
-                        .collect();
-                    let successor = match others.as_slice() {
-                        [only] if only.note().0.value().inner() == 0 => only.nf().copied(),
-                        _ => None,
-                    };
-                    registry.accept_claim(
-                        &candidate.payload,
-                        NameCommitment::from_cmx(candidate.cmx),
-                        candidate.nullifier,
-                        successor,
-                        &nfs,
-                        height,
-                    );
-                } else {
-                    registry.accept_transition(
-                        &candidate.payload,
-                        NameCommitment::from_cmx(candidate.cmx),
-                        candidate.nullifier,
-                        &nfs,
-                        height,
-                    );
-                }
-            }
-            _ => registry.follow_spends(&nfs, height),
-        }
+        registry.apply_transaction(height, &nfs, &outputs, &notes);
     }
 
     if let Err(error) = wallet.put_blocks_after(&cursor, vec![scanned]) {
