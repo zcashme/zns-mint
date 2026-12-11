@@ -526,7 +526,7 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
 
         // Memos for mempool observations. Scanned-block memos never enter
         // the wallet: upstream's ScannedBlock drops note plaintexts, so
-        // `apply_block` decrypts them from the block itself.
+        // `sync::apply` decrypts them from the block itself.
         for output in received_tx.sapling_outputs() {
             if let Ok(memo) = Memo::from_bytes(output.memo().as_slice()) {
                 self.memos.insert(

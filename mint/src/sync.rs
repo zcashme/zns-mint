@@ -1,4 +1,5 @@
-//! Shared protocol logic for ZNS minting and wallet operations.
+//! Sync: one canonical block applied to the wallet, the Registry and the
+//! MTP clock. Boot and the run loop both follow the chain through it.
 
 use std::convert::Infallible;
 
@@ -20,16 +21,12 @@ use crate::wallet::{Wallet, WalletError};
 use crate::zcash::mtp::MtpTracker;
 use crate::{MintKeys, Network, NETWORK, REGISTRY_ACCOUNT};
 
-// ---------------------------------------------------------------------------
-// Block application
-// ---------------------------------------------------------------------------
-
 /// Applies one verified canonical successor to every faculty: scan, clock,
 /// Registry law, wallet commit, and Treasury decode.
 /// Returns Treasury arrivals, which the caller routes, and the block's
 /// MTP, the time the law judged it at.
 /// Never fetches, never broadcasts.
-pub fn apply_block(
+pub fn apply(
     keys: &MintKeys,
     block: Block,
     height: BlockHeight,

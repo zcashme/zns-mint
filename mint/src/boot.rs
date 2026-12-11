@@ -46,7 +46,7 @@ use crate::treasury::{Market, OtpQueue, RefundQueue, RequestQueue, MIN_TREASURY_
 use crate::wallet::{Wallet, CONFIRMATIONS};
 use crate::zcash::mtp::MtpTracker;
 use crate::zcash::{self, CanonicalBlockSource, ChainClient};
-use crate::{metrics, mint, Network, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
+use crate::{metrics, sync, Network, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 /// `non-tee` builds use the public test key, even on an SNP guest.
 /// Hardware builds require the guest sealing key.
@@ -224,7 +224,7 @@ impl Boot {
         );
 
         // 6. Boot sync: scan from checkpoint to chain tip. The body is
-        // `apply_block` — the same one the run loop calls — with scratch
+        // `sync::apply` — the same one the run loop calls — with scratch
         // queues: arrivals from history are balance, not instruction, so
         // each block's intake lands in a queue that falls out of scope with
         // the iteration.
@@ -247,7 +247,7 @@ impl Boot {
                 .await
                 .expect("FATAL: block unavailable during boot sync");
 
-            mint::apply_block(
+            sync::apply(
                 &keys,
                 block,
                 next_height,

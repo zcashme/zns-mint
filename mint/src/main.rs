@@ -28,7 +28,7 @@ use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue};
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::mtp::MtpTracker;
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
-use zns_mint::{metrics, mint, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
+use zns_mint::{metrics, sync, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 #[tokio::main]
 async fn main() {
@@ -312,7 +312,7 @@ async fn main() {
 
         // Connect every missing canonical block in strict order: the block
         // found above the fork point first, then each next one fetched with
-        // retry. `apply_block` is the one body shared with boot.
+        // retry. `sync::apply` is the one body shared with boot.
         // Requests whose code was spent while their block was applied.
         // The request pass must not open a second code for them.
         let mut answered: Vec<Request> = Vec::new();
@@ -347,7 +347,7 @@ async fn main() {
             let payments = treasury::transparent_payments(&block);
             // `block_mtp` is the block's own clock: a challenge expired
             // by it completes nothing in it, and the law reads it.
-            let (arrivals, block_mtp) = mint::apply_block(
+            let (arrivals, block_mtp) = sync::apply(
                 &keys,
                 block,
                 next_height,
