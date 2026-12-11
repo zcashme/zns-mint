@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use blake2b_simd::Params;
 use secrecy::ExposeSecret;
+use time::Timestamp;
 use tokio::time::sleep;
 use zcash_client_backend::data_api::chain::ChainState;
 use zcash_client_backend::data_api::WalletRead as _;
@@ -37,16 +38,15 @@ use zns_canon::{custody, identity};
 use ceremony::write_genesis_statement;
 use ceremony::{load_manifest, require_anchor_on_chain, require_established_ceremony};
 
-use crate::mint::mtp::MtpTracker;
-use crate::mint::note::NameNoteQueue;
-use crate::mint::{MIN_TREASURY_BALANCE, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
+use crate::note::NameNoteQueue;
 use crate::registry::protection::{self, AccessCodeDerivationKey, ProtectedNames};
 use crate::registry::Registry;
 use crate::treasury::pricing::{self, Oracle};
-use crate::treasury::{Market, OtpQueue, RefundQueue, RequestQueue};
+use crate::treasury::{Market, OtpQueue, RefundQueue, RequestQueue, MIN_TREASURY_BALANCE};
 use crate::wallet::{Wallet, CONFIRMATIONS};
+use crate::zcash::mtp::MtpTracker;
 use crate::zcash::{self, CanonicalBlockSource, ChainClient};
-use crate::{metrics, mint, Network, NETWORK};
+use crate::{metrics, sync, Network, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 /// `non-tee` builds use the public test key, even on an SNP guest.
 /// Hardware builds require the guest sealing key.
@@ -77,6 +77,8 @@ pub struct Boot {
     pub sapling_prover: LocalTxProver,
     /// produced: backfilled before the first scan
     pub mtp: MtpTracker,
+    /// produced: the birthday block's MTP, day zero of the sweep clock
+    pub birthday: Timestamp,
     /// must not: fail-closed at birth — the first price or no start
     pub oracle: Oracle,
     /// initialized: pending OTP challenges
@@ -205,7 +207,7 @@ impl Boot {
         // 5b. MTP backfill: the 11 header timestamps through the origin
         // checkpoint, the block before the birthday, so the MTP window is
         // complete before the first scan. Their median is the birthday
-        // block's MTP: the day-zero anchor for `current_day`.
+        // block's MTP: day zero of the vault sweep's clock.
         let mut mtp = MtpTracker::default();
         mtp.backfill(checkpoint_height, |height| {
             let source = source.clone();
@@ -213,17 +215,16 @@ impl Boot {
         })
         .await
         .expect("FATAL: MTP backfill from Zebra failed");
-        MtpTracker::born(
-            mtp.next()
-                .expect("FATAL: birthday MTP unavailable from Zebra"),
-        );
+        let birthday = mtp
+            .next()
+            .expect("FATAL: birthday MTP unavailable from Zebra");
         tracing::info!(
             "boot: MTP backfilled from headers through checkpoint {}",
             u32::from(checkpoint_height)
         );
 
         // 6. Boot sync: scan from checkpoint to chain tip. The body is
-        // `apply_block` — the same one the run loop calls — with scratch
+        // `sync::apply` — the same one the run loop calls — with scratch
         // queues: arrivals from history are balance, not instruction, so
         // each block's intake lands in a queue that falls out of scope with
         // the iteration.
@@ -246,7 +247,7 @@ impl Boot {
                 .await
                 .expect("FATAL: block unavailable during boot sync");
 
-            mint::apply_block(
+            sync::apply(
                 &keys,
                 block,
                 next_height,
@@ -368,6 +369,7 @@ impl Boot {
             keys,
             sapling_prover,
             mtp,
+            birthday,
             oracle,
             challenges,
             access_code_key,

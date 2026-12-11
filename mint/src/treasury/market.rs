@@ -2,15 +2,16 @@
 
 use std::str;
 
-use time::Duration;
+use time::{Duration, Timestamp};
 use transparent::address::TransparentAddress;
+use zcash_keys::address::UnifiedAddress;
 use zcash_primitives::block::Block;
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 
 use super::{OtpCode, D_OTP};
-use crate::mint::{Expiry, Name, NameCommitment, NameNote, Timestamp, UnifiedAddress};
+use crate::note::{Expiry, Name, NameCommitment, NameNote};
 use crate::registry::listing::{encode_zec, BuyTerms};
 use crate::registry::Registry;
 

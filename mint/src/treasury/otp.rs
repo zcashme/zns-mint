@@ -8,12 +8,14 @@ use rand::RngExt;
 use subtle::ConstantTimeEq;
 use time::{Duration, Timestamp};
 use transparent::address::TransparentAddress;
+use zcash_keys::address::UnifiedAddress;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::Parameters;
 use zcash_protocol::memo::{Memo, MemoBytes};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::mint::{decode_controller_ua, Action, Name, Request, UnifiedAddress};
+use crate::note::request::Request;
+use crate::note::{decode_controller_ua, Action, Name};
 use crate::registry::listing::{decode_terms, encode_terms, Ask};
 
 /// Thirty minutes; §5.3: D_OTP.

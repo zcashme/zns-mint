@@ -6,11 +6,12 @@
 //! payer covers the fee. A refund is built on the tip pass after its
 //! payment's block.
 
+use zcash_keys::address::UnifiedAddress;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::BlockHeight;
 use zcash_protocol::value::Zatoshis;
 
-use crate::mint::{Name, UnifiedAddress};
+use crate::note::Name;
 
 /// Paid by every update, release, buy, list or delist request, and
 /// withheld from every refund. Equivalent to `ACTION_FEE * 100`.

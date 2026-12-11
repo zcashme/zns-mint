@@ -25,9 +25,8 @@ use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 
 use super::NameNote;
-use crate::mint::{REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 use crate::wallet::{TreeError, Wallet};
-use crate::{treasury, MintKeys, Network, NETWORK};
+use crate::{treasury, MintKeys, Network, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 /// Why a Name Note transaction was not built. The caller retries next tip.
 /// Only [`PrepareError::FeeUnfunded`] means the Treasury could not cover

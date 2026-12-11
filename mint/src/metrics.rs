@@ -42,7 +42,7 @@ use tokio::task;
 use tokio::time::sleep;
 use zcash_protocol::consensus::BlockHeight;
 
-use crate::mint::Name;
+use crate::note::Name;
 
 /// Scrape endpoint, reachable from the host through the QEMU forward.
 pub const METRICS_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 9464);

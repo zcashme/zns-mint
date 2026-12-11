@@ -15,22 +15,20 @@ use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
+use zcash_keys::address::UnifiedAddress;
 use zcash_protocol::consensus::BranchId;
 use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
-use zns_mint::mint::mtp::MtpTracker;
-use zns_mint::mint::note::assemble;
-use zns_mint::mint::{
-    note, relay, Action, MintInbound, Request, Term, UnifiedAddress, REGISTRY_ACCOUNT,
-    TREASURY_ACCOUNT,
-};
+use zns_mint::note::request::{self, MintInbound, Request};
+use zns_mint::note::{assemble, Action, Term};
 use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
-use zns_mint::treasury::{self, Market, MarketRefusal, OtpCode, OtpQueue};
+use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue};
 use zns_mint::wallet::CONFIRMATIONS;
+use zns_mint::zcash::mtp::MtpTracker;
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
-use zns_mint::{metrics, mint, NETWORK};
+use zns_mint::{metrics, sync, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 #[tokio::main]
 async fn main() {
@@ -47,6 +45,7 @@ async fn main() {
         keys,
         sapling_prover,
         mut mtp,
+        birthday,
         oracle,
         mut challenges,
         access_code_key,
@@ -159,7 +158,7 @@ async fn main() {
                     .next()
                     .expect("FATAL: MTP unavailable before a mempool relay");
                 let target_height = tip + 1;
-                let candidate = note::decrypt_treasury_transaction(
+                let candidate = request::decrypt_treasury_transaction(
                     &tx,
                     tip,
                     &keys.treasury,
@@ -308,13 +307,12 @@ async fn main() {
         // MTP still names the previous tip's day. Catch-up may cross a
         // midnight; `today` after apply is the same local the oracle
         // gets, and the sweep sees the diff.
-        let previous_day = mtp
-            .current_day()
-            .expect("FATAL: MTP unavailable before catch-up");
+        let previous_day =
+            (mtp.next().expect("FATAL: MTP unavailable before catch-up") - birthday).whole_days();
 
         // Connect every missing canonical block in strict order: the block
         // found above the fork point first, then each next one fetched with
-        // retry. `apply_block` is the one body shared with boot.
+        // retry. `sync::apply` is the one body shared with boot.
         // Requests whose code was spent while their block was applied.
         // The request pass must not open a second code for them.
         let mut answered: Vec<Request> = Vec::new();
@@ -349,7 +347,7 @@ async fn main() {
             let payments = treasury::transparent_payments(&block);
             // `block_mtp` is the block's own clock: a challenge expired
             // by it completes nothing in it, and the law reads it.
-            let (arrivals, block_mtp) = mint::apply_block(
+            let (arrivals, block_mtp) = sync::apply(
                 &keys,
                 block,
                 next_height,
@@ -723,9 +721,7 @@ async fn main() {
             .next()
             .expect("FATAL: MTP unavailable at the applied tip");
 
-        let today = mtp
-            .current_day()
-            .expect("FATAL: MTP unavailable at the applied tip");
+        let today = (mtp_now - birthday).whole_days();
         // The rate the oracle holds now: the round this tip started is not
         // in it yet, and does not reprice the requests below.
         let rate = oracle.borrow().current();

@@ -38,7 +38,7 @@ use zcash_protocol::{PoolType, ShieldedPool};
 use zip32::{AccountId, Scope};
 
 use super::Wallet;
-use crate::mint::{REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
+use crate::{REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 /// Errors produced by the mint's fixed-account in-memory WalletDb.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
