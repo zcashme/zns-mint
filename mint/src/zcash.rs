@@ -1,7 +1,9 @@
-//! The seam between the mint and its Zebra full node.
+//! The seam between the mint and its Zebra full node, and the consensus
+//! clock the mint keeps over that node's headers.
 
 pub mod chain;
 pub mod mempool;
+pub mod mtp;
 pub mod submit;
 
 pub use chain::{ChainClient, TipSession};

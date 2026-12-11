@@ -1,6 +1,5 @@
 //! Shared protocol logic for ZNS minting and wallet operations.
 
-pub mod mtp;
 pub mod note;
 
 // The Name Note type and its codec.
@@ -29,6 +28,7 @@ use crate::registry::listing::{decode_terms, Ask, Listing};
 use crate::registry::protection::AccessCode;
 use crate::treasury;
 use crate::wallet::{Wallet, WalletError};
+use crate::zcash::mtp::MtpTracker;
 use crate::{registry, MintKeys, Network, NETWORK, REGISTRY_ACCOUNT};
 
 /// The longest name a memo accepts.
@@ -402,7 +402,7 @@ pub fn apply_block(
     height: BlockHeight,
     wallet: &mut Wallet<Network>,
     registry: &mut registry::Registry,
-    mtp: &mut mtp::MtpTracker,
+    mtp: &mut MtpTracker,
 ) -> (Vec<(TxId, MintInbound, Zatoshis)>, Timestamp) {
     let cursor = wallet.tip();
     assert_eq!(

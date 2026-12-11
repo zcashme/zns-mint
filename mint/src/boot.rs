@@ -38,13 +38,13 @@ use zns_canon::{custody, identity};
 use ceremony::write_genesis_statement;
 use ceremony::{load_manifest, require_anchor_on_chain, require_established_ceremony};
 
-use crate::mint::mtp::MtpTracker;
 use crate::mint::note::NameNoteQueue;
 use crate::registry::protection::{self, AccessCodeDerivationKey, ProtectedNames};
 use crate::registry::Registry;
 use crate::treasury::pricing::{self, Oracle};
 use crate::treasury::{Market, OtpQueue, RefundQueue, RequestQueue, MIN_TREASURY_BALANCE};
 use crate::wallet::{Wallet, CONFIRMATIONS};
+use crate::zcash::mtp::MtpTracker;
 use crate::zcash::{self, CanonicalBlockSource, ChainClient};
 use crate::{metrics, mint, Network, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
