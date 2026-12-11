@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use blake2b_simd::Params;
 use secrecy::ExposeSecret;
+use time::Timestamp;
 use tokio::time::sleep;
 use zcash_client_backend::data_api::chain::ChainState;
 use zcash_client_backend::data_api::WalletRead as _;
@@ -76,6 +77,8 @@ pub struct Boot {
     pub sapling_prover: LocalTxProver,
     /// produced: backfilled before the first scan
     pub mtp: MtpTracker,
+    /// produced: the birthday block's MTP, day zero of the sweep clock
+    pub birthday: Timestamp,
     /// must not: fail-closed at birth — the first price or no start
     pub oracle: Oracle,
     /// initialized: pending OTP challenges
@@ -204,7 +207,7 @@ impl Boot {
         // 5b. MTP backfill: the 11 header timestamps through the origin
         // checkpoint, the block before the birthday, so the MTP window is
         // complete before the first scan. Their median is the birthday
-        // block's MTP: the day-zero anchor for `current_day`.
+        // block's MTP: day zero of the vault sweep's clock.
         let mut mtp = MtpTracker::default();
         mtp.backfill(checkpoint_height, |height| {
             let source = source.clone();
@@ -212,10 +215,9 @@ impl Boot {
         })
         .await
         .expect("FATAL: MTP backfill from Zebra failed");
-        MtpTracker::born(
-            mtp.next()
-                .expect("FATAL: birthday MTP unavailable from Zebra"),
-        );
+        let birthday = mtp
+            .next()
+            .expect("FATAL: birthday MTP unavailable from Zebra");
         tracing::info!(
             "boot: MTP backfilled from headers through checkpoint {}",
             u32::from(checkpoint_height)
@@ -367,6 +369,7 @@ impl Boot {
             keys,
             sapling_prover,
             mtp,
+            birthday,
             oracle,
             challenges,
             access_code_key,

@@ -44,6 +44,7 @@ async fn main() {
         keys,
         sapling_prover,
         mut mtp,
+        birthday,
         oracle,
         mut challenges,
         access_code_key,
@@ -305,9 +306,8 @@ async fn main() {
         // MTP still names the previous tip's day. Catch-up may cross a
         // midnight; `today` after apply is the same local the oracle
         // gets, and the sweep sees the diff.
-        let previous_day = mtp
-            .current_day()
-            .expect("FATAL: MTP unavailable before catch-up");
+        let previous_day =
+            (mtp.next().expect("FATAL: MTP unavailable before catch-up") - birthday).whole_days();
 
         // Connect every missing canonical block in strict order: the block
         // found above the fork point first, then each next one fetched with
@@ -720,9 +720,7 @@ async fn main() {
             .next()
             .expect("FATAL: MTP unavailable at the applied tip");
 
-        let today = mtp
-            .current_day()
-            .expect("FATAL: MTP unavailable at the applied tip");
+        let today = (mtp_now - birthday).whole_days();
         // The rate the oracle holds now: the round this tip started is not
         // in it yet, and does not reprice the requests below.
         let rate = oracle.borrow().current();
