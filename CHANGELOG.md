@@ -1,5 +1,29 @@
 # Changelog
 
+## The mint module is gone: note, sync and zcash::mtp hold its parts (#733)
+
+2026-12-11
+
+`mint/src/mint.rs` and `mint/src/mint/` are gone. What they held moved:
+
+- `mint::note` is `note`, with `note::assemble`. `Name`, `Action`,
+  `NameCommitment`, `MAX_NAME_LEN` and `JULIAN_YEAR` are in `note`.
+- `Request`, `MintInbound`, `decrypt_treasury_memos` and
+  `decrypt_treasury_transaction` are in `note::request`.
+- `mint::mtp` is `zcash::mtp`.
+- `mint::apply_block` is `sync::apply`.
+- `mint::relay` is `treasury::relay`, and `treasury::challenge` is private.
+- `TREASURY_ACCOUNT` and `REGISTRY_ACCOUNT` are at the library root, and
+  `MIN_TREASURY_BALANCE` is in `treasury`.
+- `mint` no longer re-exports `UnifiedAddress` and `Timestamp`.
+
+The birthday block's MTP is `Boot::birthday`, not a global in the MTP
+clock: `MtpTracker::born` and `MtpTracker::current_day` are gone, and the
+run loop computes the day from the two. The Registry applies each
+transaction through `Registry::apply_transaction`; `accept_claim`,
+`accept_transition` and `follow_spends` are private, and `adopt_anchors`
+is gone. No behaviour changes.
+
 ## The Sapling parameters load before the sync (#727)
 
 2026-12-10
