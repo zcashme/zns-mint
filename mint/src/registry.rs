@@ -15,10 +15,11 @@ use std::fmt;
 
 use orchard::note::Nullifier;
 use time::Timestamp;
+use zcash_keys::address::UnifiedAddress;
 use zcash_protocol::consensus::BlockHeight;
 
-use crate::mint::{Action, Name, NameCommitment, Request, UnifiedAddress};
-use crate::note::{Expiry, NameNote, Term};
+use crate::mint::Request;
+use crate::note::{Action, Expiry, Name, NameCommitment, NameNote, Term};
 
 // ---------------------------------------------------------------------------
 // NameRecord — a confirmed state in one name's chain

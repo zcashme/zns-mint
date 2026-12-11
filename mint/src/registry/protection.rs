@@ -23,7 +23,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use zns_canon::access_code::{self, purpose_key};
 
 use crate::boot::HttpsClient;
-use crate::mint::Name;
+use crate::note::Name;
 
 /// Supabase project HTTP origin. PostgREST only.
 const PROTECTION_HOST: &str = "https://cclrkfymckyjfufvqedr.supabase.co";

@@ -1,12 +1,11 @@
 //! A listing: what a list note says about a name on sale.
 
 use transparent::address::TransparentAddress;
-use zcash_keys::address::Address;
+use zcash_keys::address::{Address, UnifiedAddress};
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::value::Zatoshis;
 
-use crate::mint::{Action, Name, NameCommitment, UnifiedAddress};
-use crate::note::Expiry;
+use crate::note::{Action, Expiry, Name, NameCommitment};
 
 /// An auction's terms. The start block quotes `start_price`. The end
 /// block quotes `min_price` and is the last block that sells.

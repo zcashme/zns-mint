@@ -11,6 +11,7 @@ use orchard::note::{ExtractedNoteCommitment, Nullifier};
 use orchard::note_encryption::IronwoodDomain;
 use orchard::value::NoteValue;
 use time::{Duration, Timestamp};
+use zcash_address::unified::{Address, Container as _, Encoding, Revision};
 use zcash_client_backend::data_api::DecryptedTransaction;
 use zcash_client_backend::{decrypt_transaction, TransferType};
 use zcash_keys::address::UnifiedAddress;
@@ -24,10 +25,160 @@ use zip32::AccountId;
 
 pub mod assemble;
 
-use crate::mint::{decode_controller_ua, Action, Name, NameCommitment};
 use crate::registry::listing::{decode_terms, encode_terms, Listing};
 use crate::registry::Registry;
 use crate::{RegistryKeys, TreasuryKeys, NETWORK, TREASURY_ACCOUNT};
+
+/// A ZcashName
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Name(String);
+
+impl Name {
+    /// Attempts to parse a string into a valid ZNS name.
+    pub fn parse(s: &str) -> Option<Self> {
+        let bytes = s.as_bytes();
+        if bytes.is_empty() || bytes.len() > MAX_NAME_LEN {
+            return None;
+        }
+        if bytes.iter().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9')) {
+            Some(Self(s.to_string()))
+        } else {
+            None
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The longest name a memo accepts.
+pub const MAX_NAME_LEN: usize = 63;
+
+/// ZNS action kinds.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Action {
+    /// Point a name to an address
+    Claim,
+    /// Rebinds a name to a new address
+    Update,
+    /// Terminates a name's linkage to an address
+    Release,
+    /// Spends the holder's note and binds the buyer. The name stays live.
+    Sale,
+    /// Lists the name at a fixed price.
+    List,
+    /// Removes a listing.
+    Delist,
+    /// Lists the name at a falling price.
+    Auction,
+}
+
+impl Action {
+    /// Returns the canonical ASCII verb for this action.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Action::Claim => "claim",
+            Action::Update => "update",
+            Action::Release => "release",
+            Action::Sale => "sale",
+            Action::List => "list",
+            Action::Delist => "delist",
+            Action::Auction => "auction",
+        }
+    }
+
+    /// Parses the canonical ASCII verb — the inverse of [`Self::as_str`].
+    pub fn parse(verb: &str) -> Option<Self> {
+        match verb {
+            "claim" => Some(Action::Claim),
+            "update" => Some(Action::Update),
+            "release" => Some(Action::Release),
+            "sale" => Some(Action::Sale),
+            "list" => Some(Action::List),
+            "delist" => Some(Action::Delist),
+            "auction" => Some(Action::Auction),
+            _ => None,
+        }
+    }
+
+    /// True when this action terminates a registration.
+    pub const fn is_release(self) -> bool {
+        matches!(self, Action::Release)
+    }
+
+    /// True when this action creates a fresh registration (spends an
+    /// anchor, not a predecessor).
+    pub const fn is_claim(self) -> bool {
+        matches!(self, Action::Claim)
+    }
+
+    /// True when this action rebinds an existing registration to a new
+    /// address or term.
+    pub const fn is_update(self) -> bool {
+        matches!(self, Action::Update)
+    }
+
+    /// True when this action hands the name to a buyer.
+    pub const fn is_sale(self) -> bool {
+        matches!(self, Action::Sale)
+    }
+
+    /// True when this action is a list challenge.
+    pub const fn is_list(self) -> bool {
+        matches!(self, Action::List)
+    }
+
+    /// True when this action is a delist challenge.
+    pub const fn is_delist(self) -> bool {
+        matches!(self, Action::Delist)
+    }
+
+    /// True when this action is an auction challenge.
+    pub const fn is_auction(self) -> bool {
+        matches!(self, Action::Auction)
+    }
+}
+
+/// A ZNS name-chain commitment: the cmx of a mined Name Note, which its
+/// successor names as `prev`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NameCommitment(ExtractedNoteCommitment);
+
+impl NameCommitment {
+    /// Wraps the cmx a Name Note's action published.
+    pub fn from_cmx(cmx: ExtractedNoteCommitment) -> Self {
+        Self(cmx)
+    }
+
+    /// Deserializes from the canonical 32-byte little-endian representation.
+    pub fn from_bytes(bytes: &[u8; 32]) -> Option<Self> {
+        ExtractedNoteCommitment::from_bytes(bytes)
+            .into_option()
+            .map(Self)
+    }
+
+    /// Serializes to the canonical 32-byte little-endian representation.
+    pub fn to_bytes(&self) -> [u8; 32] {
+        self.0.to_bytes()
+    }
+}
+
+/// Decodes a controller UA: known receivers only, at least one shielded.
+pub(crate) fn decode_controller_ua<P: Parameters>(
+    network: &P,
+    ua_str: &str,
+) -> Option<UnifiedAddress> {
+    let (net, revision, container) = Address::decode(ua_str).ok()?;
+    if net != network.network_type()
+        || revision != Revision::R0
+        || !container.metadata_items().is_empty()
+    {
+        return None;
+    }
+    let ua = UnifiedAddress::try_from(container).ok()?;
+    (ua.unknown().is_empty() && (ua.has_orchard() || ua.has_sapling())).then_some(ua)
+}
 
 /// A Name transition (§3.2), typed so every action carries exactly its
 /// legal fields.

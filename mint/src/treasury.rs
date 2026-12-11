@@ -45,7 +45,8 @@ use zcash_protocol::value::{BalanceError, Zatoshis};
 use zcash_protocol::ShieldedPool;
 use zip321::{Payment, TransactionRequest};
 
-use crate::mint::{Action, Name, Request};
+use crate::mint::Request;
+use crate::note::{Action, Name};
 use crate::wallet::{Wallet, CONFIRMATIONS};
 use crate::zcash::CanonicalBlockSource;
 use crate::{Network, TreasuryKeys, NETWORK, TREASURY_ACCOUNT};
