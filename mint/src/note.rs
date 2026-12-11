@@ -114,11 +114,6 @@ impl Action {
         matches!(self, Action::Update)
     }
 
-    /// True when this action hands the name to a buyer.
-    pub const fn is_sale(self) -> bool {
-        matches!(self, Action::Sale)
-    }
-
     /// True when this action is a list challenge.
     pub const fn is_list(self) -> bool {
         matches!(self, Action::List)

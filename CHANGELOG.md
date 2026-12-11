@@ -8,6 +8,8 @@
 
 - `mint::note` is `note`, with `note::assemble`. `Name`, `Action`,
   `NameCommitment`, `MAX_NAME_LEN` and `JULIAN_YEAR` are in `note`.
+- `NameNote`, `Expiry`, `Term`, `DecryptedNameNote` and
+  `decrypt_name_notes`, which `mint` re-exported, are under `note` only.
 - `Request`, `MintInbound`, `decrypt_treasury_memos` and
   `decrypt_treasury_transaction` are in `note::request`.
 - `mint::mtp` is `zcash::mtp`.
@@ -17,12 +19,13 @@
   `MIN_TREASURY_BALANCE` is in `treasury`.
 - `mint` no longer re-exports `UnifiedAddress` and `Timestamp`.
 
-The birthday block's MTP is `Boot::birthday`, not a global in the MTP
-clock: `MtpTracker::born` and `MtpTracker::current_day` are gone, and the
-run loop computes the day from the two. The Registry applies each
-transaction through `Registry::apply_transaction`; `accept_claim`,
-`accept_transition` and `follow_spends` are private, and `adopt_anchors`
-is gone. No behaviour changes.
+The birthday block's MTP is the new field `Boot::birthday`, not a global
+in the MTP clock: `MtpTracker::born` and `MtpTracker::current_day` are
+gone, and the run loop computes the day from the two. The Registry applies
+each transaction through `Registry::apply_transaction`, which takes the
+new `registry::RegistryOutput`; `accept_claim`, `accept_transition` and
+`follow_spends` are private, and `adopt_anchors` is gone.
+`Action::is_sale`, which had no callers, is gone. No behaviour changes.
 
 ## The Sapling parameters load before the sync (#727)
 
