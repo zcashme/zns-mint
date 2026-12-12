@@ -12,7 +12,7 @@ USAGE:
                        --input-capsule <PATH>
     zns-migrate target --manifest <TOML> --upgrade-document <BYTES> \\
                        --attestation-bundle <BUNDLE> --transport-dir <DIR> \\
-                       --output-capsule <PATH> [--replace-after-verified-migration]
+                       --output-capsule <PATH>
 
 Source and target may start in either order. Target waits until source marks
 the transport directory, then publishes an attested offer before source
@@ -31,12 +31,9 @@ Source copies the custody manifest in the open from the input capsule's
 directory and publishes it beside the ciphertext; it is the only ceremony
 file on the channel. The seed stays sealed.
 Use a fresh directory for each attempt. The capsule stays outside it.
-Target will not overwrite an existing capsule unless
---replace-after-verified-migration is set.
+Target will not overwrite an existing capsule.
 
---transport dir:<DIR> is the same channel as --transport-dir.
---transport unix:<PATH> is not implemented.
---timeout-secs <N> is how long to wait for the peer (default 120, max 86400).
+--timeout-secs <N> is how long to wait for the peer (required, max 86400).
 
 The manifest TOML, the canonical upgrade document, and the Sigstore bundle
 stay outside the transport directory. Both sides require the zns-deployment
@@ -54,7 +51,6 @@ and that receipt, and the report measurement equals to_measurement and its
 guest policy equals to_guest_policy.
 ";
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_TIMEOUT_SECS: u64 = 24 * 60 * 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +68,6 @@ pub struct Args {
     pub transport_dir: PathBuf,
     pub input_capsule: Option<PathBuf>,
     pub output_capsule: Option<PathBuf>,
-    pub replace_after_verified_migration: bool,
     pub timeout: Duration,
 }
 
@@ -107,8 +102,7 @@ where
     let mut transport_dir = None;
     let mut input_capsule = None;
     let mut output_capsule = None;
-    let mut replace = false;
-    let mut timeout = DEFAULT_TIMEOUT;
+    let mut timeout = None;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -129,10 +123,6 @@ where
                 "transport",
                 value("--transport-dir", &mut args)?,
             )?,
-            "--transport" => {
-                let spec = value("--transport", &mut args)?;
-                set_once(&mut transport_dir, "transport", parse_transport(&spec)?)?;
-            }
             "--input-capsule" => set_once(
                 &mut input_capsule,
                 "--input-capsule",
@@ -143,14 +133,6 @@ where
                 "--output-capsule",
                 value("--output-capsule", &mut args)?,
             )?,
-            "--replace-after-verified-migration" => {
-                if replace {
-                    return Err(MigrateError::usage(
-                        "--replace-after-verified-migration was given twice",
-                    ));
-                }
-                replace = true;
-            }
             "--timeout-secs" => {
                 let text = value("--timeout-secs", &mut args)?;
                 let secs: u64 = text.parse().map_err(|_| {
@@ -161,7 +143,7 @@ where
                         "--timeout-secs must be 1..={MAX_TIMEOUT_SECS}"
                     )));
                 }
-                timeout = Duration::from_secs(secs);
+                timeout = Some(Duration::from_secs(secs));
             }
             other => {
                 return Err(MigrateError::usage(format!("unknown argument {other}")));
@@ -176,16 +158,12 @@ where
         .ok_or_else(|| MigrateError::usage("--attestation-bundle is required"))?;
     let transport_dir =
         transport_dir.ok_or_else(|| MigrateError::usage("--transport-dir is required"))?;
+    let timeout = timeout.ok_or_else(|| MigrateError::usage("--timeout-secs is required"))?;
 
     match role {
         Role::Source => {
             if output_capsule.is_some() {
                 return Err(MigrateError::usage("source does not take --output-capsule"));
-            }
-            if replace {
-                return Err(MigrateError::usage(
-                    "source does not take --replace-after-verified-migration",
-                ));
             }
             if input_capsule.is_none() {
                 return Err(MigrateError::usage("--input-capsule is required"));
@@ -209,7 +187,6 @@ where
         transport_dir: PathBuf::from(transport_dir),
         input_capsule: input_capsule.map(PathBuf::from),
         output_capsule: output_capsule.map(PathBuf::from),
-        replace_after_verified_migration: replace,
         timeout,
     }))
 }
@@ -232,21 +209,4 @@ fn value(flag: &str, args: &mut impl Iterator<Item = String>) -> Result<String, 
         )));
     }
     Ok(value)
-}
-
-fn parse_transport(spec: &str) -> Result<String, MigrateError> {
-    if let Some(path) = spec.strip_prefix("dir:") {
-        if path.is_empty() {
-            return Err(MigrateError::usage("--transport dir: needs a directory"));
-        }
-        return Ok(path.to_string());
-    }
-    if spec.starts_with("unix:") {
-        return Err(MigrateError::usage(
-            "unix transport is not implemented; use --transport-dir",
-        ));
-    }
-    Err(MigrateError::usage(format!(
-        "--transport {spec} is not a dir: path"
-    )))
 }
