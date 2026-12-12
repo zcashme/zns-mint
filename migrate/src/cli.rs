@@ -7,10 +7,10 @@ pub const USAGE: &str = "\
 zns-migrate — move a sealed ZNS seed to the next measured guest
 
 USAGE:
-    zns-migrate source --manifest <TOML> --upgrade-document <BYTES> \\
+    zns-migrate source --upgrade-document <BYTES> \\
                        --attestation-bundle <BUNDLE> --transport-dir <DIR> \\
                        --input-capsule <PATH> --timeout-secs <N>
-    zns-migrate target --manifest <TOML> --upgrade-document <BYTES> \\
+    zns-migrate target --upgrade-document <BYTES> \\
                        --attestation-bundle <BUNDLE> --transport-dir <DIR> \\
                        --output-capsule <PATH> --timeout-secs <N>
 
@@ -35,17 +35,17 @@ Target will not overwrite an existing capsule.
 
 --timeout-secs <N> is how long to wait for the peer, at most 86400.
 
-The manifest TOML, the canonical upgrade document, and the Sigstore bundle
-stay outside the transport directory. Both sides require the zns-deployment
-release workflow to have attested that document before a sealing key is
-derived. Source requires the target report's measurement to equal
-to_measurement and its guest policy to equal to_guest_policy. It also
-requires its own report to match from_measurement and from_guest_policy, and
-the input capsule's file hash and fingerprint to match the manifest, before
-it unseals. Target requires the source report's measurement to equal
-from_measurement and its guest policy to equal from_guest_policy, and that
-report must bind the offer, the ciphertext, and the custody manifest,
-before it installs a capsule.
+The upgrade document and the Sigstore bundle stay outside the transport
+directory. Every upgrade field is read from the attested document bytes. Both
+sides require the zns-deployment release workflow to have attested that
+document before a sealing key is derived. Source requires the target report's
+measurement to equal to_measurement and its guest policy to equal
+to_guest_policy. It also requires its own report to match from_measurement and
+from_guest_policy, and the input capsule's file hash and fingerprint to match
+the document, before it unseals. Target requires the source report's
+measurement to equal from_measurement and its guest policy to equal
+from_guest_policy, and that report must bind the offer, the ciphertext, and
+the custody manifest, before it installs a capsule.
 Source accepts the receipt only when receipt_attestation.bin binds that offer
 and that receipt, and the report measurement equals to_measurement and its
 guest policy equals to_guest_policy.
@@ -62,7 +62,6 @@ pub enum Role {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Args {
     pub role: Role,
-    pub manifest: PathBuf,
     pub upgrade_document: PathBuf,
     pub attestation_bundle: PathBuf,
     pub transport_dir: PathBuf,
@@ -96,7 +95,6 @@ where
         }
     };
 
-    let mut manifest = None;
     let mut upgrade_document = None;
     let mut attestation_bundle = None;
     let mut transport_dir = None;
@@ -107,7 +105,6 @@ where
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
-            "--manifest" => set_once(&mut manifest, "--manifest", value("--manifest", &mut args)?)?,
             "--upgrade-document" => set_once(
                 &mut upgrade_document,
                 "--upgrade-document",
@@ -151,7 +148,6 @@ where
         }
     }
 
-    let manifest = manifest.ok_or_else(|| MigrateError::usage("--manifest is required"))?;
     let upgrade_document =
         upgrade_document.ok_or_else(|| MigrateError::usage("--upgrade-document is required"))?;
     let attestation_bundle = attestation_bundle
@@ -181,7 +177,6 @@ where
 
     Ok(Command::Run(Args {
         role,
-        manifest: PathBuf::from(manifest),
         upgrade_document: PathBuf::from(upgrade_document),
         attestation_bundle: PathBuf::from(attestation_bundle),
         transport_dir: PathBuf::from(transport_dir),

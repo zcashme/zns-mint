@@ -31,6 +31,9 @@ use thiserror::Error;
 /// Domain separation for [`manifest_hash`].
 pub const UPGRADE_DOMAIN: &[u8] = b"ZNS_UPGRADE_V1";
 
+/// The only [`UpgradeManifest::version`] that [`decode`] accepts.
+pub const UPGRADE_VERSION: u32 = 1;
+
 /// GitHub organization login whose releases may authorize an upgrade.
 pub const ZCASHME_ORG: &str = "zcashme";
 
@@ -194,27 +197,78 @@ pub fn verify_zcashme_digest(
     }))
 }
 
-/// Accept `manifest` when `document` is its canonical encoding and a zcashme
-/// workflow attested those bytes.
+/// Read the fields back from [`canonical_encoding`] bytes.
 ///
-/// Attesting the manifest, rather than only the guest image, keeps
-/// `to_measurement` inside the signed asset.
+/// # Errors
+///
+/// Returns [`UpgradeError::ManifestBytes`] when `document` is not exactly one
+/// canonical encoding: too short, followed by more bytes, of a version other
+/// than [`UPGRADE_VERSION`], or with a release name that is not UTF-8.
+pub fn decode(document: &[u8]) -> Result<UpgradeManifest, UpgradeError> {
+    let mut rest = document;
+    let version = u32::from_le_bytes(take(&mut rest)?);
+    if version != UPGRADE_VERSION {
+        return Err(UpgradeError::ManifestBytes);
+    }
+    let sequence = u64::from_le_bytes(take(&mut rest)?);
+    let from_measurement = take(&mut rest)?;
+    let to_measurement = take(&mut rest)?;
+    let from_guest_policy = u64::from_le_bytes(take(&mut rest)?);
+    let to_guest_policy = u64::from_le_bytes(take(&mut rest)?);
+    let seed_fingerprint = take(&mut rest)?;
+    let source_capsule_hash = take(&mut rest)?;
+    let artifact_hash = take(&mut rest)?;
+    let release_len = u32::from_le_bytes(take(&mut rest)?);
+    if usize::try_from(release_len).ok() != Some(rest.len()) {
+        return Err(UpgradeError::ManifestBytes);
+    }
+    let release = std::str::from_utf8(rest)
+        .map_err(|_| UpgradeError::ManifestBytes)?
+        .to_owned();
+    Ok(UpgradeManifest {
+        version,
+        sequence,
+        from_measurement,
+        to_measurement,
+        from_guest_policy,
+        to_guest_policy,
+        seed_fingerprint,
+        source_capsule_hash,
+        artifact_hash,
+        release,
+    })
+}
+
+fn take<const N: usize>(rest: &mut &[u8]) -> Result<[u8; N], UpgradeError> {
+    let (head, tail) = rest
+        .split_first_chunk::<N>()
+        .ok_or(UpgradeError::ManifestBytes)?;
+    *rest = tail;
+    Ok(*head)
+}
+
+/// Read the upgrade from `document`, the signed bytes, and require that a
+/// zcashme workflow attested exactly those bytes.
+///
+/// Attesting the document, rather than only the guest image, keeps
+/// `to_measurement` inside the signed asset. Every field comes from the
+/// signed bytes; no unsigned copy is read.
 ///
 /// # Errors
 ///
 /// Returns [`UpgradeError::ManifestBytes`] before any signature check when
-/// `document` is not [`canonical_encoding`]. Other errors match
+/// `document` is not one canonical encoding. Other errors match
 /// [`verify_zcashme_asset`].
-pub fn authorize_manifest(
-    manifest: &UpgradeManifest,
+pub fn authorize_document(
     document: &[u8],
     release: &ZcashmeRelease<'_>,
-) -> Result<(), UpgradeError> {
-    if document != canonical_encoding(manifest) {
+) -> Result<UpgradeManifest, UpgradeError> {
+    let manifest = decode(document)?;
+    if canonical_encoding(&manifest) != document {
         return Err(UpgradeError::ManifestBytes);
     }
     verify_zcashme_asset(document, release, &manifest.release)?;
-    Ok(())
+    Ok(manifest)
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
