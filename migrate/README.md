@@ -39,7 +39,8 @@ zns-migrate target \
   --upgrade-document /state/upgrade.bin \
   --attestation-bundle /state/upgrade.bundle.jsonl \
   --transport-dir /migration \
-  --output-capsule /state/keys/zns_seed.capsule
+  --output-capsule /state/keys/zns_seed.capsule \
+  --timeout-secs 86400
 
 # Current guest, the one that holds the capsule
 zns-migrate source \
@@ -47,7 +48,8 @@ zns-migrate source \
   --upgrade-document /state/upgrade.bin \
   --attestation-bundle /state/upgrade.bundle.jsonl \
   --transport-dir /migration \
-  --input-capsule /state/keys/zns_seed.capsule
+  --input-capsule /state/keys/zns_seed.capsule \
+  --timeout-secs 86400
 ```
 
 ![Migration sequence. The host supplies the upgrade files. Source and target authorize them, then exchange the offer, ciphertext, and receipt through the shared directory. The target keeps the new capsule. The source still has the old one.](docs/migration.png)
@@ -56,7 +58,7 @@ Target publishes an X25519 offer and an SNP report over that offer. Source check
 
 Source publishes only the custody manifest, which the transfer report binds alongside the offer and the ciphertext. Target decrypts only when that report matches, its measurement is `from_measurement`, and its guest policy is `from_guest_policy`. It installs only the custody manifest beside the new capsule. It seals a new capsule, reads that file back, and unseals it again. The receipt and a report over the receipt are written only when the reopened seed matches. Source accepts the receipt only when that report matches, its measurement is `to_measurement`, and its guest policy is `to_guest_policy`.
 
-Target leaves an existing capsule in place unless `--replace-after-verified-migration` is set. Source leaves its original capsule on disk after it exits. A finished run copies the seed: both guests can still unseal it. Retiring the source capsule is not done yet.
+Target leaves an existing capsule in place. Source leaves its original capsule on disk after it exits. A finished run copies the seed: both guests can still unseal it. Retiring the source capsule is not done yet.
 
 The attested manifest includes `sequence`. This binary does not compare it with a stored custody generation, so an older attested manifest for the same source measurement is still accepted.
 

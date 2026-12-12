@@ -40,14 +40,14 @@ pub fn run(
         .as_deref()
         .ok_or_else(|| MigrateError::usage("--output-capsule is required"))?;
     transport::capsule_outside_transport(output, transport.dir())?;
-    guard_outputs(output, args.replace_after_verified_migration)?;
+    guard_outputs(output)?;
 
     info!(
         manifest = hex::encode(upgrade::manifest_hash(manifest)),
         "target waiting"
     );
     transport.target_begin()?;
-    guard_outputs(output, args.replace_after_verified_migration)?;
+    guard_outputs(output)?;
 
     let mut rng = SysRng;
     let keypair = migration::generate_ephemeral_keypair(&mut rng)?;
@@ -116,7 +116,7 @@ pub fn run(
     let mut pending = vec![(staged, output.to_path_buf())];
     pending.push(stage_custody_manifest(output, &custody_manifest)?);
     pending.push(attestation);
-    persist::commit_files(pending, args.replace_after_verified_migration)?;
+    persist::commit_files(pending)?;
 
     let persisted = capsule::read_capsule_file(output)?;
     let parsed = prove_persisted(sealing_key, &seed, &persisted)?;
@@ -154,16 +154,16 @@ pub fn run(
     Ok(())
 }
 
-fn guard_outputs(output: &Path, replace: bool) -> Result<(), MigrateError> {
+fn guard_outputs(output: &Path) -> Result<(), MigrateError> {
     if output.file_name() == Some(OsStr::new(ATTESTATION_FILE)) {
         return Err(MigrateError::usage(format!(
             "--output-capsule cannot be named {ATTESTATION_FILE}; that name is the attestation"
         )));
     }
-    persist::guard_output(output, replace)?;
+    persist::guard_output(output)?;
     let dir = persist::containing_dir(output);
-    persist::guard_output(&dir.join(custody::FILE), replace)?;
-    persist::guard_output(&dir.join(ATTESTATION_FILE), replace)
+    persist::guard_output(&dir.join(custody::FILE))?;
+    persist::guard_output(&dir.join(ATTESTATION_FILE))
 }
 
 /// The mint refuses to boot without `keys/zns_attestation.bin`, a report that
