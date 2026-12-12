@@ -1,5 +1,18 @@
 # Changelog
 
+## canon: the seed's ID key signs SEV-SNP ID blocks (#741)
+
+2026-12-12
+
+`zns-canon` gains `id_key`. `IdKey::from_seed` derives an ECDSA P-384 key
+from the seed: HKDF-SHA-384 with info `ZNS_ID_KEY_V1` gives 56 bytes `c`,
+and the private key is `(c mod (n - 1)) + 1` (FIPS 186-5, appendix A.2.1).
+`id_block` builds the 96-byte ID block of AMD 56860 Table 73 for a measurement
+and a policy. `IdKey::sign` returns the 4096-byte ID authentication structure
+of Table 74, with no author key, in the signature and key layouts of Tables 141
+and 142. `IdKey::digest` is the `ID_KEY_DIGEST` a report from a guest launched
+under that block carries. Nothing calls it yet.
+
 ## migrate: the upgrade's facts come from the signed upgrade.bin (#737)
 
 2026-12-12
