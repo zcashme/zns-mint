@@ -1,5 +1,18 @@
 # Changelog
 
+## migrate: the upgrade's facts come from the signed upgrade.bin (#737)
+
+2026-12-12
+
+`zns-migrate` reads every upgrade field from `--upgrade-document`, the bytes
+the `zns-deployment` release workflow attests. `--manifest` is gone, and so is
+the TOML parsing that ran before any signature check. `zns-canon` gains
+`upgrade::decode`, the strict inverse of `canonical_encoding`, and
+`upgrade::authorize_document`, which decodes the document and then checks its
+attestation; it replaces `authorize_manifest`. The bytes the guests exchange
+and `manifest_hash` do not change. The guest init must stop passing
+`--manifest` in the same release.
+
 ## The mint module is gone: note, sync and zcash::mtp hold its parts (#733)
 
 2026-12-11

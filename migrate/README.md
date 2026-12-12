@@ -2,21 +2,19 @@
 
 One-shot move of a sealed ZNS seed from the guest that holds it (`source`) to the next measured guest (`target`).
 
-Both guests read the same three files, mounted from the host. They then talk to each other through one shared directory.
+Both guests read the same two files, mounted from the host. They then talk to each other through one shared directory.
 
 ## Files from the host
 
-`--manifest` is the upgrade TOML. It names the current measurement (`from_measurement`) and guest policy (`from_guest_policy`), the next measurement (`to_measurement`) and guest policy (`to_guest_policy`), the ZIP-32 seed fingerprint, the BLAKE2b-256 of the source capsule file, the SHA-256 of the new initrd, and the release tag. `release` must be the `v*` tag that workflow ran on, such as `v0.1.2`. People read this file. Guest policies are TOML integers, so `0x30000` is the usual form.
-
-`--upgrade-document` is the canonical form of those same fields, packed as bytes. This is the file the `zns-deployment` release workflow attests. The bytes are version, sequence, both measurements, both guest policies, the seed fingerprint, the source capsule hash, the artifact hash, and the release name.
+`--upgrade-document` is the upgrade, packed as bytes: version, sequence, the current measurement (`from_measurement`) and guest policy (`from_guest_policy`), the next measurement (`to_measurement`) and guest policy (`to_guest_policy`), the ZIP-32 seed fingerprint, the BLAKE2b-256 of the source capsule file, the SHA-256 of the new initrd, and the release name. `release` must be the `v*` tag that workflow ran on, such as `v0.1.2`. This is the file the `zns-deployment` release workflow attests, and `zns-migrate` reads every field from it. A release also carries `upgrade.toml`, the same fields for people to read; `zns-migrate` does not read it.
 
 `--attestation-bundle` is the Sigstore bundle from that release, downloaded with `gh attestation download`. It proves `.github/workflows/release.yml` in `zns-deployment` attested the canonical document.
 
-Before either guest derives a sealing key, the canonical document must match the TOML, and the bundle must verify. A change to `to_measurement` in the TOML no longer matches the bundle, so the migration stops.
+Before either guest derives a sealing key, the bundle must verify over the document's exact bytes. A changed `to_measurement` no longer matches the bundle, so the migration stops.
 
 ## The shared directory
 
-`--transport-dir` is only the channel between the two guests. Both can write there, so nothing in it authorizes the move. Use a fresh directory for each attempt. The three files above, and both capsules, stay outside it.
+`--transport-dir` is only the channel between the two guests. Both can write there, so nothing in it authorizes the move. Use a fresh directory for each attempt. The two files above, and both capsules, stay outside it.
 
 ```text
 source.ready
@@ -35,7 +33,6 @@ Either side may start first. Target waits until source writes `source.ready`.
 ```bash
 # Next guest, the one that will hold the new capsule
 zns-migrate target \
-  --manifest /state/upgrade.toml \
   --upgrade-document /state/upgrade.bin \
   --attestation-bundle /state/upgrade.bundle.jsonl \
   --transport-dir /migration \
@@ -44,7 +41,6 @@ zns-migrate target \
 
 # Current guest, the one that holds the capsule
 zns-migrate source \
-  --manifest /state/upgrade.toml \
   --upgrade-document /state/upgrade.bin \
   --attestation-bundle /state/upgrade.bundle.jsonl \
   --transport-dir /migration \
