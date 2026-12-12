@@ -20,35 +20,8 @@ impl StagedCapsule {
         &self.temp
     }
 
+    /// Link the staged file to `dest`. The link fails if `dest` exists.
     pub fn install(self, dest: &Path) -> Result<(), MigrateError> {
-        match fs::symlink_metadata(dest) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(MigrateError::transport(format!(
-                    "{} is a symlink",
-                    dest.display()
-                )));
-            }
-            Ok(meta) if !meta.is_file() => {
-                return Err(MigrateError::transport(format!(
-                    "{} is not a file",
-                    dest.display()
-                )));
-            }
-            Ok(_) => {
-                return Err(MigrateError::transport(format!(
-                    "{} already exists",
-                    dest.display()
-                )));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(MigrateError::io(
-                    format!("inspect {}", dest.display()),
-                    error,
-                ));
-            }
-        }
-
         fs::hard_link(&self.temp, dest).map_err(|error| {
             MigrateError::io(
                 format!("link {} to {}", self.temp.display(), dest.display()),
@@ -77,10 +50,6 @@ pub fn stage_file(dest: &Path, bytes: &[u8], mode: u32) -> Result<StagedCapsule,
     stage_mode(dest, bytes, mode)
 }
 
-struct Placed {
-    dest: PathBuf,
-}
-
 /// Link every staged file into place. A failure removes the files this call
 /// created.
 pub fn commit_files(files: Vec<(StagedCapsule, PathBuf)>) -> Result<(), MigrateError> {
@@ -92,12 +61,12 @@ pub fn commit_files(files: Vec<(StagedCapsule, PathBuf)>) -> Result<(), MigrateE
         if let Err(error) = staged.install(&dest) {
             return finish_rollback(error, &placed);
         }
-        placed.push(Placed { dest });
+        placed.push(dest);
     }
     Ok(())
 }
 
-fn finish_rollback(error: MigrateError, placed: &[Placed]) -> Result<(), MigrateError> {
+fn finish_rollback(error: MigrateError, placed: &[PathBuf]) -> Result<(), MigrateError> {
     if let Err(undo_error) = undo(placed) {
         return Err(rollback_error(error, undo_error));
     }
@@ -108,11 +77,11 @@ fn rollback_error(error: MigrateError, undo_error: MigrateError) -> MigrateError
     MigrateError::transport(format!("{error}; rollback failed: {undo_error}"))
 }
 
-fn undo(placed: &[Placed]) -> Result<(), MigrateError> {
-    for item in placed.iter().rev() {
-        fs::remove_file(&item.dest)
-            .map_err(|error| MigrateError::io(format!("remove {}", item.dest.display()), error))?;
-        sync_parent(&item.dest)?;
+fn undo(placed: &[PathBuf]) -> Result<(), MigrateError> {
+    for dest in placed.iter().rev() {
+        fs::remove_file(dest)
+            .map_err(|error| MigrateError::io(format!("remove {}", dest.display()), error))?;
+        sync_parent(dest)?;
     }
     Ok(())
 }
@@ -140,7 +109,7 @@ fn stage_mode(dest: &Path, bytes: &[u8], mode: u32) -> Result<StagedCapsule, Mig
     Ok(StagedCapsule { temp })
 }
 
-/// Refuse to start a target that would destroy an existing capsule by typo.
+/// Refuse a destination that already exists.
 pub fn guard_output(path: &Path) -> Result<(), MigrateError> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => Err(MigrateError::transport(format!(

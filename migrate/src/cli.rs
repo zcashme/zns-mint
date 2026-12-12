@@ -9,10 +9,10 @@ zns-migrate — move a sealed ZNS seed to the next measured guest
 USAGE:
     zns-migrate source --manifest <TOML> --upgrade-document <BYTES> \\
                        --attestation-bundle <BUNDLE> --transport-dir <DIR> \\
-                       --input-capsule <PATH>
+                       --input-capsule <PATH> --timeout-secs <N>
     zns-migrate target --manifest <TOML> --upgrade-document <BYTES> \\
                        --attestation-bundle <BUNDLE> --transport-dir <DIR> \\
-                       --output-capsule <PATH>
+                       --output-capsule <PATH> --timeout-secs <N>
 
 Source and target may start in either order. Target waits until source marks
 the transport directory, then publishes an attested offer before source
@@ -33,7 +33,7 @@ file on the channel. The seed stays sealed.
 Use a fresh directory for each attempt. The capsule stays outside it.
 Target will not overwrite an existing capsule.
 
---timeout-secs <N> is how long to wait for the peer (required, max 86400).
+--timeout-secs <N> is how long to wait for the peer, at most 86400.
 
 The manifest TOML, the canonical upgrade document, and the Sigstore bundle
 stay outside the transport directory. Both sides require the zns-deployment
@@ -120,7 +120,7 @@ where
             )?,
             "--transport-dir" => set_once(
                 &mut transport_dir,
-                "transport",
+                "--transport-dir",
                 value("--transport-dir", &mut args)?,
             )?,
             "--input-capsule" => set_once(

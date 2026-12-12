@@ -39,7 +39,8 @@ zns-migrate target \
   --upgrade-document /state/upgrade.bin \
   --attestation-bundle /state/upgrade.bundle.jsonl \
   --transport-dir /migration \
-  --output-capsule /state/keys/zns_seed.capsule
+  --output-capsule /state/keys/zns_seed.capsule \
+  --timeout-secs 86400
 
 # Current guest, the one that holds the capsule
 zns-migrate source \
@@ -47,7 +48,8 @@ zns-migrate source \
   --upgrade-document /state/upgrade.bin \
   --attestation-bundle /state/upgrade.bundle.jsonl \
   --transport-dir /migration \
-  --input-capsule /state/keys/zns_seed.capsule
+  --input-capsule /state/keys/zns_seed.capsule \
+  --timeout-secs 86400
 ```
 
 ![Migration sequence. The host supplies the upgrade files. Source and target authorize them, then exchange the offer, ciphertext, and receipt through the shared directory. The target keeps the new capsule. The source still has the old one.](docs/migration.png)
