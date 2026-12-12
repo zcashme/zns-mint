@@ -21,6 +21,7 @@ pub mod attestation;
 pub mod capsule;
 pub mod custody;
 pub mod genesis;
+pub mod id_key;
 pub mod identity;
 pub mod migration;
 #[cfg(feature = "non-tee")]
