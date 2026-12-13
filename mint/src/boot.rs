@@ -15,7 +15,7 @@ use time::Timestamp;
 use tokio::time::sleep;
 use zcash_client_backend::data_api::chain::ChainState;
 use zcash_client_backend::data_api::WalletRead as _;
-use zcash_keys::keys::{ReceiverRequirement, UnifiedAddressRequest};
+use zcash_keys::keys::UnifiedAddressRequest;
 use zcash_proofs::prover::LocalTxProver;
 use zcash_proofs::{SAPLING_OUTPUT_NAME, SAPLING_SPEND_NAME};
 use zcash_protocol::consensus::{BlockHeight, Parameters as _};
@@ -373,11 +373,7 @@ async fn origin_checkpoint(source: &CanonicalBlockSource, birthday: BlockHeight)
     chain_state
 }
 
-pub const TREASURY_ADDRESS_REQUEST: UnifiedAddressRequest = UnifiedAddressRequest::unsafe_custom(
-    ReceiverRequirement::Require,
-    ReceiverRequirement::Require,
-    ReceiverRequirement::Omit,
-);
+pub const TREASURY_ADDRESS_REQUEST: UnifiedAddressRequest = UnifiedAddressRequest::ORCHARD;
 
 fn mint_identity(keys: &MintKeys) -> (String, String) {
     let (treasury_addr, _) = keys
