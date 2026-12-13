@@ -139,7 +139,7 @@ pub fn issue_refund(
         ),
         request,
         CONFIRMATIONS,
-        &SpendPolicy::shielded_pools([ShieldedPool::Sapling, ShieldedPool::Ironwood]),
+        &SpendPolicy::shielded_pools([ShieldedPool::Ironwood]),
         None,
         None,
     ) {

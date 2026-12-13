@@ -1,5 +1,28 @@
 # Changelog
 
+## The mint no longer reads or spends Sapling (#753)
+
+2026-12-13
+
+The Treasury reads requests paid in Ironwood only, and the wallet keeps
+no Sapling notes, nullifiers, spends or memos. Refunds spend Ironwood
+only, like OTP relays (#752) and the vault sweep. From NU8, ZIP 219
+closes the Sapling pool to new value, and the Treasury's address has
+had no Sapling receiver since #750.
+
+- A request paid to a Sapling receiver of an earlier Treasury address
+  is not read: no name and no refund. The payment stays in the
+  Treasury, where the mint does not see it.
+- The Treasury's existing Sapling notes are abandoned. They are not
+  counted in `zns_mint_treasury_zec`, so the gauge falls by their value.
+- Still Sapling-shaped: the scanner trial-decrypts Sapling outputs with
+  the full viewing keys, because upstream builds a key without its
+  Sapling part only in test builds; the wallet keeps the Sapling note
+  commitment tree that upstream's `WalletCommitmentTrees` requires; and
+  boot still loads the Sapling parameters, because upstream's
+  transaction builder takes a Sapling prover.
+- The published Registry viewing key does not change.
+
 ## migrate: the sign role signs a release's ID block with the seed's ID key (#751)
 
 2026-12-13
