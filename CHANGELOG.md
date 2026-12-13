@@ -1,6 +1,6 @@
 # Changelog
 
-## migrate: the sign role signs a release's ID block with the seed's ID key (#747)
+## migrate: the sign role signs a release's ID block with the seed's ID key (#751)
 
 2026-12-13
 
