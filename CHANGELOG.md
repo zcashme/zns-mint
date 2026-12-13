@@ -1,5 +1,24 @@
 # Changelog
 
+## migrate: the sign role signs a release's ID block with the seed's ID key (#747)
+
+2026-12-13
+
+`zns-migrate sign` reads one release's `zns-<network>-snp-measurement.txt`,
+96 lowercase hex digits and a newline. It requires the zns-deployment release
+workflow to have attested that file for `--tag`, under the name for the
+network zns-migrate was built for, then unseals `--input-capsule` with the key
+of its own launch and writes `id-block.bin` and `id-auth.bin` to `--out-dir`:
+the ID block for that measurement and `LAUNCH_POLICY`, signed with the seed's
+ID key. It does not overwrite them. zns-migrate gains a `testnet` feature that
+names its network. `zns-canon` gains `upgrade::verify_zcashme_named_asset`,
+which also requires the attested subject with that digest to carry the given
+name, so one network's release file does not pass for the other's, and
+`SealedTo::for_this_launch`, which picks `IdKey` when the guest's own report
+carries an ID key digest and `Measurement` when it does not. Source and target
+do not change. No release runs `sign` yet; the image must also build
+zns-migrate with `--features testnet` for testnet.
+
 ## canon: the sealing key can be bound to the launch's ID key (#743)
 
 2026-12-13

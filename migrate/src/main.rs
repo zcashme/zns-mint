@@ -4,6 +4,7 @@ mod error;
 mod handoff;
 mod manifest;
 mod persist;
+mod sign;
 mod source;
 mod target;
 mod transport;
@@ -39,6 +40,7 @@ where
             let _ = tracing_subscriber::fmt().with_target(false).try_init();
             execute(args)
         }
+        Command::Sign(args) => sign::run(&args),
     }
 }
 

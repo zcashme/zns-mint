@@ -7,7 +7,7 @@ use zns_canon::upgrade::{self, UpgradeManifest, ZcashmeRelease};
 use crate::error::MigrateError;
 
 const MAX_BYTES: u64 = 64 * 1024;
-const MAX_BUNDLE_BYTES: u64 = 1024 * 1024;
+pub(crate) const MAX_BUNDLE_BYTES: u64 = 1024 * 1024;
 const MAX_RELEASE_LEN: usize = 256;
 
 pub fn authorize(document: &Path, bundle: &Path) -> Result<UpgradeManifest, MigrateError> {
@@ -42,7 +42,7 @@ fn check(manifest: &UpgradeManifest) -> Result<(), MigrateError> {
     Ok(())
 }
 
-fn read_regular(path: &Path, max_bytes: u64) -> Result<Vec<u8>, MigrateError> {
+pub(crate) fn read_regular(path: &Path, max_bytes: u64) -> Result<Vec<u8>, MigrateError> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => {
             return Err(MigrateError::manifest(format!(
