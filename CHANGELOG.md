@@ -1,5 +1,16 @@
 # Changelog
 
+## zns-migrate checks each attestation report once (#763)
+
+2026-12-13
+
+`migrate/src/attest.rs` is gone. `source`, `target` and `sign` call
+`zns_canon::attestation::stored` directly and compare the measurement and
+guest policy with the upgrade document. Its refusal of a zero measurement
+and a zero policy could no longer fail: canon refuses both before it
+returns a report. Every check and every error a migration or a signature
+can meet is unchanged.
+
 ## zns-migrate sign takes the upgrade document (#758)
 
 2026-12-13

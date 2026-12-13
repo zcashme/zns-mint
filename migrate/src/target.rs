@@ -13,7 +13,6 @@ use zns_canon::migration::{self, MigrationOffer};
 use zns_canon::sealing::{get_attestation, SealingKey};
 use zns_canon::upgrade::{self, UpgradeManifest};
 
-use crate::attest::{self, require_measurement, require_policy};
 use crate::cli::Args;
 use crate::error::MigrateError;
 use crate::handoff::{self, MigrationReceipt};
@@ -56,17 +55,14 @@ pub fn run(
     if attestation.as_bytes().is_empty() {
         return Err(MigrateError::transport("TEE returned an empty attestation"));
     }
-    let offer_report = attest::verified_report(attestation.as_bytes(), &report_data)?;
-    require_measurement(
-        &offer_report.measurement,
-        &manifest.to_measurement,
-        MigrateError::Measurement,
-    )?;
-    require_policy(
-        offer_report.guest_policy,
-        manifest.to_guest_policy,
-        MigrateError::GuestPolicy,
-    )?;
+    let offer_report =
+        zns_canon::attestation::stored(attestation.as_bytes().to_vec(), &report_data)?;
+    if offer_report.measurement != manifest.to_measurement {
+        return Err(MigrateError::Measurement);
+    }
+    if offer_report.guest_policy != manifest.to_guest_policy {
+        return Err(MigrateError::GuestPolicy);
+    }
     transport.publish_offer(&handoff::encode_offer(&offer))?;
     transport.publish_attestation(attestation.as_bytes())?;
     info!("offer attested");
@@ -76,17 +72,13 @@ pub fn run(
     let custody_manifest = transport.wait_ceremony(custody::FILE)?;
     let transfer = handoff::decode_transfer(&transfer_bytes)?;
     let expected = handoff::transfer_report_data(&offer, &transfer, &custody_manifest);
-    let source = attest::verified_report(&source_report, &expected)?;
-    require_measurement(
-        &source.measurement,
-        &manifest.from_measurement,
-        MigrateError::SourceMeasurement,
-    )?;
-    require_policy(
-        source.guest_policy,
-        manifest.from_guest_policy,
-        MigrateError::SourceGuestPolicy,
-    )?;
+    let source = zns_canon::attestation::stored(source_report.to_vec(), &expected)?;
+    if source.measurement != manifest.from_measurement {
+        return Err(MigrateError::SourceMeasurement);
+    }
+    if source.guest_policy != manifest.from_guest_policy {
+        return Err(MigrateError::SourceGuestPolicy);
+    }
     let seed = {
         let seed = migration::decrypt_seed(&keypair.secret, &offer, &transfer)?;
         drop(keypair);
@@ -121,17 +113,14 @@ pub fn run(
     if receipt_attestation.as_bytes().is_empty() {
         return Err(MigrateError::transport("TEE returned an empty attestation"));
     }
-    let receipt_launch = attest::verified_report(receipt_attestation.as_bytes(), &receipt_report)?;
-    require_measurement(
-        &receipt_launch.measurement,
-        &manifest.to_measurement,
-        MigrateError::Measurement,
-    )?;
-    require_policy(
-        receipt_launch.guest_policy,
-        manifest.to_guest_policy,
-        MigrateError::GuestPolicy,
-    )?;
+    let receipt_launch =
+        zns_canon::attestation::stored(receipt_attestation.as_bytes().to_vec(), &receipt_report)?;
+    if receipt_launch.measurement != manifest.to_measurement {
+        return Err(MigrateError::Measurement);
+    }
+    if receipt_launch.guest_policy != manifest.to_guest_policy {
+        return Err(MigrateError::GuestPolicy);
+    }
     transport.publish_receipt(&handoff::encode_receipt(&receipt))?;
     transport.publish_receipt_attestation(receipt_attestation.as_bytes())?;
     info!(

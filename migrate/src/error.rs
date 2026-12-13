@@ -44,17 +44,11 @@ pub enum MigrateError {
     #[error("source measurement is not authorized")]
     SourceMeasurement,
 
-    #[error("attestation measurement is all zeros")]
-    ZeroMeasurement,
-
     #[error("target guest policy is not authorized")]
     GuestPolicy,
 
     #[error("source guest policy is not authorized")]
     SourceGuestPolicy,
-
-    #[error("attestation guest policy is zero")]
-    ZeroGuestPolicy,
 
     #[error("capsule fingerprint is not the authorized seed")]
     SeedFingerprint,
