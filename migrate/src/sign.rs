@@ -1,20 +1,14 @@
-use zns_canon::attestation::LAUNCH_POLICY;
 use zns_canon::capsule;
 use zns_canon::id_key::{id_block, IdKey};
-use zns_canon::sealing::{derive_sealing_key, SealedTo};
-use zns_canon::upgrade::{verify_zcashme_named_asset, ZcashmeRelease};
+use zns_canon::sealing::{derive_sealing_key, get_attestation, SealedTo};
+use zns_canon::upgrade;
 
+use crate::attest::{self, require_measurement, require_policy};
 use crate::cli::SignArgs;
 use crate::error::MigrateError;
-use crate::manifest::{read_regular, MAX_BUNDLE_BYTES};
+use crate::manifest;
 use crate::persist;
-
-#[cfg(feature = "testnet")]
-const NETWORK: &str = "testnet";
-#[cfg(not(feature = "testnet"))]
-const NETWORK: &str = "mainnet";
-
-const MEASUREMENT_HEX_LEN: usize = 96;
+use crate::source::require_source_capsule;
 
 pub fn run(args: &SignArgs) -> Result<(), MigrateError> {
     let id_block_path = args.out_dir.join("id-block.bin");
@@ -22,21 +16,31 @@ pub fn run(args: &SignArgs) -> Result<(), MigrateError> {
     persist::guard_output(&id_block_path)?;
     persist::guard_output(&id_auth_path)?;
 
-    let text = read_regular(&args.measurement, MEASUREMENT_HEX_LEN as u64 + 1)?;
-    let measurement = parse_measurement(&text)?;
-    let bundle = read_regular(&args.attestation_bundle, MAX_BUNDLE_BYTES)?;
-    let name = format!("zns-{NETWORK}-snp-measurement.txt");
-    verify_zcashme_named_asset(
-        &text,
-        &name,
-        &ZcashmeRelease::deployment(&bundle),
-        &args.tag,
+    let manifest = manifest::authorize(&args.upgrade_document, &args.attestation_bundle)?;
+    let mut report_data = [0u8; 64];
+    report_data[..32].copy_from_slice(&upgrade::manifest_hash(&manifest));
+    let report = get_attestation(&report_data)?;
+    if report.as_bytes().is_empty() {
+        return Err(MigrateError::transport("TEE returned an empty attestation"));
+    }
+    let own = attest::verified_report(report.as_bytes(), &report_data)?;
+    require_measurement(
+        &own.measurement,
+        &manifest.from_measurement,
+        MigrateError::SourceMeasurement,
+    )?;
+    require_policy(
+        own.guest_policy,
+        manifest.from_guest_policy,
+        MigrateError::SourceGuestPolicy,
     )?;
 
-    let sealing_key = derive_sealing_key(SealedTo::for_this_launch()?)?;
     let capsule_bytes = capsule::read_capsule_file(&args.input_capsule)?;
     let capsule = capsule::parse_capsule(&capsule_bytes)?;
-    let block = id_block(&measurement, LAUNCH_POLICY);
+    require_source_capsule(&manifest, &capsule_bytes, &capsule.fingerprint)?;
+
+    let sealing_key = derive_sealing_key(SealedTo::for_this_launch()?)?;
+    let block = id_block(&manifest.to_measurement, manifest.to_guest_policy);
     let auth = {
         let seed = capsule::unseal_seed(&sealing_key, &capsule)?;
         IdKey::from_seed(&seed).sign(&block)
@@ -52,27 +56,4 @@ pub fn run(args: &SignArgs) -> Result<(), MigrateError> {
             id_auth_path,
         ),
     ])
-}
-
-fn parse_measurement(text: &[u8]) -> Result<[u8; 48], MigrateError> {
-    let digits = text
-        .strip_suffix(b"\n")
-        .filter(|digits| digits.len() == MEASUREMENT_HEX_LEN)
-        .filter(|digits| {
-            digits
-                .iter()
-                .all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
-        })
-        .ok_or_else(|| {
-            MigrateError::Sign("measurement must be 96 lowercase hex digits and a newline".into())
-        })?;
-    let mut measurement = [0u8; 48];
-    hex::decode_to_slice(digits, &mut measurement)
-        .map_err(|e| MigrateError::Sign(format!("measurement: {e}")))?;
-    if measurement == [0u8; 48] {
-        return Err(MigrateError::Sign(
-            "measurement must not be all zeros".into(),
-        ));
-    }
-    Ok(measurement)
 }
