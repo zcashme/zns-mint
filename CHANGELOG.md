@@ -1,6 +1,6 @@
 # Changelog
 
-## The identity document's log line says its mode (#757)
+## The identity document's log line says its mode (#759)
 
 2026-12-13
 
