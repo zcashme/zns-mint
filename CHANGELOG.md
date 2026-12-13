@@ -1,5 +1,21 @@
 # Changelog
 
+## The seed is sealed only under its own ID key (#755)
+
+2026-12-13
+
+A capsule sealed with the ID key sealing key (#743) can be opened by any
+image launched under the same ID key. `seal_seed` now reads the launch's
+own report and refuses to seal unless the launch's ID key is the one
+derived from the seed, so a host cannot launch a release under its own
+ID key and receive the seed in a capsule it can open.
+
+- The mint's boot, keygen and zns-migrate choose the sealing key from
+  their launch, like `zns-migrate sign` (#751): no ID block means the
+  measurement key, an ID block means the ID key.
+- A guest launched without an ID block, as every live guest is, keeps
+  exactly today's key.
+
 ## The mint no longer reads or spends Sapling (#753)
 
 2026-12-13

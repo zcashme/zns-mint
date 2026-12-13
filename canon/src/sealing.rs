@@ -27,15 +27,25 @@ impl Attestation {
     }
 }
 
-pub struct SealingKey([u8; 32]);
+pub struct SealingKey {
+    bytes: [u8; 32],
+    sealed_to: SealedTo,
+}
 
 impl SealingKey {
     pub fn new(bytes: [u8; 32]) -> Self {
-        Self(bytes)
+        Self {
+            bytes,
+            sealed_to: SealedTo::Measurement,
+        }
+    }
+
+    pub fn sealed_to(&self) -> SealedTo {
+        self.sealed_to
     }
 
     pub fn expose(&self) -> &[u8; 32] {
-        &self.0
+        &self.bytes
     }
 }
 
@@ -48,7 +58,7 @@ impl core::fmt::Debug for SealingKey {
 impl Drop for SealingKey {
     fn drop(&mut self) {
         use zeroize::Zeroize;
-        self.0.zeroize();
+        self.bytes.zeroize();
     }
 }
 
@@ -119,8 +129,37 @@ pub fn derive_sealing_key(sealed_to: SealedTo) -> Result<SealingKey, TeeError> {
     };
     firmware
         .get_derived_key(Some(1), request)
-        .map(SealingKey::new)
+        .map(|bytes| SealingKey { bytes, sealed_to })
         .map_err(|e| TeeError::SealingKey(format!("SEV-SNP get_derived_key: {e}")))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn require_own_id_key(
+    seed: &secrecy::Secret<[u8; crate::capsule::SEED_LEN]>,
+) -> Result<(), TeeError> {
+    use sev::firmware::guest::{AttestationReport, Firmware};
+    use sev::parser::ByteParser;
+
+    let mut firmware =
+        Firmware::open().map_err(|e| guest_open_error(e, "firmware open", TeeError::SealingKey))?;
+    let bytes = firmware
+        .get_report(None, Some([0; 64]), None)
+        .map_err(|e| TeeError::SealingKey(format!("SEV-SNP get_report: {e}")))?;
+    let report = AttestationReport::from_bytes(&bytes)
+        .map_err(|e| TeeError::SealingKey(format!("parse own report: {e}")))?;
+    if report.id_key_digest == crate::id_key::IdKey::from_seed(seed).digest() {
+        return Ok(());
+    }
+    Err(TeeError::SealingKey(
+        "ID key sealing: this launch's ID key is not the seed's own".into(),
+    ))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn require_own_id_key(
+    _seed: &secrecy::Secret<[u8; crate::capsule::SEED_LEN]>,
+) -> Result<(), TeeError> {
+    Err(TeeError::Unavailable)
 }
 
 #[cfg(target_os = "linux")]

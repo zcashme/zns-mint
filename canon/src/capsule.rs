@@ -54,6 +54,9 @@ pub enum CapsuleError {
     #[error("capsule sealing failed")]
     Seal,
 
+    #[error("capsule sealing refused: {0}")]
+    NotOwnIdKey(crate::sealing::TeeError),
+
     #[error("decrypted seed is not exactly {SEED_LEN} bytes")]
     BadSeedSize,
 
@@ -124,6 +127,9 @@ pub fn seal_seed<R>(
 where
     R: TryCryptoRng,
 {
+    if sealing_key.sealed_to() == crate::sealing::SealedTo::IdKey {
+        crate::sealing::require_own_id_key(seed).map_err(CapsuleError::NotOwnIdKey)?;
+    }
     let fingerprint = SeedFingerprint::from_seed(seed.expose_secret())
         .expect("ZIP-32 accepts 32-byte seeds")
         .to_bytes();
