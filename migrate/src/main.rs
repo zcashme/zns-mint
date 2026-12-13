@@ -51,7 +51,9 @@ pub(crate) fn execute(args: cli::Args) -> Result<(), MigrateError> {
         transport::trusted_outside_transport(path, channel.dir(), kind)?;
     }
     let loaded = manifest::authorize(&args.upgrade_document, &args.attestation_bundle)?;
-    let sealing_key = zns_canon::sealing::derive_sealing_key().map_err(MigrateError::Tee)?;
+    let sealing_key =
+        zns_canon::sealing::derive_sealing_key(zns_canon::sealing::SealedTo::Measurement)
+            .map_err(MigrateError::Tee)?;
     match args.role {
         cli::Role::Source => source::run(&sealing_key, &args, &loaded, &channel),
         cli::Role::Target => target::run(&sealing_key, &args, &loaded, &channel),

@@ -62,20 +62,71 @@ pub fn dev_sealing_key() -> SealingKey {
     SealingKey::new(Sha256::digest(DEV_SEALING_DOMAIN).into())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SealedTo {
+    Measurement,
+    IdKey,
+}
+
+pub fn sealing_tcb() -> sev::firmware::host::TcbVersion {
+    sev::firmware::host::TcbVersion::new(None, 9, 0, 28, 21)
+}
+
 #[cfg(target_os = "linux")]
-pub fn derive_sealing_key() -> Result<SealingKey, TeeError> {
+pub fn derive_sealing_key(sealed_to: SealedTo) -> Result<SealingKey, TeeError> {
     use sev::firmware::guest::{DerivedKey, Firmware, GuestFieldSelect};
 
     let mut firmware =
         Firmware::open().map_err(|e| guest_open_error(e, "firmware open", TeeError::SealingKey))?;
     let mut guest_fields = GuestFieldSelect::default();
     guest_fields.set_guest_policy(true);
-    guest_fields.set_measurement(true);
-    let request = DerivedKey::new(false, guest_fields, 0, 0, 0, None);
+    let request = match sealed_to {
+        SealedTo::Measurement => {
+            guest_fields.set_measurement(true);
+            DerivedKey::new(false, guest_fields, 0, 0, 0, None)
+        }
+        SealedTo::IdKey => {
+            let tcb = id_key_tcb(&mut firmware)?;
+            guest_fields.set_tcb_version(true);
+            DerivedKey::new(false, guest_fields, 0, 0, tcb, None)
+        }
+    };
     firmware
         .get_derived_key(Some(1), request)
         .map(SealingKey::new)
         .map_err(|e| TeeError::SealingKey(format!("SEV-SNP get_derived_key: {e}")))
+}
+
+#[cfg(target_os = "linux")]
+fn id_key_tcb(firmware: &mut sev::firmware::guest::Firmware) -> Result<u64, TeeError> {
+    use sev::firmware::guest::AttestationReport;
+    use sev::parser::ByteParser;
+    use sev::Generation;
+
+    let refuse = |reason: &str| TeeError::SealingKey(format!("ID key sealing: {reason}"));
+    let bytes = firmware
+        .get_report(None, Some([0; 64]), None)
+        .map_err(|e| refuse(&format!("SEV-SNP get_report: {e}")))?;
+    let report = AttestationReport::from_bytes(&bytes)
+        .map_err(|e| refuse(&format!("parse own report: {e}")))?;
+    if report.id_key_digest == [0; 48] {
+        return Err(refuse("the guest was launched without an ID block"));
+    }
+    if report.key_info.author_key_en() {
+        return Err(refuse("the guest was launched with an author key"));
+    }
+    let family = report
+        .cpuid_fam_id
+        .ok_or_else(|| refuse("own report has no CPU family"))?;
+    let model = report
+        .cpuid_mod_id
+        .ok_or_else(|| refuse("own report has no CPU model"))?;
+    let generation = Generation::try_from((family, model))
+        .map_err(|e| refuse(&format!("CPU family {family:#x} model {model:#x}: {e}")))?;
+    let tcb = sealing_tcb()
+        .to_bytes_with(generation)
+        .map_err(|e| refuse(&format!("encode TCB: {e}")))?;
+    Ok(u64::from_le_bytes(tcb))
 }
 
 #[cfg(target_os = "linux")]
@@ -106,7 +157,7 @@ pub fn get_attestation(report_data: &[u8; 64]) -> Result<Attestation, TeeError> 
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn derive_sealing_key() -> Result<SealingKey, TeeError> {
+pub fn derive_sealing_key(_sealed_to: SealedTo) -> Result<SealingKey, TeeError> {
     Err(TeeError::Unavailable)
 }
 
