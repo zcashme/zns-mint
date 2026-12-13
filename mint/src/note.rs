@@ -128,6 +128,10 @@ pub(crate) fn decode_controller_ua<P: Parameters>(
     network: &P,
     ua_str: &str,
 ) -> Option<UnifiedAddress> {
+    decode_record_ua(network, ua_str).filter(UnifiedAddress::has_orchard)
+}
+
+fn decode_record_ua<P: Parameters>(network: &P, ua_str: &str) -> Option<UnifiedAddress> {
     let (net, revision, container) = Address::decode(ua_str).ok()?;
     if net != network.network_type()
         || revision != Revision::R0
@@ -425,7 +429,7 @@ impl NameNote {
         }
 
         let name = Name::parse(parts[2])?;
-        let ua = decode_controller_ua(params, parts[3])?;
+        let ua = decode_record_ua(params, parts[3])?;
         let expires_at = Expiry::parse(parts[4])?;
 
         let mut prev_bytes = [0u8; 32];
