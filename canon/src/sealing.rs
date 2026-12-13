@@ -1,35 +1,17 @@
-//! The TEE seam: the two capabilities boot needs from the enclave —
-//! a per-instance sealing key for [`crate::capsule`], and an attestation
-//! report binding the mint's identity in `report_data`.
-//!
-//! Both talk to `/dev/sev-guest` and fail with [`TeeError::Unavailable`]
-//! wherever there is no SNP guest device. There is no fake: code running
-//! off the enclave either build with the `non-tee` feature and use
-//! [`dev_sealing_key`], or they have no attestation at all.
-
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum TeeError {
-    /// The TEE could not derive a sealing key (firmware unavailable, IOCTL
-    /// failure, wrong platform).
     #[error("TEE sealing-key derivation failed: {0}")]
     SealingKey(String),
 
-    /// The TEE could not produce a signed attestation report.
     #[error("TEE attestation report generation failed: {0}")]
     Attestation(String),
 
-    /// No SNP guest device on this platform. `non-tee` builds fall back to
-    /// [`dev_sealing_key`]; there is no dev attestation.
     #[error("TEE not available on this platform")]
     Unavailable,
 }
 
-/// A signed attestation report from the AMD Secure Processor.
-///
-/// The wire form (`bytes`) is what an external verifier parses; the mint
-/// treats it as opaque past this seam.
 #[derive(Clone, Debug)]
 pub struct Attestation {
     bytes: Vec<u8>,
@@ -40,24 +22,18 @@ impl Attestation {
         Self { bytes }
     }
 
-    /// The signed report as bytes; verifier-facing.
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes
     }
 }
 
-/// A sealing key: hardware-derived on the enclave, or the public
-/// dev-escape key in `non-tee` builds. Zeroized on drop; not `Clone`.
 pub struct SealingKey([u8; 32]);
 
 impl SealingKey {
-    /// Wraps raw key bytes. Prefer the constructors: this exists for
-    /// callers who already hold the bytes (e.g. test fixtures).
     pub fn new(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
 
-    /// The key bytes, for keying an AEAD.
     pub fn expose(&self) -> &[u8; 32] {
         &self.0
     }
@@ -76,15 +52,9 @@ impl Drop for SealingKey {
     }
 }
 
-/// Domain string mixed into [`dev_sealing_key`].
 #[cfg(feature = "non-tee")]
 const DEV_SEALING_DOMAIN: &[u8] = b"ZNS_DEV/sealing-key/v1";
 
-/// Development sealing key (`non-tee` builds): SHA-256 of a public domain
-/// string. **Anyone can derive this key** — it
-/// exists so development builds can seal and unseal their own capsules
-/// off the enclave. A dev-key boot cannot unseal a production capsule:
-/// the AEAD tag is the boundary between the two worlds.
 #[cfg(feature = "non-tee")]
 pub fn dev_sealing_key() -> SealingKey {
     use sha2::{Digest, Sha256};
@@ -92,18 +62,6 @@ pub fn dev_sealing_key() -> SealingKey {
     SealingKey::new(Sha256::digest(DEV_SEALING_DOMAIN).into())
 }
 
-/// Derives the per-instance sealing key from the SEV-SNP firmware:
-/// `firmware.get_derived_key` returns a VCEK-rooted, per-chip key mixed
-/// from exactly two guest fields, matching the capsule creator:
-///   guest_policy — launch conditions (debug, SMT, migration)
-///   measurement  — code identity (hash of the guest image)
-///
-/// `image_id` and `family_id` are deliberately excluded: they are
-/// hypervisor-supplied labels with no security content, and including
-/// them makes the key brittle to launch-blob drift. VCEK
-/// (`root_key_select = false`) is stable across reboots; VMRK is random
-/// per launch without a Migration Agent and would brick the capsule on
-/// first reboot.
 #[cfg(target_os = "linux")]
 pub fn derive_sealing_key() -> Result<SealingKey, TeeError> {
     use sev::firmware::guest::{DerivedKey, Firmware, GuestFieldSelect};
@@ -120,10 +78,6 @@ pub fn derive_sealing_key() -> Result<SealingKey, TeeError> {
         .map_err(|e| TeeError::SealingKey(format!("SEV-SNP get_derived_key: {e}")))
 }
 
-/// Classifies a guest-firmware open failure. A missing `/dev/sev-guest`
-/// means "this is not an SNP guest" — [`TeeError::Unavailable`], the
-/// promised off-platform signal. Any other failure is operational for
-/// the specific operation and carries the detail.
 #[cfg(target_os = "linux")]
 fn guest_open_error(
     e: std::io::Error,
@@ -139,8 +93,6 @@ fn guest_open_error(
     }
 }
 
-/// Requests an attestation report from the AMD Secure Processor whose
-/// `report_data` field carries the given 64 bytes verbatim.
 #[cfg(target_os = "linux")]
 pub fn get_attestation(report_data: &[u8; 64]) -> Result<Attestation, TeeError> {
     use sev::firmware::guest::Firmware;
@@ -153,9 +105,6 @@ pub fn get_attestation(report_data: &[u8; 64]) -> Result<Attestation, TeeError> 
     Ok(Attestation::new(bytes))
 }
 
-/// Non-SNP platforms compile the same functions; they fail with
-/// [`TeeError::Unavailable`] at runtime. Development uses
-/// [`dev_sealing_key`] and simply has no attestation.
 #[cfg(not(target_os = "linux"))]
 pub fn derive_sealing_key() -> Result<SealingKey, TeeError> {
     Err(TeeError::Unavailable)

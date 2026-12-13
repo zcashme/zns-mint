@@ -1,10 +1,3 @@
-//! The three user verbs against the live mint: claim, update, release.
-//!
-//! Update and release are gated by an on-chain OTP challenge the mint
-//! relays to the controller on record; the wallet reads its own challenge
-//! note and echoes the code. `D_OTP` is 1800 s of chain time, so echoes
-//! are paid promptly after the challenge is read.
-
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -16,21 +9,11 @@ use super::verify::{registry_commitment_keys, wait_for_verified_name_note, Verif
 
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// Pay `ZNS:claim:forever:<name>:<ua>`, wait for the mint, and verify the
-/// Name Note on chain. `name` must not be protected (no `zn_names` row), so
-/// the claim needs no access code.
-///
-/// Fails early if the mint logs that it refused the payment. The note
-/// must decrypt and match its `cmx` under `zns-verify`, carry `claim`, the
-/// user's UA, expiry `none`, value 0 and the non-tee Registry keys, and be
-/// one of the orders the mint logged as sent.
 pub async fn claim(stack: &mut Stack, name: &str) -> Result<VerifiedNameNote> {
     let mark = stack.mint.log_text().len();
     let memo = format!("ZNS:claim:forever:{name}:{}", stack.user.ua);
     let pay_txid = stack.user.pay_treasury(&memo).await?;
     eprintln!("claim payment txid {pay_txid}");
-    // Confirm the payment, then leave the tip still so mint's
-    // `exact_tip == cursor` gate can run intake (a racing tip skips it).
     stack.zebra.generate_blocks(1).await?;
 
     let deadline = Instant::now() + SETTLE_TIMEOUT;
@@ -63,10 +46,6 @@ pub async fn claim(stack: &mut Stack, name: &str) -> Result<VerifiedNameNote> {
     }
 }
 
-/// Pay the request that moves `prev`'s name to `to`, answer the challenge the
-/// mint relays to the current controller, verify the successor note binds
-/// `to`. The term slot is `none` — carried forward — because a forever
-/// record rejects a term-carrying update.
 pub async fn update(
     stack: &mut Stack,
     prev: &VerifiedNameNote,
@@ -75,17 +54,11 @@ pub async fn update(
     transition(stack, "update", Some("none"), prev, to).await
 }
 
-/// Pay the release request, answer the controller challenge, verify the
-/// release note that terminates the chain.
 pub async fn release(stack: &mut Stack, prev: &VerifiedNameNote) -> Result<VerifiedNameNote> {
     let ua = stack.user.ua.clone();
     transition(stack, "release", None, prev, &ua).await
 }
 
-/// One non-claim transition by the current controller, `stack.user`:
-/// request memo, OTP challenge, OTP response, successor. `ua` is the
-/// address the request names; the challenge is read at the controller's
-/// own.
 async fn transition(
     stack: &mut Stack,
     action: &str,
@@ -148,8 +121,6 @@ async fn transition(
     }
 }
 
-/// Poll the mint log after `mark` for the submitted Name Note. Returns the
-/// verified note once mint submits it and the chain carries it.
 async fn poll_submitted_note(
     stack: &mut Stack,
     mark: usize,
@@ -165,10 +136,6 @@ async fn poll_submitted_note(
     }
     let log = stack.mint.log_text();
     let tail = tail(&log, mark);
-    // An echo can be refunded or kept and still get its Name Note, so it
-    // only fails early on a memo the mint could not read. A rejected
-    // submission is not a failure: the mint retries it, and the chain says
-    // whether it lands.
     let refused = if action == "claim" {
         log::refused(tail, pay_txid)
     } else {
@@ -189,8 +156,6 @@ async fn poll_submitted_note(
         "verified Name Note height={} txid={}",
         note.height, note.txid
     );
-    // Read after the wait: an order that expired during it was sent again,
-    // and the mint logs a send before its transaction can be mined.
     let sent = name_notes_sent(log::tail(&stack.mint.log_text(), mark), name, action);
     if !sent.contains(&note.txid) {
         bail!(
@@ -201,10 +166,6 @@ async fn poll_submitted_note(
     Ok(Some(note))
 }
 
-/// Wait for the mint's `OTP sent` line for `name` and
-/// `action` after `mark`; returns the challenge txid. With `poke`, one block
-/// is mined if nothing came after 90 s. The happy path does not poke: the
-/// mint has to challenge from the block that carries the request.
 pub(crate) async fn wait_for_challenge(
     stack: &mut Stack,
     mark: usize,
@@ -254,12 +215,6 @@ pub(crate) async fn wait_for_challenge(
     }
 }
 
-/// Read the OTP code from the challenge note the wallet at `ua` received.
-///
-/// Mines until the challenge is in a block, then waits for the wallet to
-/// show it. A challenge mined just after broadcast can miss the wallet's
-/// mempool stream: the scan queues the block and the memo arrives on a
-/// later tip, so the chain keeps moving until `z_viewtransaction` answers.
 pub(crate) async fn read_otp(stack: &mut Stack, challenge_txid: &str, ua: &str) -> Result<String> {
     let deadline = Instant::now() + SETTLE_TIMEOUT;
     let mut from = stack.zebra.tip_height().await?;
@@ -304,7 +259,6 @@ pub(crate) async fn read_otp(stack: &mut Stack, challenge_txid: &str, ua: &str) 
         .with_context(|| format!("no OTP memo for {ua} in challenge {challenge_txid}"))
 }
 
-/// The six-digit code in a `ZNS:otp:` memo paid to `ua`.
 fn otp_from_view(view: &serde_json::Value, ua: &str) -> Option<String> {
     let outputs = view.get("outputs")?.as_array()?;
     for output in outputs {

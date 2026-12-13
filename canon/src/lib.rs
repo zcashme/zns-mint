@@ -1,16 +1,3 @@
-//! Shared ZNS custody cryptography.
-//!
-//! [`capsule`] seals the ZIP-32 seed. [`sealing`] is the TEE seam that
-//! derives the sealing key and requests a report. [`attestation`] verifies
-//! a SEV-SNP report against a pinned AMD ARK. [`custody`] is the manifest
-//! naming the seed the capsule holds. [`identity`] is the identity the
-//! mint publishes and attests at every boot.
-//!
-//! [`genesis`], [`upgrade`], and [`migration`] are the canonical statements
-//! for a finished ceremony and for moving that seed to a new measurement.
-//! [`regtest`] writes the dev `keys/` dir for regtest fixtures.
-//! Ceremony and migration orchestration stay outside this crate.
-
 #[cfg(all(feature = "non-tee", not(debug_assertions)))]
 compile_error!(
     "the non-tee feature is a development escape hatch (public sealing keys, no attestation) and must not be enabled in release/production builds"
@@ -32,8 +19,6 @@ pub mod upgrade;
 use blake2b_simd::Params as Blake2bParams;
 use zcash_protocol::consensus::NetworkType;
 
-/// The one spelling of each network: the custody manifest's `network` field
-/// and the published identity and genesis documents all write it.
 pub const fn network_label(network: NetworkType) -> &'static str {
     match network {
         NetworkType::Main => "mainnet",
@@ -42,8 +27,6 @@ pub const fn network_label(network: NetworkType) -> &'static str {
     }
 }
 
-/// BLAKE2b truncated to `N` bytes — the one hashing primitive in this
-/// crate. Domain separation stays at the call sites that define layouts.
 pub(crate) fn blake2b<const N: usize>(input: &[u8]) -> [u8; N] {
     let digest = Blake2bParams::new().hash_length(N).hash(input);
     let mut out = [0u8; N];

@@ -1,7 +1,3 @@
-//! Name Notes: the name and the transition types, their memo codec, the
-//! rseed derivation, the block scan that finds them, and the queue of
-//! the ones the mint decided to write.
-
 use std::str;
 
 use blake2b_simd::Params;
@@ -24,12 +20,10 @@ use crate::registry::listing::{decode_terms, encode_terms, Listing};
 use crate::registry::Registry;
 use crate::{RegistryKeys, NETWORK};
 
-/// A ZcashName
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Name(String);
 
 impl Name {
-    /// Attempts to parse a string into a valid ZNS name.
     pub fn parse(s: &str) -> Option<Self> {
         let bytes = s.as_bytes();
         if bytes.is_empty() || bytes.len() > MAX_NAME_LEN {
@@ -47,30 +41,20 @@ impl Name {
     }
 }
 
-/// The longest name a memo accepts.
 pub const MAX_NAME_LEN: usize = 63;
 
-/// ZNS action kinds.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Action {
-    /// Point a name to an address
     Claim,
-    /// Rebinds a name to a new address
     Update,
-    /// Terminates a name's linkage to an address
     Release,
-    /// Spends the holder's note and binds the buyer. The name stays live.
     Sale,
-    /// Lists the name at a fixed price.
     List,
-    /// Removes a listing.
     Delist,
-    /// Lists the name at a falling price.
     Auction,
 }
 
 impl Action {
-    /// Returns the canonical ASCII verb for this action.
     pub const fn as_str(self) -> &'static str {
         match self {
             Action::Claim => "claim",
@@ -83,7 +67,6 @@ impl Action {
         }
     }
 
-    /// Parses the canonical ASCII verb — the inverse of [`Self::as_str`].
     pub fn parse(verb: &str) -> Option<Self> {
         match verb {
             "claim" => Some(Action::Claim),
@@ -97,64 +80,50 @@ impl Action {
         }
     }
 
-    /// True when this action terminates a registration.
     pub const fn is_release(self) -> bool {
         matches!(self, Action::Release)
     }
 
-    /// True when this action creates a fresh registration (spends an
-    /// anchor, not a predecessor).
     pub const fn is_claim(self) -> bool {
         matches!(self, Action::Claim)
     }
 
-    /// True when this action rebinds an existing registration to a new
-    /// address or term.
     pub const fn is_update(self) -> bool {
         matches!(self, Action::Update)
     }
 
-    /// True when this action is a list challenge.
     pub const fn is_list(self) -> bool {
         matches!(self, Action::List)
     }
 
-    /// True when this action is a delist challenge.
     pub const fn is_delist(self) -> bool {
         matches!(self, Action::Delist)
     }
 
-    /// True when this action is an auction challenge.
     pub const fn is_auction(self) -> bool {
         matches!(self, Action::Auction)
     }
 }
 
-/// A ZNS name-chain commitment: the cmx of a mined Name Note, which its
-/// successor names as `prev`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NameCommitment(ExtractedNoteCommitment);
 
 impl NameCommitment {
-    /// Wraps the cmx a Name Note's action published.
     pub fn from_cmx(cmx: ExtractedNoteCommitment) -> Self {
         Self(cmx)
     }
 
-    /// Deserializes from the canonical 32-byte little-endian representation.
     pub fn from_bytes(bytes: &[u8; 32]) -> Option<Self> {
         ExtractedNoteCommitment::from_bytes(bytes)
             .into_option()
             .map(Self)
     }
 
-    /// Serializes to the canonical 32-byte little-endian representation.
     pub fn to_bytes(&self) -> [u8; 32] {
         self.0.to_bytes()
     }
 }
 
-/// Decodes a controller UA: known receivers only, at least one shielded.
 pub(crate) fn decode_controller_ua<P: Parameters>(
     network: &P,
     ua_str: &str,
@@ -170,48 +139,35 @@ pub(crate) fn decode_controller_ua<P: Parameters>(
     (ua.unknown().is_empty() && (ua.has_orchard() || ua.has_sapling())).then_some(ua)
 }
 
-/// A Name transition (§3.2), typed so every action carries exactly its
-/// legal fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NameNote {
-    /// Bind `name` to `ua` for `expires_at`; no predecessor exists.
     Claim {
         name: Name,
         ua: UnifiedAddress,
         expires_at: Expiry,
     },
-    /// Rebind and/or extend an existing registration. `expires_at` is the
-    /// carried-forward (§4.5.3) or extension-resulting expiration.
     Update {
         name: Name,
         ua: UnifiedAddress,
         expires_at: Expiry,
         prev: NameCommitment,
     },
-    /// Terminate the registration, retaining the address that was released.
-    /// Releases always encode the exact expiry field `none`.
     Release {
         name: Name,
         ua: UnifiedAddress,
         prev: NameCommitment,
     },
-    /// Hand the name to a buyer. Spends the holder's note, binds `ua`
-    /// for `expires_at`, and leaves the name live.
     Sale {
         name: Name,
         ua: UnifiedAddress,
         expires_at: Expiry,
         prev: NameCommitment,
     },
-    /// Put the name up for sale on `listing`'s terms. The owner's UA and
-    /// `expires_at` carry forward unchanged.
     List {
         listing: Listing,
         expires_at: Expiry,
         prev: NameCommitment,
     },
-    /// Take the name off the market. `ua` and `expires_at` carry forward
-    /// unchanged.
     Delist {
         name: Name,
         ua: UnifiedAddress,
@@ -243,7 +199,6 @@ impl NameNote {
         }
     }
 
-    /// The bound Unified Address, including the address retained by a release.
     pub fn ua(&self) -> &UnifiedAddress {
         match self {
             NameNote::Claim { ua, .. }
@@ -255,7 +210,6 @@ impl NameNote {
         }
     }
 
-    /// The committed expiration; absent only for a release.
     pub fn expires_at(&self) -> Option<Expiry> {
         match self {
             NameNote::Claim { expires_at, .. }
@@ -267,7 +221,6 @@ impl NameNote {
         }
     }
 
-    /// The predecessor's cmx, absent only for a claim.
     pub fn prev(&self) -> Option<NameCommitment> {
         match self {
             NameNote::Claim { .. } => None,
@@ -279,7 +232,6 @@ impl NameNote {
         }
     }
 
-    /// A listing's terms as the memo writes them; absent for every other verb.
     fn terms<P: Parameters>(&self, params: &P) -> Option<String> {
         match self {
             NameNote::List { listing, .. } => {
@@ -289,14 +241,6 @@ impl NameNote {
         }
     }
 
-    /// Encodes into the canonical zero-padded 512-byte memo under `params`.
-    ///
-    /// Total over valid `NameNote`s — the memo always fits, because every
-    /// field is validated at construction: `Name::parse` bounds the name,
-    /// `decode_controller_ua` bounds the address to known receivers, and
-    /// the time crate bounds the expiry. The longest, an auction with a
-    /// 63-byte name and a three-receiver UA, is 461 bytes on mainnet and
-    /// 468 on regtest.
     pub fn encode<P: Parameters>(&self, params: &P) -> [u8; 512] {
         let memo_string = format!(
             "ZNS:{}:{}",
@@ -309,8 +253,6 @@ impl NameNote {
         memo
     }
 
-    /// The record as the memo writes it between `ZNS:` and the predecessor:
-    /// `verb:name:ua:expiry`, and `:terms` for a list or an auction.
     pub fn fields<P: Parameters>(&self, params: &P) -> String {
         let expires_field = self.expires_at().unwrap_or(Expiry::Never).field_bytes();
         let terms = self
@@ -322,29 +264,22 @@ impl NameNote {
             self.action().as_str(),
             self.name().as_str(),
             self.ua().encode(params),
-            // `b"none"` or canonical ASCII digits — always UTF-8.
             String::from_utf8(expires_field).unwrap(),
             terms,
         )
     }
 
-    /// The note's rseed, derived from its record (zcashme/zns-mint#480):
-    /// BLAKE2b-256, personalization [`NAME_NOTE_PERSONALIZATION`], over
-    /// `kind ‖ I2LEOSP64(len(fields)) ‖ fields ‖ prev`.
     pub fn rseed<P: Parameters>(&self, params: &P) -> [u8; 32] {
         name_note_rseed(self.fields(params).as_bytes(), &self.prev_bytes())
     }
 
-    /// The predecessor's 32 bytes, all zero for a claim.
     fn prev_bytes(&self) -> [u8; 32] {
         self.prev().map(|r| r.to_bytes()).unwrap_or([0u8; 32])
     }
 }
 
-/// The binding domain of a Name Note's rseed: its BLAKE2b personalization.
 pub const NAME_NOTE_PERSONALIZATION: &[u8; 16] = b"ZNS___Name_Notes";
 
-/// The record kind of every Name Note.
 pub const NAME_NOTE_KIND: u8 = 0x01;
 
 fn name_note_rseed(fields: &[u8], prev: &[u8; 32]) -> [u8; 32] {
@@ -362,18 +297,13 @@ fn name_note_rseed(fields: &[u8], prev: &[u8; 32]) -> [u8; 32] {
         .expect("BLAKE2b-256 output is 32 bytes")
 }
 
-/// The `expires_at` field of a transition: a fixed Unix instant, or the
-/// exact ASCII value `none` for a registration without fixed expiration.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Expiry {
-    /// The exact ASCII bytes `none`.
     Never,
-    /// A Unix timestamp in whole seconds.
     At(Timestamp),
 }
 
 impl Expiry {
-    /// The canonical memo-field bytes.
     pub fn field_bytes(&self) -> Vec<u8> {
         match self {
             Expiry::Never => b"none".to_vec(),
@@ -381,12 +311,6 @@ impl Expiry {
         }
     }
 
-    /// Parses the memo field: canonical decimal, or exactly `none`.
-    ///
-    /// Canonical means digits only — no sign, no leading zeroes (except `0`
-    /// itself). Non-canonical spellings are rejected because the raw field
-    /// bytes are hashed into the rseed: `1` and `01` are different
-    /// transitions with different commitments.
     pub fn parse(field: &str) -> Option<Self> {
         match field {
             "none" => Some(Expiry::Never),
@@ -406,8 +330,6 @@ impl Expiry {
         }
     }
 
-    /// The §4.5.2 expiration test against canonical-chain MTP.
-    /// `Never` never expires.
     pub fn expired(self, mtp: Timestamp) -> bool {
         match self {
             Expiry::Never => false,
@@ -415,10 +337,6 @@ impl Expiry {
         }
     }
 
-    /// Successor expiry for an update (§4.5.3).
-    ///
-    /// Years bank from the current expiry, never past `MAX_TERM_YEARS`
-    /// ahead of `mtp`. A forever name takes no new term.
     pub fn extend(self, term: Term, mtp: Timestamp) -> Option<Self> {
         let extended = match (self, term) {
             (expiry, Term::Existing) => expiry,
@@ -436,26 +354,18 @@ impl Expiry {
     }
 }
 
-/// A request term: `forever`, whole Julian years 1–99, or `none`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Term {
-    /// No fixed expiration.
     Forever,
-    /// A term of N whole Julian years.
     Years(u64),
-    /// `none`: an update keeps the name's term. A claim can't.
     Existing,
 }
 
-/// The longest single term.
 pub const MAX_TERM_YEARS: u64 = 99;
 
-/// One Julian year (365.25 days), in seconds: the unit of a term.
 pub const JULIAN_YEAR: i64 = 31_557_600;
 
 impl Term {
-    /// Parses a term field: `forever`, `none`, or `<N>y` — N is 1–99,
-    /// digits only, no leading zero.
     pub fn parse(field: &str) -> Option<Self> {
         match field {
             "forever" => return Some(Self::Forever),
@@ -471,7 +381,6 @@ impl Term {
         (1..=MAX_TERM_YEARS).contains(&n).then_some(Self::Years(n))
     }
 
-    /// The term as a `time` duration; one year is `JULIAN_YEAR`.
     pub fn duration(self) -> Duration {
         match self {
             Self::Forever | Self::Existing => Duration::ZERO,
@@ -479,7 +388,6 @@ impl Term {
         }
     }
 
-    /// Claim expiry: forever is `Expiry::Never`; years extend MTP (§4.5).
     pub fn claim_expiry(self, mtp: Timestamp) -> Option<Expiry> {
         match self {
             Self::Forever => Some(Expiry::Never),
@@ -490,15 +398,6 @@ impl Term {
 }
 
 impl NameNote {
-    /// Decodes a 512-byte memo into a typed [`NameNote`].
-    ///
-    /// Accepts exactly the canonical encoding: trailing-zero stripping, the
-    /// six-field grammar (a list or an auction puts its terms before the
-    /// predecessor), canonical decimal or `none` expiry, 64-char lowercase
-    /// hex predecessor, a UA a request could name, action-consistent fields
-    /// (release: `none` expiry; claim: zero predecessor; every other verb:
-    /// nonzero predecessor),
-    /// and a re-encode that reproduces the input byte-for-byte.
     pub fn decode<P: Parameters>(params: &P, memo: &[u8; 512]) -> Option<Self> {
         let end = memo.iter().position(|&b| b == 0).unwrap_or(memo.len());
         if memo[end..].iter().any(|&b| b != 0) {
@@ -599,8 +498,6 @@ impl NameNote {
                     prev: NameCommitment::from_bytes(&prev_bytes)?,
                 }
             }
-            // A release MUST retain the released UA and encode the exact value
-            // `none` for its expiry.
             Action::Release => {
                 if expires_at != Expiry::Never || prev_bytes == [0u8; 32] {
                     return None;
@@ -617,28 +514,14 @@ impl NameNote {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Block scan: Name Note pass
-// ---------------------------------------------------------------------------
-
-/// One Name Note from the scan pass, with the facts the Registry needs.
 pub struct DecryptedNameNote {
     pub txid: TxId,
     pub action_index: usize,
-    /// The action's published note commitment: the note's identity.
     pub cmx: ExtractedNoteCommitment,
-    /// The nullifier the note reveals when spent.
     pub nullifier: Nullifier,
     pub payload: NameNote,
 }
 
-/// Trial-decrypts the block's Ironwood actions to the Registry address.
-///
-/// Standard decryption already checks the action's cmx against the note's
-/// rseed. A candidate is exposed only if its memo parses as a Name Note and
-/// the rseed derived from that record is the note's rseed: the authorship
-/// check. Value must be zero and the recipient must be the exact Registry
-/// address; anything else is not a Name Note.
 pub fn decrypt_name_notes(block: &Block, registry_keys: &RegistryKeys) -> Vec<DecryptedNameNote> {
     let registry_fvk = registry_keys.orchard_fvk();
     let registry_ivk = registry_fvk.to_ivk(Scope::External);
@@ -682,35 +565,19 @@ pub fn decrypt_name_notes(block: &Block, registry_keys: &RegistryKeys) -> Vec<De
     candidates
 }
 
-// ---------------------------------------------------------------------------
-// NameNoteQueue — Name Notes through canonical resolution
-// ---------------------------------------------------------------------------
-
-/// An outstanding authorization, a broadcast still inside its expiry
-/// window, or the canonical observation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NameNoteState {
     Authorized,
-    /// Submitted. The transaction can confirm up to and including block
-    /// `expiry` (ZIP 203).
-    Sent {
-        expiry: BlockHeight,
-    },
+    Sent { expiry: BlockHeight },
     Seen,
 }
 
-/// Name Notes remain tracked from authorization through canonical
-/// confirmation. Reorgs rewind seen orders; orphaned authorizations are
-/// removed by their origin height.
 #[derive(Clone, Debug, Default)]
 pub struct NameNoteQueue {
     orders: Vec<(NameNote, BlockHeight, NameNoteState)>,
 }
 
 impl NameNoteQueue {
-    /// Records a decision if no unresolved Name Note already exists for the
-    /// name. Admission order decides which transition owns that name; a
-    /// confirmed transition no longer reserves it.
     pub fn admit(&mut self, origin: BlockHeight, note: NameNote) -> bool {
         if self.note_pending(note.name()) {
             return false;
@@ -719,7 +586,6 @@ impl NameNoteQueue {
         true
     }
 
-    /// Marks a note Seen once the chain confirms it.
     pub fn mark_seen(&mut self, registry: &Registry) {
         for (note, origin, state) in &mut self.orders {
             if registry
@@ -732,7 +598,6 @@ impl NameNoteQueue {
         }
     }
 
-    /// Drops an unseen note whose predecessor another note spent.
     pub fn drop_predecessor_spent(&mut self, registry: &Registry) {
         self.orders.retain(|(note, origin, state)| {
             if *state == NameNoteState::Seen
@@ -750,8 +615,6 @@ impl NameNoteQueue {
         });
     }
 
-    /// Reorg: drop orders admitted above the common ancestor and
-    /// reauthorize seen orders whose confirmation is gone.
     pub fn rewind_to(&mut self, ancestor: BlockHeight) {
         self.orders.retain(|(_, origin, _)| *origin <= ancestor);
         for (_, _, state) in &mut self.orders {
@@ -761,8 +624,6 @@ impl NameNoteQueue {
         }
     }
 
-    /// Records that `name`'s authorized order was broadcast, valid up to
-    /// and including block `expiry`.
     pub fn mark_sent(&mut self, name: &Name, expiry: BlockHeight) {
         let state = self
             .orders
@@ -774,9 +635,6 @@ impl NameNoteQueue {
         *state = NameNoteState::Sent { expiry };
     }
 
-    /// Returns a broadcast order to [`NameNoteState::Authorized`] once the
-    /// applied tip can no longer mine it. The last valid block is `expiry`
-    /// itself (ZIP 203), so the order returns when the tip reaches it.
     pub fn expire_sent(&mut self, tip: BlockHeight) {
         for (_, _, state) in &mut self.orders {
             if let NameNoteState::Sent { expiry } = *state {
@@ -787,15 +645,12 @@ impl NameNoteQueue {
         }
     }
 
-    /// Whether an unresolved order owns this name. `Seen` orders
-    /// remain for reorg tracking but no longer reserve the name.
     pub fn note_pending(&self, name: &Name) -> bool {
         self.orders
             .iter()
             .any(|(note, _, state)| *state != NameNoteState::Seen && note.name() == name)
     }
 
-    /// Outstanding authorized orders, in admission order.
     pub fn authorized_notes(&self) -> Vec<NameNote> {
         self.orders
             .iter()
@@ -804,8 +659,6 @@ impl NameNoteQueue {
             .collect()
     }
 
-    /// The name of every order not yet seen, borrowed. A broadcast order
-    /// is included.
     pub fn authorized_names(&self) -> impl Iterator<Item = &Name> {
         self.orders
             .iter()
@@ -813,7 +666,6 @@ impl NameNoteQueue {
             .map(|(note, _, _)| note.name())
     }
 
-    /// Removes the unresolved order owning this name.
     pub fn drop_note(&mut self, name: &Name) {
         let index = self
             .orders

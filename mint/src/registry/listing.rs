@@ -1,5 +1,3 @@
-//! A listing: what a list note says about a name on sale.
-
 use transparent::address::TransparentAddress;
 use zcash_keys::address::{Address, UnifiedAddress};
 use zcash_protocol::consensus::{BlockHeight, Parameters};
@@ -7,8 +5,6 @@ use zcash_protocol::value::Zatoshis;
 
 use crate::note::{Action, Expiry, Name, NameCommitment};
 
-/// An auction's terms. The start block quotes `start_price`. The end
-/// block quotes `min_price` and is the last block that sells.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuctionTerms {
     pub start_price: Zatoshis,
@@ -18,12 +14,10 @@ pub struct AuctionTerms {
 }
 
 impl AuctionTerms {
-    /// The end is after the start, and the price falls.
     pub fn is_valid(&self) -> bool {
         self.end > self.start && self.start_price > self.min_price
     }
 
-    /// Whole-zatoshis fall. A height outside the span has no price.
     pub fn price_at(&self, height: BlockHeight) -> Option<Zatoshis> {
         if !self.is_valid() || height < self.start || height > self.end {
             return None;
@@ -36,8 +30,6 @@ impl AuctionTerms {
     }
 }
 
-/// What the buyer pays. A flat price is the listing. An auction price is
-/// the price of the block his intent is mined in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
     Flat(Zatoshis),
@@ -45,7 +37,6 @@ pub enum Ask {
 }
 
 impl Ask {
-    /// The verb a listing with this ask is written under.
     pub fn action(&self) -> Action {
         match self {
             Ask::Flat(_) => Action::List,
@@ -54,7 +45,6 @@ impl Ask {
     }
 }
 
-/// One listing per name: the terms of its current list note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listing {
     pub name: Name,
@@ -63,40 +53,29 @@ pub struct Listing {
     pub ask: Ask,
 }
 
-/// What a buy takes from the chain: Alice's listing quoted at the
-/// intent's block, and the live note the sale replaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuyTerms {
     pub alice: UnifiedAddress,
     pub pay_to: TransparentAddress,
     pub price: Zatoshis,
-    /// The price is an auction quote.
     pub dutch: bool,
     pub term: Expiry,
     pub held: NameCommitment,
 }
 
-/// Why the registry refuses a buy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuyRefusal {
-    /// The name has no listing.
     NotListed,
-    /// The auction has not reached its start block.
     Early { start: BlockHeight },
-    /// The purchased term has passed.
     ReleaseDue,
 }
 
-/// Why an ask cannot be listed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListRefusal {
-    /// The end is not after the start, or the price does not fall.
     BadTerms,
-    /// This block is after the auction's end block.
     Ended,
 }
 
-/// An auction lists through its end block. A later height quotes no price.
 pub fn listable(ask: &Ask, height: BlockHeight) -> Result<(), ListRefusal> {
     let Ask::Dutch(terms) = ask else {
         return Ok(());
@@ -110,8 +89,6 @@ pub fn listable(ask: &Ask, height: BlockHeight) -> Result<(), ListRefusal> {
     Ok(())
 }
 
-/// A public-key-hash transparent address on this network. TEX and
-/// script-hash addresses are not payment destinations for a sale.
 pub(crate) fn decode_t1<P: Parameters>(network: &P, text: &str) -> Option<TransparentAddress> {
     match Address::decode(network, text)? {
         Address::Transparent(addr @ TransparentAddress::PublicKeyHash(_)) => Some(addr),
@@ -119,7 +96,6 @@ pub(crate) fn decode_t1<P: Parameters>(network: &P, text: &str) -> Option<Transp
     }
 }
 
-/// ZEC with at most eight decimal places, as zatoshis.
 pub(crate) fn decode_zec(text: &str) -> Option<Zatoshis> {
     let (whole, frac) = match text.split_once('.') {
         Some((whole, frac)) => (whole, frac),
@@ -142,7 +118,6 @@ pub(crate) fn decode_zec(text: &str) -> Option<Zatoshis> {
     Zatoshis::from_u64(whole.checked_mul(100_000_000)?.checked_add(frac_zats)?).ok()
 }
 
-/// A block height written as a decimal. A leading zero is refused.
 pub(crate) fn decode_height(text: &str) -> Option<BlockHeight> {
     if text.is_empty()
         || (text.len() > 1 && text.starts_with('0'))
@@ -153,8 +128,6 @@ pub(crate) fn decode_height(text: &str) -> Option<BlockHeight> {
     text.parse::<u32>().ok().map(BlockHeight::from_u32)
 }
 
-/// The fields after the UA in a list or an auction: `<t1>:<price>`, or
-/// `<t1>:<start>:<min>:<start-block>:<end-block>`. Any other verb has none.
 pub(crate) fn decode_terms<'a, P: Parameters>(
     network: &P,
     action: Action,
@@ -181,7 +154,6 @@ pub(crate) fn decode_terms<'a, P: Parameters>(
     Some((pay_to, ask))
 }
 
-/// The inverse of [`decode_terms`].
 pub(crate) fn encode_terms<P: Parameters>(
     network: &P,
     pay_to: &TransparentAddress,
@@ -200,8 +172,6 @@ pub(crate) fn encode_terms<P: Parameters>(
     }
 }
 
-/// `price` as ZEC text that [`decode_zec`] accepts. Whole zatoshis
-/// stay an integer. A fraction drops trailing zeros.
 pub(crate) fn encode_zec(price: Zatoshis) -> String {
     let zats = price.into_u64();
     let whole = zats / 100_000_000;

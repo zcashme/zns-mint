@@ -1,5 +1,3 @@
-//! Spawn `zns-mint` built with `--features regtest`.
-
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -10,9 +8,6 @@ use tempfile::TempDir;
 use crate::binaries::{cargo_build_bin, mint_bin_override, repo_root};
 use crate::child::ChildProcess;
 
-/// Halo2 in a debug mint binary is too slow for vault sweep. Regtest
-/// selects non-tee, which release builds refuse, so raise opt-level on
-/// the proving crates.
 const MINT_DEV_OPT: &[&str] = &[
     "--config",
     "profile.dev.package.orchard.opt-level=3",
@@ -28,7 +23,6 @@ pub struct Mint {
 }
 
 impl Mint {
-    /// Build (unless `ZNS_MINT_BIN` is set) the regtest mint binary.
     pub fn build() -> Result<PathBuf> {
         if let Some(bin) = mint_bin_override() {
             return Ok(bin);
@@ -41,15 +35,11 @@ impl Mint {
         )
     }
 
-    /// `birthday` is the ceremony tip and `txid` the anchor it mined;
-    /// both land in the mint's `keys/` contract.
     pub async fn start(bin: PathBuf, birthday: u32, txid: &str) -> Result<Self> {
         let dir = tempfile::tempdir().context("create mint dir")?;
         let keys = dir.path().join("keys");
-        // The dev keys/ contract, one writer: capsule + custody manifest.
         zns_canon::regtest::write_dev_keys(&keys, birthday, txid).context("write dev keys/")?;
         let dest = keys.join("zns_seed.capsule");
-        // An explicit capsule overrides the generated one; it must seal the dev seed.
         if let Some(capsule) = capsule_source() {
             let blob = zns_canon::capsule::read_capsule_file(&capsule)
                 .with_context(|| format!("read capsule {}", capsule.display()))?;
@@ -82,8 +72,6 @@ impl Mint {
             _dir: dir,
         };
 
-        // Mint has no boot probe until after `Boot::start` (metrics bind on
-        // :9464). Give it time to sync ~104 blocks and hit genesis checks.
         tokio::time::sleep(Duration::from_secs(15)).await;
         Ok(mint)
     }
@@ -100,8 +88,6 @@ impl Mint {
         self.child.log_text()
     }
 
-    /// Boot finished and the run loop is waiting for tips: the log says
-    /// `mint awaiting Zebra tips`.
     pub async fn wait_until_live(&mut self) -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(300);
         loop {
@@ -125,13 +111,6 @@ impl Mint {
         }
     }
 
-    /// `zns_mint_request_state` for `name` on the metrics endpoint.
-    ///
-    /// `Some(1)` — the mint holds the next move (a pending request, an
-    /// unrelayed challenge, or a Name Note not yet seen). `Some(2)` — a
-    /// relayed challenge is waiting for the owner's code. `None` — the
-    /// name is idle. Refunds are not on this gauge. The value is whatever
-    /// the previous pass published.
     pub(crate) async fn request_state(&self, name: &str) -> Result<Option<u8>> {
         let body = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
@@ -161,7 +140,6 @@ fn capsule_source() -> Option<PathBuf> {
     local.is_file().then_some(local)
 }
 
-/// One sample of `zns_mint_request_state{name="..."}`.
 fn parse_request_state(body: &str, name: &str) -> Option<u8> {
     let needle = format!("zns_mint_request_state{{name=\"{name}\"}}");
     for line in body.lines() {

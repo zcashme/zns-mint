@@ -1,21 +1,16 @@
-//! Locate and build the binaries the stack runs.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 
-/// Directory of this crate (`integration-tests/`).
 pub(crate) fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The workspace root: zns-mint builds here, into `target/`.
 pub(crate) fn repo_root() -> PathBuf {
     crate_dir().join("..")
 }
 
-/// `$<env_var>` if it points at a file, else `name` on `$PATH`.
 pub(crate) fn resolve_bin(env_var: &str, name: &str) -> Option<PathBuf> {
     if let Ok(p) = std::env::var(env_var) {
         let path = PathBuf::from(p);
@@ -34,8 +29,6 @@ pub(crate) fn mint_bin_override() -> Option<PathBuf> {
     resolve_bin("ZNS_MINT_BIN", "zns-mint")
 }
 
-/// The `zallet` binary: a backend binary (`zallet-zebra`), which shares
-/// zallet's full CLI surface.
 pub fn zallet_bin() -> Option<PathBuf> {
     resolve_bin("ZALLET_BIN", "zallet-zebra")
 }
@@ -48,8 +41,6 @@ fn which(name: &str) -> Option<PathBuf> {
     })
 }
 
-/// `cargo <cargo_flags> build --bin <bin> <extra_args>` in `dir`, returning
-/// `target/debug/<bin>`.
 pub(crate) fn cargo_build_bin(
     dir: &Path,
     bin: &str,

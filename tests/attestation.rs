@@ -1,5 +1,3 @@
-//! The SEV-SNP verifier: `vectors/attestation/vectors.json`.
-
 use zns_vectors as vectors;
 
 use serde::Deserialize;
@@ -14,7 +12,6 @@ const CONTRACT: &str = "attestation";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Vectors {
-    /// What the file pins; read by people, not by the test.
     #[allow(dead_code)]
     contract: String,
     report: String,

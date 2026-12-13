@@ -1,5 +1,3 @@
-//! Local `zebrad` in Regtest, pinned to the mint's NU schedule and ports.
-
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -12,8 +10,6 @@ use zns_mint::NETWORK;
 use crate::binaries::zebrad_bin;
 use crate::child::ChildProcess;
 
-/// The harness drives zebrad over JSON-RPC 8232. The mint hardcodes the
-/// others (mainnet/regtest): indexer gRPC 8230, CompactTxStreamer gRPC 9067.
 pub(crate) const ZEBRA_JSON_RPC_PORT: u16 = 8232;
 pub(crate) const ZEBRA_INDEXER_PORT: u16 = 8230;
 pub(crate) const ZEBRA_LIGHTWALLETD_PORT: u16 = 9067;
@@ -22,7 +18,6 @@ const LOCKBOX_DISBURSEMENT_ADDR: &str = "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v";
 const LOCKBOX_DISBURSEMENT_ZATS: u64 = 1;
 const DEFAULT_MINER_ADDRESS: &str = "t27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v";
 
-/// A running `zebrad` Regtest node.
 pub struct Zebrad {
     child: ChildProcess,
     bin: PathBuf,
@@ -31,7 +26,6 @@ pub struct Zebrad {
     net_port: u16,
     pub rpc_port: u16,
     pub indexer_port: u16,
-    /// The highest tip an `invalidateblock` left behind.
     orphaned_tip: u32,
     _dir: tempfile::TempDir,
 }
@@ -41,7 +35,6 @@ impl Zebrad {
         Self::start_with_miner(DEFAULT_MINER_ADDRESS).await
     }
 
-    /// Start zebrad paying coinbase to `miner_address` (regtest t-addr).
     pub(crate) async fn start_with_miner(miner_address: &str) -> Result<Self> {
         let bin =
             zebrad_bin().context(concat!(
@@ -85,8 +78,6 @@ impl Zebrad {
         Ok(zebrad)
     }
 
-    /// The zebrad state directory. A zallet-zebra backend opens it as a
-    /// read-only RocksDB secondary.
     pub(crate) fn state_dir(&self) -> PathBuf {
         self._dir.path().join("state")
     }
@@ -113,7 +104,6 @@ impl Zebrad {
         }
     }
 
-    /// One JSON-RPC call: `result`, or the `error` zebrad answered with.
     pub(crate) async fn rpc(&self, method: &str, params: Value) -> Result<Value> {
         let url = self.rpc_url();
         let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
@@ -150,10 +140,6 @@ impl Zebrad {
             .ok_or_else(|| anyhow!("getblockchaininfo missing blocks: {info}"))
     }
 
-    /// Stop, rewrite `miner_address`, restart with the same chain state.
-    ///
-    /// Call this before mint is running: mint's tip stream dies across a
-    /// zebra restart.
     pub async fn restart_with_miner(&mut self, miner_address: &str) -> Result<()> {
         let _ = self.rpc("stop", json!([])).await;
         let deadline = Instant::now() + Duration::from_secs(60);
@@ -180,7 +166,6 @@ impl Zebrad {
         self.wait_until_rpc_up().await
     }
 
-    /// Canonical block hash at `height` (`getblockhash`).
     pub(crate) async fn block_hash(&self, height: u32) -> Result<String> {
         let hash = self
             .rpc("getblockhash", json!([height]))
@@ -191,7 +176,6 @@ impl Zebrad {
             .ok_or_else(|| anyhow!("getblockhash {height} was not a string: {hash}"))
     }
 
-    /// Transaction ids in the block at `height`.
     pub(crate) async fn block_txids(&self, height: u32) -> Result<Vec<String>> {
         let block = self
             .rpc("getblock", json!([height.to_string(), 1]))
@@ -210,8 +194,6 @@ impl Zebrad {
             .collect()
     }
 
-    /// Serialized transaction hex. The transaction has to be in a block or
-    /// the mempool.
     pub(crate) async fn raw_transaction(&self, txid: &str) -> Result<String> {
         let tx = self
             .rpc("getrawtransaction", json!([txid, 0]))
@@ -222,8 +204,6 @@ impl Zebrad {
             .ok_or_else(|| anyhow!("getrawtransaction {txid} was not hex: {tx}"))
     }
 
-    /// Broadcast a signed transaction. Zebra's duplicate-mempool answer,
-    /// `transaction already exists in mempool`, is success: the caller mines it.
     pub(crate) async fn submit_raw(&self, raw_hex: &str) -> Result<()> {
         match self.rpc("sendrawtransaction", json!([raw_hex])).await {
             Ok(_) => Ok(()),
@@ -239,7 +219,6 @@ impl Zebrad {
         }
     }
 
-    /// Height of `txid` on the best chain in `[from, tip]`, if it is still there.
     pub(crate) async fn find_tx_height(&self, txid: &str, from: u32) -> Result<Option<u32>> {
         let tip = self.tip_height().await?;
         if from > tip {
@@ -253,11 +232,6 @@ impl Zebrad {
         Ok(None)
     }
 
-    /// Drop the block above `ancestor` and every descendant.
-    ///
-    /// The best chain shortens to `ancestor`. The mint treats that as a
-    /// reorg. `ancestor` has to sit inside Zebra's non-finalized window
-    /// and at or above the mint birthday; a deeper invalidate fails closed.
     pub(crate) async fn invalidate_above(&mut self, ancestor: u32) -> Result<()> {
         let tip = self.tip_height().await?;
         if ancestor >= tip {
@@ -281,10 +255,6 @@ impl Zebrad {
         }
     }
 
-    /// Mine until the best chain is longer than every fork `invalidate_above`
-    /// left behind. zallet-zebra's chain syncer never drops an invalidated
-    /// block, and keeps that fork as its best chain until Zebra's chain has
-    /// more work, which on regtest means more blocks.
     pub(crate) async fn outgrow_orphaned_forks(&self) -> Result<()> {
         let tip = self.tip_height().await?;
         if tip <= self.orphaned_tip {
@@ -316,7 +286,6 @@ pub(crate) fn pick_port() -> Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
-/// The activation heights are the mint's, from `zns_mint::NETWORK`.
 pub(crate) fn zebrad_toml(
     net_port: u16,
     rpc_port: u16,

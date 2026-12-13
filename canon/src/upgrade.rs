@@ -1,25 +1,3 @@
-//! Authorized measurement change between two guest images.
-//!
-//! A migration may unseal a capsule only for the measurement named here.
-//! That measurement is authorized when the manifest's canonical bytes are a
-//! GitHub artifact attestation from the `zcashme` organization
-//! ([`ZCASHME_ORG_ID`]). This crate holds no maintainer key.
-//!
-//! Verification is offline. A GitHub artifact attestation is a Sigstore bundle,
-//! checked with `sigstore-verify` against the embedded public-good trust root
-//! in `sigstore-trust-root`. That is the log public `zcashme` releases are
-//! written to. The transparency-log check stays on: the sample that calls
-//! `skip_tlog_unsafe` is for GitHub's private-repository instance, which is a
-//! different Fulcio and is not used here.
-//!
-//! The bundle must be an in-toto statement whose predicate is SLSA provenance
-//! v1. GitHub's release predicate
-//! (`https://in-toto.io/attestation/release/v0.2`) is not accepted. The caller
-//! names the repository inside `zcashme` and the workflow path that signed.
-//! The owner login and owner id are fixed. The git ref must be `refs/tags/`
-//! plus [`UpgradeManifest::release`]. `release` is a `v*` tag name, and this
-//! crate adds the `refs/tags/` prefix. A branch run does not match.
-
 use std::sync::OnceLock;
 
 use sha2::{Digest, Sha256};
@@ -28,35 +6,20 @@ use sigstore_verify::types::{Bundle, Sha256Hash, SignatureContent, Statement};
 use sigstore_verify::{SubjectAltName, VerificationPolicy, VerificationResult, Verifier};
 use thiserror::Error;
 
-/// Domain separation for [`manifest_hash`].
 pub const UPGRADE_DOMAIN: &[u8] = b"ZNS_UPGRADE_V1";
 
-/// The only [`UpgradeManifest::version`] that [`decode`] accepts.
 pub const UPGRADE_VERSION: u32 = 1;
 
-/// GitHub organization login whose releases may authorize an upgrade.
 pub const ZCASHME_ORG: &str = "zcashme";
 
-/// Numeric id of [`ZCASHME_ORG`]. A recreated organization with the same
-/// login does not match.
 pub const ZCASHME_ORG_ID: u64 = 241_353_095;
 
-/// in-toto statement type carried by `actions/attest-build-provenance`.
 const IN_TOTO_STATEMENT_V1: &str = "https://in-toto.io/Statement/v1";
 
-/// The only predicate this check accepts.
 const SLSA_PROVENANCE_V1: &str = "https://slsa.dev/provenance/v1";
 
-/// OIDC issuer of a GitHub Actions workload certificate.
 const GITHUB_ACTIONS_ISSUER: &str = "https://token.actions.githubusercontent.com";
 
-/// One approved step from a measured guest image to the next.
-///
-/// `from_guest_policy` and `to_guest_policy` are the SEV-SNP guest policies
-/// of the two images. The launch measurement does not cover policy.
-/// `seed_fingerprint` is the ZIP-32 fingerprint stored in the capsule header.
-/// `source_capsule_hash` is BLAKE2b-256 of the on-disk capsule bytes, with no
-/// domain string. `release` is the `v*` tag the signing workflow ran on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpgradeManifest {
     pub version: u32,
@@ -71,13 +34,6 @@ pub struct UpgradeManifest {
     pub release: String,
 }
 
-/// A zcashme release asset's Sigstore bundle.
-///
-/// `repository` is the name inside [`ZCASHME_ORG`], not `owner/name`.
-/// `workflow` is the Actions workflow that signed, for example
-/// `.github/workflows/release.yml`. The signing workflow must live in that
-/// same repository. `bundle` is one Sigstore bundle, or the JSONL written by
-/// `gh attestation download`.
 #[derive(Clone, Copy, Debug)]
 pub struct ZcashmeRelease<'a> {
     pub repository: &'a str,
@@ -85,16 +41,11 @@ pub struct ZcashmeRelease<'a> {
     pub bundle: &'a [u8],
 }
 
-/// The repository inside [`ZCASHME_ORG`] whose release workflow attests
-/// upgrade documents.
 pub const DEPLOYMENT_REPOSITORY: &str = "zns-deployment";
 
-/// The workflow in [`DEPLOYMENT_REPOSITORY`] that signs its releases.
 pub const DEPLOYMENT_WORKFLOW: &str = ".github/workflows/release.yml";
 
 impl<'a> ZcashmeRelease<'a> {
-    /// A release of [`DEPLOYMENT_REPOSITORY`], signed by
-    /// [`DEPLOYMENT_WORKFLOW`]: the only release a migration trusts.
     pub fn deployment(bundle: &'a [u8]) -> Self {
         Self {
             repository: DEPLOYMENT_REPOSITORY,
@@ -116,12 +67,6 @@ pub enum UpgradeError {
     Attestation(String),
 }
 
-/// Canonical bytes for [`manifest_hash`].
-///
-/// `version || sequence || from_measurement || to_measurement ||
-/// from_guest_policy || to_guest_policy || seed_fingerprint ||
-/// source_capsule_hash || artifact_hash || release_len || release_utf8`,
-/// with integers little-endian.
 pub fn canonical_encoding(manifest: &UpgradeManifest) -> Vec<u8> {
     let release = manifest.release.as_bytes();
     let release_len = u32::try_from(release.len()).expect("upgrade release name fits in u32 bytes");
@@ -140,9 +85,6 @@ pub fn canonical_encoding(manifest: &UpgradeManifest) -> Vec<u8> {
     out
 }
 
-/// `BLAKE2b-256(b"ZNS_UPGRADE_V1" || canonical_encoding(manifest))`.
-///
-/// This is the `manifest_hash` carried in a [`crate::migration::MigrationOffer`].
 pub fn manifest_hash(manifest: &UpgradeManifest) -> [u8; 32] {
     let body = canonical_encoding(manifest);
     let mut input = Vec::with_capacity(UPGRADE_DOMAIN.len() + body.len());
@@ -151,15 +93,6 @@ pub fn manifest_hash(manifest: &UpgradeManifest) -> [u8; 32] {
     crate::blake2b::<32>(&input)
 }
 
-/// Verify that a zcashme workflow attested `asset`. Returns SHA-256(`asset`).
-///
-/// # Errors
-///
-/// Returns [`UpgradeError::Repository`] when `release.repository` is empty,
-/// `.`, `..`, or contains a slash or whitespace. Returns
-/// [`UpgradeError::Attestation`] when `tag` is not a `v*` tag name, or when
-/// the bundle does not verify under the pinned `zcashme` owner id and
-/// `refs/tags/{tag}`.
 pub fn verify_zcashme_asset(
     asset: &[u8],
     release: &ZcashmeRelease<'_>,
@@ -170,11 +103,6 @@ pub fn verify_zcashme_asset(
     Ok(digest)
 }
 
-/// Verify that a zcashme workflow attested this SHA-256 digest.
-///
-/// # Errors
-///
-/// Same as [`verify_zcashme_asset`].
 pub fn verify_zcashme_digest(
     sha256: &[u8; 32],
     release: &ZcashmeRelease<'_>,
@@ -197,13 +125,6 @@ pub fn verify_zcashme_digest(
     }))
 }
 
-/// Read the fields back from [`canonical_encoding`] bytes.
-///
-/// # Errors
-///
-/// Returns [`UpgradeError::ManifestBytes`] when `document` is not exactly one
-/// canonical encoding: too short, followed by more bytes, of a version other
-/// than [`UPGRADE_VERSION`], or with a release name that is not UTF-8.
 pub fn decode(document: &[u8]) -> Result<UpgradeManifest, UpgradeError> {
     let mut rest = document;
     let version = u32::from_le_bytes(take(&mut rest)?);
@@ -247,18 +168,6 @@ fn take<const N: usize>(rest: &mut &[u8]) -> Result<[u8; N], UpgradeError> {
     Ok(*head)
 }
 
-/// Read the upgrade from `document`, the signed bytes, and require that a
-/// zcashme workflow attested exactly those bytes.
-///
-/// Attesting the document, rather than only the guest image, keeps
-/// `to_measurement` inside the signed asset. Every field comes from the
-/// signed bytes; no unsigned copy is read.
-///
-/// # Errors
-///
-/// Returns [`UpgradeError::ManifestBytes`] before any signature check when
-/// `document` is not one canonical encoding. Other errors match
-/// [`verify_zcashme_asset`].
 pub fn authorize_document(
     document: &[u8],
     release: &ZcashmeRelease<'_>,
@@ -330,9 +239,6 @@ fn bundles(bytes: &[u8]) -> Result<Vec<Bundle>, UpgradeError> {
     Ok(parsed)
 }
 
-/// Public releases chain to public-good Fulcio and are included in public
-/// Rekor. `SigstoreInstance::GitHub` is the private-repository instance; its
-/// certificates do not chain here and it has no transparency log.
 fn verifier() -> Result<&'static Verifier, UpgradeError> {
     static SLOT: OnceLock<Result<Verifier, String>> = OnceLock::new();
     let stored = SLOT.get_or_init(|| {
@@ -347,10 +253,6 @@ fn verifier() -> Result<&'static Verifier, UpgradeError> {
 }
 
 fn policy() -> VerificationPolicy {
-    // `any_identity` leaves the transparency log and the SCT check on.
-    // The signer is authorized afterwards. An identity matcher is exact, and
-    // the tag comes from the manifest, so the full certificate identity is
-    // checked in `require_zcashme`.
     VerificationPolicy::any_identity().require_issuer(GITHUB_ACTIONS_ISSUER)
 }
 

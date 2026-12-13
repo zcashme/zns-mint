@@ -1,5 +1,3 @@
-//! Access codes: `vectors/access_code/vectors.json`.
-
 use zns_vectors as vectors;
 
 use serde::Deserialize;
@@ -11,7 +9,6 @@ use zns_mint::registry::protection::{AccessCode, AccessCodeDerivationKey};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Vectors {
-    /// What the file pins; read by people, not by the test.
     #[allow(dead_code)]
     contract: String,
     seed_scalar: vectors::Cases<SeedScalar>,
@@ -61,8 +58,6 @@ struct SeedToCode {
     code: String,
 }
 
-/// What the mint's gate decides for a protected name: `offered` is the
-/// code the claim names, or `None` when it names none.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Accepts {
@@ -110,8 +105,6 @@ fn code_from_purpose_key() {
     }
 }
 
-/// From the seed to the code, through canon and through the mint's own
-/// key, so the mint cannot judge codes with anything canon does not.
 #[test]
 fn code_from_seed() {
     for v in vectors::load::<Vectors>("access_code").seed_to_code {
@@ -131,9 +124,6 @@ fn code_from_seed() {
     }
 }
 
-/// The gate `main.rs` calls for a protected name. Like a verifier, it is only
-/// pinned by both sides: a gate that refuses everything passes every refuse
-/// case.
 #[test]
 fn accepts() {
     let cases = vectors::load::<Vectors>("access_code").accepts;

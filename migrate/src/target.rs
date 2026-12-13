@@ -1,12 +1,3 @@
-//! M2. The attested ephemeral key is published before any seed arrives.
-//!
-//! A source publishes the custody manifest and binds it. The source report
-//! must match this offer, the ciphertext, and that manifest, with
-//! measurement `from_measurement` and the manifest's guest policy. Only the
-//! custody manifest is installed beside the new capsule. The receipt is
-//! published only after the resealed capsule unseals to the same seed,
-//! attested for `to_measurement`.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -109,9 +100,6 @@ pub fn run(
     prove_persisted(sealing_key, &seed, &staged_bytes)?;
     let seed_fingerprint =
         SeedFingerprint::from_seed(seed.expose_secret()).ok_or(MigrateError::SeedFingerprint)?;
-    // The report is made and checked against the staged bytes before anything
-    // is committed, so the capsule, manifest, and report land together or not
-    // at all.
     let attestation = stage_attestation(output, &staged_bytes, &seed_fingerprint)?;
     let mut pending = vec![(staged, output.to_path_buf())];
     pending.push(stage_custody_manifest(output, &custody_manifest)?);
@@ -166,14 +154,8 @@ fn guard_outputs(output: &Path) -> Result<(), MigrateError> {
     persist::guard_output(&dir.join(ATTESTATION_FILE))
 }
 
-/// The mint refuses to boot without `keys/zns_attestation.bin`, a report that
-/// covers the capsule file on disk. A migration target seals its own capsule,
-/// so the report has to come from this guest, over the capsule it persisted.
 const ATTESTATION_FILE: &str = "zns_attestation.bin";
 
-/// Request this guest's report over the capsule bytes it is about to commit,
-/// verify that report against those same bytes, and stage it beside the
-/// capsule. The caller commits it with the capsule and the manifest.
 fn stage_attestation(
     output: &Path,
     capsule_bytes: &[u8],
@@ -188,7 +170,6 @@ fn stage_attestation(
     ))
 }
 
-/// The custody manifest beside the capsule, public (0644) like keygen writes it.
 fn stage_custody_manifest(
     capsule: &Path,
     bytes: &[u8],

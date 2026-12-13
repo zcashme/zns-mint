@@ -1,13 +1,3 @@
-//! Directory transport.
-//!
-//! The directory is a one-shot channel, not trusted state. Readers open each
-//! path once, without following a symlink or blocking on a FIFO, and accept
-//! the descriptor only when it is a regular file of the expected length.
-//! Source writes `source.ready`
-//! after seeing an empty channel; target waits for that latch before it
-//! publishes an offer. A leftover offer from a crashed attempt is refused
-//! instead of being answered with the seed.
-
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -80,14 +70,12 @@ impl DirTransport {
         &self.dir
     }
 
-    /// Source latch. Fails if this channel was already used.
     pub fn source_begin(&self) -> Result<(), MigrateError> {
         self.refuse_existing(PROTOCOL_FILES)?;
         self.refuse_existing(&[SOURCE_READY_FILE])?;
         self.write_new(SOURCE_READY_FILE, READY_MAGIC)
     }
 
-    /// Target latch. Waits until the source of this attempt is watching.
     pub fn target_begin(&self) -> Result<(), MigrateError> {
         self.refuse_existing(PROTOCOL_FILES)?;
         let ready = self.wait_file(
@@ -139,8 +127,6 @@ impl DirTransport {
         self.wait_file(ENCRYPTED_SEED_FILE, Some(TRANSFER_LEN), TRANSFER_LEN)
     }
 
-    /// Copy the custody manifest in the open. The name must be
-    /// [`custody::FILE`]; it is the only ceremony file on the channel.
     pub fn publish_ceremony(&self, name: &str, bytes: &[u8]) -> Result<(), MigrateError> {
         ceremony_name(name)?;
         if bytes.is_empty() || bytes.len() > CEREMONY_MAX {
@@ -273,7 +259,6 @@ fn ceremony_name(name: &str) -> Result<(), MigrateError> {
     }
 }
 
-/// Read a regular file once, without following a symlink.
 pub fn read_regular(path: &Path, max: usize) -> Result<Vec<u8>, MigrateError> {
     let file = open_channel_file(path)?
         .ok_or_else(|| MigrateError::transport(format!("{} does not exist", path.display())))?;
@@ -301,8 +286,6 @@ fn exact(label: &str, bytes: &[u8], len: usize) -> Result<(), MigrateError> {
     }
 }
 
-/// Open `path` and keep that descriptor. A later replacement of the directory
-/// entry cannot turn this read into a symlink or a FIFO.
 fn open_channel_file(path: &Path) -> Result<Option<File>, MigrateError> {
     let opened = OpenOptions::new()
         .read(true)
@@ -368,7 +351,6 @@ fn sync_dir(dir: &Path) -> Result<(), MigrateError> {
         .map_err(|error| MigrateError::io(format!("sync {}", dir.display()), error))
 }
 
-/// The capsule is trusted state. It must not be one of the channel files.
 pub fn capsule_outside_transport(capsule: &Path, transport_dir: &Path) -> Result<(), MigrateError> {
     trusted_outside_transport(capsule, transport_dir, "capsule")?;
     let name = capsule.file_name().ok_or_else(|| {
@@ -383,7 +365,6 @@ pub fn capsule_outside_transport(capsule: &Path, transport_dir: &Path) -> Result
     Ok(())
 }
 
-/// A file the operator mounts in. It must not live in the channel directory.
 pub fn trusted_outside_transport(
     path: &Path,
     transport_dir: &Path,

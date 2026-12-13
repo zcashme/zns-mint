@@ -1,28 +1,3 @@
-//! SEV-SNP attestation: request, parse, and self-verify.
-//!
-//! This module isolates all interaction with the AMD PSP (Platform Security
-//! Processor) into one place so that the genesis ceremony stays a linear
-//! script and the attestation logic is independently testable and auditable.
-//!
-//! Flow:
-//!   1. `capsule::hash()` — BLAKE2b-256 of the capsule's on-disk bytes.
-//!   2. `request()` — compute the 64-byte `report_data` that binds the
-//!      attestation to this specific capsule (BLAKE2b-512 of
-//!      fingerprint ‖ capsule hash), then call the PSP via `/dev/sev-guest`
-//!      for a normal SNP report. That report is the VCEK-signed evidence.
-//!   3. Fetch the public VCEK and ASK from AMD's Key Distribution Service.
-//!      The ARK in that response is not the trust anchor.
-//!   4. `verify_vcek_report()` — require the ASK to chain to a pinned AMD
-//!      ARK, and the VCEK signature to cover the report.
-//!      `Attestation::verify_report_data()` then checks `report_data` and
-//!      that the measurement is not zero. Both run before the attestation
-//!      report is written to disk. `verify()` and `stored()` check the
-//!      signature again before a report already on disk is used, and return
-//!      an error instead of panicking. The VCEK and the product cert chain
-//!      are saved under `/state/kds` after they pass those checks. A later
-//!      report for the same chip and reported TCB reuses them and does not
-//!      call AMD KDS.
-
 use sev::certs::snp::ca::Chain as CaChain;
 use sev::certs::snp::{builtin, Certificate, Chain, Verifiable};
 use sev::firmware::guest::AttestationReport;
@@ -39,11 +14,8 @@ use zip32::fingerprint::SeedFingerprint;
 
 const FINGERPRINT_LEN: usize = 32;
 
-/// Length of the SEV-SNP `report_data` field, and of the BLAKE2b-512 digest
-/// this module writes there.
 pub const REPORT_DATA_LEN: usize = 64;
 
-/// A stored attestation report failed verification.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum AttestationError {
     #[error("parse SEV-SNP attestation report: {0}")]
@@ -75,14 +47,8 @@ pub enum AttestationError {
     Unavailable,
 }
 
-/// This guest launches at `0x30000`: SMT is allowed, and debug and a migration
-/// agent are not. The host cannot read guest memory. A capsule sealed under
-/// this policy does not open under another one.
 pub const LAUNCH_POLICY: u64 = 0x30000;
 
-/// Minimum `reported_tcb.snp` from AMD-SB-3034 ("TCB Value for SEV Attestation").
-/// Siena uses the Genoa value. The bulletin does not publish a floor for the
-/// other TCB components.
 fn min_reported_snp(product: &str) -> Result<u8, String> {
     match product {
         "Milan" => Ok(0x1D),
@@ -92,36 +58,16 @@ fn min_reported_snp(product: &str) -> Result<u8, String> {
     }
 }
 
-/// Parsed attestation report with the fields zns-keygen needs.
-///
-/// `report_bytes` is the raw 1184-byte report exactly as the PSP signed it.
-/// The other fields are extracted from the parsed report for convenience
-/// and for the custody manifest.
 pub struct Attestation {
-    /// Raw attestation report bytes (signed by the PSP, written to disk as-is).
     pub report_bytes: Vec<u8>,
-    /// VM launch measurement. Commits to the measured guest launch state
-    /// (48 bytes, hex in manifest). It is not itself a hash of the `zns-keygen` binary.
     pub measurement: [u8; 48],
-    /// Guest policy value (u64, hex in manifest).
     pub guest_policy: u64,
-    /// Platform TCB at report time (components formatted for the manifest).
     pub tcb_version: String,
-    /// The report_data we supplied (kept for the sanity check).
-    ///
-    /// Unused on non-Linux, where `request` refuses to run.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub report_data: [u8; REPORT_DATA_LEN],
 }
 
 impl Attestation {
-    /// Check that the report embeds the `report_data` we requested and that
-    /// the launch measurement is not all zeros.
-    ///
-    /// This is not the AMD signature check. Call `verify_vcek_report` for that.
-    ///
-    /// Called only on Linux, where a real PSP report is available.
-    /// [`request`] still treats a failure here as fatal. [`stored`] returns it.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn verify_report_data(&self) -> Result<(), AttestationError> {
         let report = AttestationReport::from_bytes(&self.report_bytes)
@@ -136,10 +82,6 @@ impl Attestation {
     }
 }
 
-/// The capsule attestation layout:
-/// `report_data = BLAKE2b-512(seed_fingerprint ‖ BLAKE2b-256(capsule_bytes))`.
-/// Binding the report to this pair is what stops one ceremony's attestation
-/// being reused for a different capsule.
 fn report_data(fingerprint: &SeedFingerprint, capsule_hash: &[u8; 32]) -> [u8; REPORT_DATA_LEN] {
     let mut input = Vec::with_capacity(FINGERPRINT_LEN + 32);
     input.extend_from_slice(&fingerprint.to_bytes());
@@ -148,9 +90,6 @@ fn report_data(fingerprint: &SeedFingerprint, capsule_hash: &[u8; 32]) -> [u8; R
     crate::blake2b(&input)
 }
 
-/// Request a SEV-SNP attestation binding this capsule to this seed
-/// fingerprint. Callers pass the capsule's on-disk bytes; the report layout
-/// is computed here.
 pub fn request(capsule_bytes: &[u8], expected_fingerprint: &SeedFingerprint) -> Attestation {
     request_report_data(&report_data(
         expected_fingerprint,
@@ -158,14 +97,9 @@ pub fn request(capsule_bytes: &[u8], expected_fingerprint: &SeedFingerprint) -> 
     ))
 }
 
-/// Ask the PSP for a report and verify it end-to-end: launch policy, reported
-/// SNP TCB, VCEK signature, pinned ARK chain, requested `report_data`,
-/// non-zero measurement.
 fn request_report_data(requested_report_data: &[u8; REPORT_DATA_LEN]) -> Attestation {
     #[cfg(not(target_os = "linux"))]
     {
-        // No counterfeit attestations: off the enclave there is no
-        // attestation, dev mode included.
         let _ = requested_report_data;
         panic!("FATAL: SEV-SNP attestation requires a Linux SNP guest");
     }
@@ -191,9 +125,6 @@ fn request_report_data(requested_report_data: &[u8; REPORT_DATA_LEN]) -> Attesta
     }
 }
 
-/// Verify a stored report against the capsule it claims to attest: the
-/// report must embed the capsule layout's `report_data`, carry a valid VCEK
-/// signature, and chain to a pinned AMD ARK. Delegates to [`stored`].
 pub fn verify(
     capsule_bytes: &[u8],
     expected_fingerprint: &SeedFingerprint,
@@ -205,14 +136,6 @@ pub fn verify(
     )
 }
 
-/// Verify a stored report whose expected `report_data` the caller composed.
-///
-/// Capsule attestations should use [`verify`], which derives the expected
-/// `report_data` itself. This is the general form for callers whose report
-/// layout is their own (migration hand-off flows).
-///
-/// The VCEK and the product cert chain are cached under `/state/kds` after
-/// they pass the signature checks. The report is still checked on every call.
 pub fn stored(
     report_bytes: Vec<u8>,
     expected_report_data: &[u8; REPORT_DATA_LEN],
@@ -255,11 +178,6 @@ fn attestation_from_report(
     }
 }
 
-/// Verify that `report` was signed by `vcek`, and that `ask` chains to a pinned AMD ARK.
-///
-/// `ask` and `vcek` are public certificates obtained from AMD KDS. The ARK
-/// served beside the ASK is not trusted by itself: the ASK must verify under
-/// the Milan, Genoa, or Turin ARK built into the `sev` crate.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn verify_vcek_report(
     report: &AttestationReport,
@@ -274,10 +192,6 @@ pub fn verify_vcek_report(
     Ok(())
 }
 
-/// Refuse a debug launch and firmware below the pinned SNP TCB.
-///
-/// Called from [`request`] and [`stored`] after the report parses and before
-/// AMD is contacted. Signature verification follows when these admission checks succeed.
 pub fn require_launch(report: &AttestationReport) -> Result<(), AttestationError> {
     let policy = u64::from(report.policy);
     if policy != LAUNCH_POLICY {
@@ -328,8 +242,6 @@ fn chain_under_pinned_ark(ask: Certificate, vcek: Certificate) -> Result<Chain, 
             return Ok(chain);
         }
     }
-    // `Chain::verify` checks ARK -> ASK -> VCEK; either link can be the one
-    // that failed under every root.
     Err(
         "no pinned AMD ARK (Milan, Genoa, or Turin) verifies the chain: the ASK is not \
          signed by it, or the VCEK is not signed by the ASK"
@@ -339,13 +251,8 @@ fn chain_under_pinned_ark(ask: Certificate, vcek: Certificate) -> Result<Chain, 
 
 const KDS_ORIGIN: &str = "https://kdsintf.amd.com/vcek/v1";
 
-/// Guest state disk. Mint, keygen, and migrate all verify through `stored`
-/// and would otherwise download the same VCEK until AMD answers 429.
 const KDS_CACHE_DIR: &str = "/state/kds";
 
-/// AMD KDS product name for the CPUID family and model in an SNP report.
-///
-/// Siena and Bergamo use the Genoa key hierarchy. Venice has no pinned ARK here.
 fn kds_product_name(family: u8, model: u8) -> Result<&'static str, String> {
     match Generation::try_from((family, model)) {
         Ok(Generation::Milan) => Ok("Milan"),
@@ -368,7 +275,6 @@ fn kds_product(report: &AttestationReport) -> Result<&'static str, String> {
     kds_product_name(family, model)
 }
 
-/// VCEK URL for the reported TCB. That is the TCB the VCEK was derived from.
 fn vcek_url(product: &str, chip_id: &[u8; 64], tcb: &TcbVersion) -> String {
     let mut url = format!(
         "{KDS_ORIGIN}/{product}/{}?blSPL={}&teeSPL={}&snpSPL={}&ucodeSPL={}",
@@ -393,12 +299,6 @@ fn fetch_endorsement(report: &AttestationReport) -> Result<(Certificate, Certifi
     fetch_endorsement_cached(report, Path::new(KDS_CACHE_DIR), https_get)
 }
 
-/// Load a cached VCEK and cert chain, or download them.
-///
-/// A hit still runs `ask_from_kds_chain` and `verify_vcek_report` against this
-/// report. Saved bytes that fail those checks are ignored and downloaded.
-/// Files are written only after the checks succeed. A missing directory or a
-/// failed write leaves a successful verification in place.
 fn fetch_endorsement_cached(
     report: &AttestationReport,
     cache_dir: &Path,
@@ -445,7 +345,6 @@ fn endorsement_from_bytes(
     Ok((ask, vcek))
 }
 
-/// VCEK file name: product, chip id, and the reported TCB fields in `vcek_url`.
 fn vcek_cache_path(
     cache_dir: &Path,
     product: &str,
@@ -471,12 +370,6 @@ fn chain_cache_path(cache_dir: &Path, product: &str) -> PathBuf {
     cache_dir.join(format!("{product}-cert_chain.pem"))
 }
 
-/// Create `/state/kds` if needed. A failure here does not undo a verification
-/// that already holds good certificates.
-///
-/// Each file is written to a temporary name in the same directory, flushed,
-/// and renamed over the destination. A crash or a concurrent reader never
-/// sees a truncated VCEK or cert chain.
 fn write_kds_cache(vcek_path: &Path, vcek_bytes: &[u8], chain_path: &Path, chain_bytes: &[u8]) {
     if let Some(cache_dir) = vcek_path.parent() {
         if let Err(error) = std::fs::create_dir_all(cache_dir) {
@@ -526,8 +419,6 @@ fn cache_temp_path(dest: &Path) -> Option<PathBuf> {
     Some(dir.join(format!(".{name}.{}.{seq}.tmp", std::process::id())))
 }
 
-/// The cert-chain bundle holds the ASK and the KDS ARK. Return the ASK that
-/// chains to a pinned ARK and signs this VCEK.
 fn ask_from_kds_chain(
     chain_certs: &[Certificate],
     vcek: &Certificate,

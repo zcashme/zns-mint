@@ -1,5 +1,3 @@
-//! Launch the mint binary against chain facts boot already verified.
-
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -16,11 +14,6 @@ pub struct Stack {
 }
 
 impl Stack {
-    /// Launch the mint binary and wait for its first run loop.
-    ///
-    /// `birthday`/`anchor_txid` are the ceremony facts `Boot::start()`
-    /// verified in-process; the binary re-verifies the anchor on its way
-    /// to the run loop.
     pub async fn launch_mint(
         zebra: &mut Zebrad,
         bin: PathBuf,
@@ -34,9 +27,6 @@ impl Stack {
     }
 }
 
-/// Mine one block so the run loop can fire, then wait until it applied the
-/// tip's rules — evidence the loop is cycling, not just alive. Sweep is
-/// optional: the claim path uses ceremony Treasury notes either way.
 async fn wait_for_first_run_loop(zebra: &mut Zebrad, mint: &mut Mint) -> Result<()> {
     zebra.generate_blocks(1).await?;
     let deadline = Instant::now() + Duration::from_secs(120);

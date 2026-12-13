@@ -1,13 +1,3 @@
-//! Protocol binding for handing a seed from one measured guest to the next.
-//!
-//! M2 builds a [`MigrationOffer`] and asks the TEE for an attestation whose
-//! `report_data` is [`migration_report_data`]. M1 checks that report, the
-//! upgrade manifest, and only then encrypts the unsealed seed to M2's
-//! ephemeral key.
-//!
-//! A shared secret of all zeros is rejected. That is the contributory check
-//! from RFC 7748, so a low-order target key does not wrap the seed.
-
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use rand::TryCryptoRng;
@@ -23,16 +13,12 @@ const AEAD_NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;
 const TRANSFER_CIPHERTEXT_LEN: usize = SEED_LEN + TAG_LEN;
 
-/// Domain separation for [`migration_report_data`].
 pub const MIGRATION_DOMAIN: &[u8] = b"ZNS_MIGRATION_V1";
 
-/// Domain separation for the wrap key and its AEAD associated data.
 pub const WRAP_DOMAIN: &[u8] = b"ZNS_MIGRATION_WRAP_V1";
 
-/// `sender_ephemeral_pubkey || aead_nonce || ciphertext`.
 pub const TRANSFER_LEN: usize = 32 + AEAD_NONCE_LEN + TRANSFER_CIPHERTEXT_LEN;
 
-/// What M2 commits to before M1 will release the seed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MigrationOffer {
     pub ephemeral_pubkey: [u8; 32],
@@ -40,13 +26,11 @@ pub struct MigrationOffer {
     pub manifest_hash: [u8; 32],
 }
 
-/// One-time X25519 key. `secret` is wiped when this value is dropped.
 pub struct EphemeralKeypair {
     pub secret: Secret<[u8; 32]>,
     pub public: [u8; 32],
 }
 
-/// Ciphertext M1 writes for the attested M2 key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EncryptedSeedTransfer {
     pub sender_ephemeral_pubkey: [u8; 32],
@@ -75,9 +59,6 @@ pub enum MigrationError {
     Decrypt,
 }
 
-/// `BLAKE2b-512(b"ZNS_MIGRATION_V1" || ephemeral_pubkey || nonce || manifest_hash)`.
-///
-/// Pass the result to [`crate::sealing::get_attestation`].
 pub fn migration_report_data(offer: &MigrationOffer) -> [u8; REPORT_DATA_LEN] {
     let mut input = Vec::with_capacity(MIGRATION_DOMAIN.len() + 32 + 32 + 32);
     input.extend_from_slice(MIGRATION_DOMAIN);
@@ -87,7 +68,6 @@ pub fn migration_report_data(offer: &MigrationOffer) -> [u8; REPORT_DATA_LEN] {
     crate::blake2b::<REPORT_DATA_LEN>(&input)
 }
 
-/// Generate the M2 X25519 ephemeral keypair for one migration attempt.
 pub fn generate_ephemeral_keypair<R>(rng: &mut R) -> Result<EphemeralKeypair, MigrationError>
 where
     R: TryCryptoRng,
@@ -110,10 +90,6 @@ where
     })
 }
 
-/// Encrypt the seed to M2's ephemeral public key.
-///
-/// The offer nonce and manifest hash are mixed into the wrap key and the
-/// AEAD associated data, so this ciphertext opens only for this offer.
 pub fn encrypt_seed<R>(
     seed: &Secret<[u8; SEED_LEN]>,
     offer: &MigrationOffer,
@@ -189,10 +165,6 @@ where
     })
 }
 
-/// Decrypt a seed ciphertext with M2's ephemeral secret key.
-///
-/// The secret must be the private key for `offer.ephemeral_pubkey`. The
-/// offer nonce and manifest hash must be the ones mixed into the wrap.
 pub fn decrypt_seed(
     ephemeral_secret: &Secret<[u8; 32]>,
     offer: &MigrationOffer,

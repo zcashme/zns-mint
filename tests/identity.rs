@@ -1,5 +1,3 @@
-//! The mint's published identity: `vectors/identity/vectors.json`.
-
 use zns_vectors as vectors;
 
 use serde::Deserialize;
@@ -9,7 +7,6 @@ use zns_canon::identity::{self, Mode};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Vectors {
-    /// What the file pins; read by people, not by the test.
     #[allow(dead_code)]
     contract: String,
     report_data: vectors::Cases<ReportData>,

@@ -1,5 +1,3 @@
-//! zns-keygen — ZNS mint key genesis ceremony.
-
 mod anchor;
 mod ceremony;
 mod keys;
@@ -70,19 +68,12 @@ fn main() {
     tracing::info!("=== CEREMONY COMPLETE ===");
 }
 
-/// Facts from the sealing step that the rest of the ceremony consumes.
 struct SealedCeremony {
     fingerprint: SeedFingerprint,
     capsule_hash: [u8; 32],
     funding: TreasuryFundingInfo,
 }
 
-/// Delete the artifacts of an incomplete ceremony.
-///
-/// The custody manifest is the completion record: this runs only when it is
-/// absent, so everything removed here belongs to a ceremony that never
-/// finished and whose capsule is worthless. A missing file is fine. Removing
-/// a symlink removes the link, not its target.
 fn wipe_incomplete() {
     for path in [CAPSULE_FILE, ATTESTATION_FILE] {
         match fs::remove_file(path) {
@@ -93,10 +84,6 @@ fn wipe_incomplete() {
     }
 }
 
-/// Generate the seed, seal the capsule, and derive the Treasury funding info.
-///
-/// The capsule is the seed alone. Access codes are a separate procedure and
-/// never enter this seal.
 fn seal_seed() -> SealedCeremony {
     let (fingerprint, capsule_hash, funding) = {
         let seed = generate_seed();
@@ -126,7 +113,6 @@ fn seal_seed() -> SealedCeremony {
     }
 }
 
-/// Request the SNP attestation for the capsule and verify it.
 fn attest(fingerprint: SeedFingerprint) -> zns_canon::attestation::Attestation {
     tracing::info!("=== ATTESTATION ===");
     let capsule_bytes = fs::read(CAPSULE_FILE).expect("FATAL: read capsule");
@@ -143,7 +129,6 @@ fn attest(fingerprint: SeedFingerprint) -> zns_canon::attestation::Attestation {
     verified
 }
 
-/// Poll Zebra until the Treasury address is funded and build the spend inputs.
 fn wait_for_funding(
     funding: &TreasuryFundingInfo,
 ) -> Vec<transparent::builder::TransparentInputInfo> {
@@ -157,7 +142,6 @@ fn wait_for_funding(
     poll_until_funded(funding)
 }
 
-/// Unseal the capsule and build the signed anchor transaction.
 fn build_anchor(
     sealed: &SealedCeremony,
     inputs: &[transparent::builder::TransparentInputInfo],
@@ -206,10 +190,6 @@ fn build_anchor(
     (txid, raw_tx)
 }
 
-/// Submit the anchor and wait for the birthday.
-///
-/// Rebroadcasts the same transaction if the node loses it. An expiry
-/// rejection fails the run: the next start wipes and builds a fresh ceremony.
 fn broadcast_and_confirm(txid: &str, raw_tx: &str) -> u32 {
     tracing::info!(txid, "=== BROADCAST ===");
     require_pinned_block();
@@ -296,7 +276,6 @@ fn anchor_lookup(txid: &str) -> ceremony::AnchorLookup {
     }
 }
 
-/// Depth is `tip - inclusion + 1`, from the tip hash and the inclusion block hash.
 fn lookup_from_position(height: Option<i64>, block_hash: Option<String>) -> ceremony::AnchorLookup {
     let Some(height) = height else {
         return ceremony::classify_anchor(None, None);
@@ -345,8 +324,6 @@ fn lookup_from_position(height: Option<i64>, block_hash: Option<String>) -> cere
     )
 }
 
-/// Write the custody manifest: the mint's ceremony input, and its existence
-/// is the completion record.
 fn finalize(
     sealed: &SealedCeremony,
     attestation: &zns_canon::attestation::Attestation,
@@ -358,10 +335,6 @@ fn finalize(
     tracing::info!(birthday, "manifest written");
 }
 
-/// Poll Zebra until the Treasury address is funded.
-///
-/// Takes only the public funding address and pubkey. Spending keys are not
-/// in scope for this wait.
 fn poll_until_funded(
     funding: &TreasuryFundingInfo,
 ) -> Vec<transparent::builder::TransparentInputInfo> {
@@ -378,10 +351,6 @@ fn poll_until_funded(
     }
 }
 
-/// Check for sufficient UTXOs.
-///
-/// An empty address is "no funding yet". A Zebra failure is logged and
-/// retried by the caller. It is not treated as an empty address.
 fn check_funding(addr: &transparent::address::TransparentAddress) -> Option<Vec<rpc::AddressUtxo>> {
     let encoded = Receiver::Transparent(*addr)
         .to_zcash_address(NETWORK.network_type())
@@ -414,7 +383,6 @@ fn funding_utxos(
     Ok(Some(utxos))
 }
 
-/// Convert RPC UTXO to transparent input.
 fn utxo_to_input(
     u: &rpc::AddressUtxo,
     pubkey: secp256k1::PublicKey,
@@ -437,8 +405,6 @@ fn utxo_to_input(
     )
     .expect("FATAL: transparent input")
 }
-
-// ── Manifest ──────────────────────────────────────────────────────
 
 fn custody_record(
     sealed: &SealedCeremony,
@@ -477,8 +443,6 @@ fn custody_record(
     }
 }
 
-// ── Hashing ───────────────────────────────────────────────────────
-
 fn blake2b256(bytes: &[u8]) -> [u8; 32] {
     let digest = Blake2bParams::new()
         .hash_length(32)
@@ -488,9 +452,6 @@ fn blake2b256(bytes: &[u8]) -> [u8; 32] {
     digest.as_bytes()[..32].try_into().expect("BLAKE2b fixed")
 }
 
-// ── RDSEED ────────────────────────────────────────────────────────
-
-/// RDSEED entropy (x86_64 Linux only).
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 fn fill_entropy(dest: &mut [u8]) {
     if dest.is_empty() {
@@ -521,7 +482,6 @@ fn fill_entropy(dest: &mut [u8]) {
     }
 }
 
-/// A build off x86_64 Linux does not compile. A call here aborts.
 #[cfg(all(
     not(any(test, clippy)),
     not(all(target_arch = "x86_64", target_os = "linux"))
@@ -533,7 +493,6 @@ fn fill_entropy(_dest: &mut [u8]) {
     panic!("FATAL: zns-keygen requires x86_64 Linux with RDSEED");
 }
 
-/// Draws the ceremony seed from RDSEED and rejects a degenerate output.
 fn generate_seed() -> Secret<[u8; SEED_LEN]> {
     let mut seed_bytes = [0u8; SEED_LEN];
     fill_entropy(&mut seed_bytes);
@@ -550,7 +509,6 @@ fn generate_seed() -> Secret<[u8; SEED_LEN]> {
     seed
 }
 
-/// Nonce source for capsule sealing. The seed itself is drawn separately.
 struct RdseedRng;
 
 impl TryRng for RdseedRng {
@@ -576,8 +534,6 @@ impl TryRng for RdseedRng {
 
 impl TryCryptoRng for RdseedRng {}
 
-// ── File I/O ──────────────────────────────────────────────────────
-
 fn write_secret_file(path: &Path, bytes: &[u8]) {
     let mut f = OpenOptions::new()
         .write(true)
@@ -590,10 +546,6 @@ fn write_secret_file(path: &Path, bytes: &[u8]) {
     sync_parent(path);
 }
 
-/// Create `path` by renaming a synced temporary file into place.
-///
-/// A crash during the write leaves the previous file, or no file, rather than
-/// a short one. `mode` is the permission of the temporary file before the rename.
 fn write_atomic(path: &Path, bytes: &[u8], mode: u32) {
     let tmp_path = temp_sibling(path);
     let mut file = OpenOptions::new()

@@ -1,15 +1,3 @@
-//! The Zcash Name Service attested Mint.
-//!
-//! Boot establishes identity, syncs from the wallet origin checkpoint to the
-//! chain tip, and verifies genesis (ceremony anchors adopted, minimum Treasury balance).
-//! `main` is then a pure run loop: it follows Zebra's canonical chain,
-//! scans each new block, enforces the Registry transition law, services
-//! Treasury memos (paid claims, update and release requests, OTP responses,
-//! buy requests), runs the lifecycle (expiry releases), and
-//! sweeps the Treasury. The mint authors no genesis state: the anchor
-//! pool is created once by the keygen ceremony and replenishes itself
-//! through every claim.
-
 use futures_util::{stream, StreamExt};
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
@@ -79,19 +67,13 @@ async fn main() {
     let mempool = MempoolSession::open(chain)
         .await
         .unwrap_or_else(|error| panic!("FATAL: Zebra refused the mempool stream: {error}"));
-    // A tip that wins the select drops `next()`; the stream keeps a
-    // half-done repair alive across that drop.
     let mut mempool = std::pin::pin!(stream::unfold(mempool, |mut session| async move {
         let change = session.next().await;
         Some((change, session))
     }));
-    // Each HTTPS read updates its own value when it comes back. The run
-    // loop reads the latest and never waits for one.
     let (oracle_tx, oracle) = watch::channel(oracle);
     let (table_tx, protected_names) = watch::channel(protected_names);
     'run: loop {
-        // Every pass ends here, however it ended: the names the queues
-        // still hold are in flight until the next tip.
         metrics::requests_in_flight(
             requests
                 .names()
@@ -108,8 +90,6 @@ async fn main() {
                 .filter(|challenge| challenge.is_relayed())
                 .map(|challenge| challenge.request.name()),
         );
-        // The tip read stays pinned across mempool events. A reconnect
-        // pause runs to the end.
         let mut tip_wait = std::pin::pin!(connection.next_tip(&source));
         let best_height = loop {
             tokio::select! {
@@ -127,12 +107,6 @@ async fn main() {
                     Some(Err(error)) => panic!("FATAL: Zebra refused the mempool stream: {error}"),
                     None => unreachable!("the mempool stream never ends"),
                 };
-                // A request seen in the mempool opens its challenge and
-                // relays it now. A transparent spend can chain on unmined
-                // transactions, so it waits for its block. One request
-                // per transaction, so one conflicting spend voids one code.
-                // A name with a live challenge waits for its block too: a
-                // killed request costs one relay per name per `D_OTP`.
                 if kind != MempoolChangeKind::Added {
                     continue;
                 }
@@ -206,7 +180,6 @@ async fn main() {
             }
             }
         };
-        // The HTTPS reads start at the tip and run beside the pass.
         tokio::spawn({
             let client = https_client.clone();
             let oracle_tx = oracle_tx.clone();
@@ -230,12 +203,6 @@ async fn main() {
             }
         });
 
-        // The fork point is the highest block the wallet shares with Zebra's
-        // best chain, read from fetched blocks alone. A fetched block the
-        // wallet already holds is the fork point. A fetched block whose
-        // parent the wallet holds sits one above it and is the first to
-        // connect. After a reorg neither holds, and the walk steps down. No
-        // state above the fork point survives.
         let mut height = (wallet.tip().block_height() + 1).min(best_height);
         let (ancestor, mut connecting) = loop {
             let below = height - 1;
@@ -271,18 +238,12 @@ async fn main() {
         };
 
         if ancestor < wallet.tip().block_height() {
-            // The wallet commits first. A refusal leaves the other faculties
-            // where they were. They then follow the height that committed,
-            // which can be the boot origin below the requested ancestor.
             let rewound = wallet
                 .truncate_to(ancestor)
                 .expect("FATAL: wallet could not rewind to the common ancestor")
                 .block_height();
             registry.truncate_to_height(rewound);
 
-            // Rebuild the entire MTP window at the committed height. Retaining a
-            // partial old window and appending the same heights again would
-            // mix histories after a deep reorg.
             mtp = MtpTracker::default();
             mtp.backfill(rewound, |height| {
                 let source = source.clone();
@@ -304,17 +265,9 @@ async fn main() {
             );
         }
 
-        // MTP still names the previous tip's day. Catch-up may cross a
-        // midnight; `today` after apply is the same local the oracle
-        // gets, and the sweep sees the diff.
         let previous_day =
             (mtp.next().expect("FATAL: MTP unavailable before catch-up") - birthday).whole_days();
 
-        // Connect every missing canonical block in strict order: the block
-        // found above the fork point first, then each next one fetched with
-        // retry. `sync::apply` is the one body shared with boot.
-        // Requests whose code was spent while their block was applied.
-        // The request pass must not open a second code for them.
         let mut answered: Vec<Request> = Vec::new();
         while wallet.tip().block_height() < best_height {
             let next_height = wallet.tip().block_height() + 1;
@@ -334,9 +287,6 @@ async fn main() {
                     }
                 },
             };
-            // The chain may move under the fetches; a non-extending block
-            // discards the cycle — the reorg's own queued tip notification
-            // wakes the fork-point walk.
             if block.header().prev_block != wallet.tip().block_hash() {
                 tracing::warn!(
                     height = u32::from(next_height),
@@ -345,8 +295,6 @@ async fn main() {
                 continue 'run;
             }
             let payments = treasury::transparent_payments(&block);
-            // `block_mtp` is the block's own clock: a challenge expired
-            // by it completes nothing in it, and the law reads it.
             let (arrivals, block_mtp) = sync::apply(
                 &keys,
                 block,
@@ -357,8 +305,6 @@ async fn main() {
             );
             name_notes.mark_seen(&registry);
             name_notes.drop_predecessor_spent(&registry);
-            // A relayed challenge whose request never mined paid for a
-            // relay that nothing paid back: a dead relay.
             let dead_relays = challenges
                 .expire(block_mtp)
                 .into_iter()
@@ -370,13 +316,7 @@ async fn main() {
                 })
                 .count();
             metrics::dead_relays(dead_relays);
-            // A mined repeat takes the code before this block's replies
-            // are read. The fee and the authorization are the same ones
-            // the request pass requires.
             let trigger = next_height + 1;
-            // A challenge is relayed in the trigger block, so it is judged
-            // at that block's MTP, as the mempool path and the relay judge
-            // it.
             let trigger_mtp = mtp
                 .next()
                 .expect("FATAL: MTP unavailable at the applied block");
@@ -403,8 +343,6 @@ async fn main() {
             market.reconcile(&registry);
             for (txid, inbound, paid) in arrivals {
                 match inbound {
-                    // A list challenge. Its code authorizes the list note
-                    // that starts the listing.
                     MintInbound::Request(Request::List(listing)) => {
                         let name = &listing.name;
                         let Some(record) = registry.record(name) else {
@@ -445,8 +383,6 @@ async fn main() {
                         challenges.paid_by(&request, txid);
                         challenges.open(request, txid, record.ua().clone(), trigger_mtp);
                     }
-                    // A delist challenge. Its code authorizes the delist note
-                    // that ends the listing.
                     MintInbound::Request(Request::Delist { name, ua }) => {
                         let refused = if paid < treasury::CHALLENGE_FEE
                             || name_notes.note_pending(&name)
@@ -471,8 +407,6 @@ async fn main() {
                         challenges.paid_by(&request, txid);
                         challenges.open(request, txid, controller, trigger_mtp);
                     }
-                    // A buy that opens removes the name's challenges. An
-                    // intent that did not win an auction goes back.
                     MintInbound::Request(Request::Buy { name, ua: bob }) => {
                         if registry.record(&name).is_none() {
                             tracing::info!(
@@ -492,7 +426,6 @@ async fn main() {
                             );
                             continue;
                         }
-                        // A buy already on the name refuses first.
                         let opened = match market.allows_buy(&name) {
                             Err(refusal) => Err(refusal),
                             Ok(()) => {
@@ -586,32 +519,18 @@ async fn main() {
                     ) => {
                         requests.record(txid, request, paid, next_height);
                     }
-                    // The right code spends its OTP, and the transition it
-                    // authorizes is ruled on at the block that carried it.
-                    // A refused response is refunded, less the refund fee.
-                    // Until its code is known to be right, anyone could have
-                    // sent it, so it goes back to the memo address. Once the
-                    // code is right, the controller it was relayed to paid,
-                    // and it goes back to that controller.
                     MintInbound::Response { name, ua, memo } => {
                         let mut refund = |to: &UnifiedAddress, amount| {
                             refunds.admit(txid, to, &name, next_height, amount)
                         };
-                        // A buy holds the name. A code already issued cannot
-                        // apply an update, release, list, or delist, and its
-                        // payment returns.
                         if !market.allows_transition(&name) {
                             challenges.remove(&name);
                             refund(&ua, paid);
                             continue;
                         }
-                        // The controller of a relayed challenge this code
-                        // answers, whatever terms the response repeats.
                         let backing = challenges
                             .answered_by(&NETWORK, &memo)
                             .map(|challenge| (challenge.txid(), challenge.controller().clone()));
-                        // The code stays until the wallet holds its request.
-                        // An earlier reply is refunded.
                         if let Some((request_txid, controller)) = &backing {
                             if !wallet
                                 .get_tx_height(*request_txid)
@@ -622,17 +541,12 @@ async fn main() {
                             }
                         }
                         let Some(sent) = challenges.answer(&NETWORK, &memo) else {
-                            // A wrong code, or no live challenge, goes back to
-                            // the memo address; the right code with other
-                            // terms, to its controller.
                             let to = backing.as_ref().map_or(&ua, |(_, controller)| controller);
                             refund(to, paid);
                             continue;
                         };
                         let name = sent.request.name();
                         let controller = sent.controller();
-                        // A new term keeps the whole payment once it covers
-                        // the price; otherwise, all of it goes back.
                         let rest = match &sent.request {
                             Request::Update { term, .. } if *term != Term::Existing => oracle
                                 .borrow()
@@ -678,7 +592,6 @@ async fn main() {
                             refund(controller, paid);
                             continue;
                         }
-                        // The only durable record that a release was voluntary.
                         if sent.request.action().is_release() {
                             tracing::info!(
                                 %txid,
@@ -722,8 +635,6 @@ async fn main() {
             .expect("FATAL: MTP unavailable at the applied tip");
 
         let today = (mtp_now - birthday).whole_days();
-        // The rate the oracle holds now: the round this tip started is not
-        // in it yet, and does not reprice the requests below.
         let rate = oracle.borrow().current();
         let exact_tip = source
             .canonical_tip()
@@ -739,7 +650,6 @@ async fn main() {
             );
             continue;
         }
-        // The three gauges: chain level, money level, price level.
         let treasury_zats = wallet
             .get_wallet_summary(CONFIRMATIONS)
             .expect("FATAL: balance summary failed")
@@ -751,7 +661,6 @@ async fn main() {
             .into_u64();
         metrics::snapshot(tip, treasury_zats, oracle.borrow().current().into_u64());
 
-        // Each request is decided once, in queue order.
         for (txid, request, paid, note_height) in requests.pending() {
             requests.resolved(txid);
             match &request {
@@ -761,15 +670,11 @@ async fn main() {
                     term,
                     code,
                 } => {
-                    // A protected name claims only with its code. No code
-                    // is no guess, and the payment is refunded.
                     let protected = protected_names.borrow().is_protected(name, mtp_now);
                     if protected && code.is_none() {
                         refunds.admit(txid, ua, name, note_height, paid);
                         continue;
                     }
-                    // The quote at first sight is binding. A quote above
-                    // the money supply is dead; the payment is kept.
                     let Some(price) = Oracle::quote_at(rate, name, *term) else {
                         tracing::info!(
                             %txid,
@@ -779,15 +684,11 @@ async fn main() {
                         );
                         continue;
                     };
-                    // Below the price, or for a name registered or queued
-                    // for an earlier payment, the code is not read, so the
-                    // refund says nothing about it.
                     if paid < price || !registry.is_available(name) || name_notes.note_pending(name)
                     {
                         refunds.admit(txid, ua, name, note_height, paid);
                         continue;
                     }
-                    // A wrong code keeps the payment: a guess costs the price.
                     if protected && !access_code_key.accepts(name, code.as_ref()) {
                         tracing::info!(
                             %txid,
@@ -809,7 +710,6 @@ async fn main() {
                         );
                         continue;
                     };
-                    // The earliest payment owns the name until its claim is observed.
                     if name_notes.admit(note_height, claim_note) {
                         challenges.remove(name);
                     } else {
@@ -853,13 +753,10 @@ async fn main() {
                     challenges.paid_by(&request, txid);
                     challenges.open(request.clone(), txid, record.ua().clone(), mtp_now);
                 }
-                // Decided at their block; they are never recorded.
                 Request::List(_) | Request::Delist { .. } | Request::Buy { .. } => {}
             }
         }
 
-        // Queue admission is independent from submission. Retry every
-        // requested challenge once during each tip pass.
         for challenge in challenges.unsent() {
             let name = challenge.request.name();
             if !market.allows_transition(name) || name_notes.note_pending(name) {
@@ -903,9 +800,6 @@ async fn main() {
             }
         }
 
-        // A paid sale binds the buyer while the holder is unchanged, on a
-        // tip after the payment's block, before the lifecycle admits its
-        // own release of the same name.
         for note in market.poll(&registry, tip) {
             let name = note.name().clone();
             if name_notes.admit(tip, note) {
@@ -913,17 +807,9 @@ async fn main() {
             }
         }
 
-        // A broadcast order is signed again once the tip reaches its expiry height.
-        // An order approved in time is kept past the name's deadline until
-        // it lands; the release below waits for it.
         name_notes.expire_sent(tip);
 
-        // Lifecycle releases, §4.5.2: the registry owns the term clock
-        // and its plural; each tip admits the release notes.
-        // `releases_due` re-derives the same notes per tip, so
-        // admission is idempotent.
         for (name, release_note) in registry.releases_due(mtp_now) {
-            // A buy holds the name past a deadline that falls while it is open.
             if name_notes.note_pending(&name) || !market.allows_transition(&name) {
                 continue;
             }
@@ -934,12 +820,7 @@ async fn main() {
         }
 
         for note in name_notes.authorized_notes() {
-            // Authority: a claim spends the first pool anchor the wallet
-            // can still spend. A pending spend stays out until it is
-            // mined or expires. Every other Name Note spends the
-            // predecessor — the record's nullifier matched by commitment.
             let authority_nf = if note.action().is_claim() {
-                // The name must still be absent from the applied-tip registry.
                 if !registry.is_available(note.name()) {
                     tracing::debug!(
                         name = %note.name().as_str(),
@@ -1040,10 +921,6 @@ async fn main() {
             }
         }
 
-        // A refund is built on the pass after its payment's block, like a
-        // Name Note, one transaction each. The wallet owns it from there,
-        // like a sweep. One the Treasury cannot fund yet, or the node
-        // refused, stays due.
         for refund in refunds.due(tip) {
             match treasury::issue_refund(&mut wallet, &keys.treasury, &sapling_prover, &refund) {
                 Ok(Some(tx)) => {
@@ -1063,8 +940,6 @@ async fn main() {
             }
         }
 
-        // A new MTP day sweeps the Treasury to the vault once. While a
-        // refund is queued, its money stays and the sweep waits a day.
         if today > previous_day && refunds.is_empty() {
             match treasury::sweep_to_vault(&mut wallet, &keys.treasury, &sapling_prover) {
                 Ok(Some(tx)) => {

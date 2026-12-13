@@ -1,9 +1,3 @@
-//! Install a capsule without leaving a short file in its place.
-//!
-//! The bytes are synced to a temporary sibling first. The caller reopens that
-//! sibling and unseals it before this module links the sibling into the final
-//! name.
-
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -20,7 +14,6 @@ impl StagedCapsule {
         &self.temp
     }
 
-    /// Link the staged file to `dest`. The link fails if `dest` exists.
     pub fn install(self, dest: &Path) -> Result<(), MigrateError> {
         fs::hard_link(&self.temp, dest).map_err(|error| {
             MigrateError::io(
@@ -44,14 +37,10 @@ pub fn stage(dest: &Path, bytes: &[u8]) -> Result<StagedCapsule, MigrateError> {
     stage_mode(dest, bytes, 0o600)
 }
 
-/// Write `bytes` to a temporary sibling of `dest`. The caller links it into
-/// place with [`commit_files`].
 pub fn stage_file(dest: &Path, bytes: &[u8], mode: u32) -> Result<StagedCapsule, MigrateError> {
     stage_mode(dest, bytes, mode)
 }
 
-/// Link every staged file into place. A failure removes the files this call
-/// created.
 pub fn commit_files(files: Vec<(StagedCapsule, PathBuf)>) -> Result<(), MigrateError> {
     for (_, dest) in &files {
         guard_output(dest)?;
@@ -109,7 +98,6 @@ fn stage_mode(dest: &Path, bytes: &[u8], mode: u32) -> Result<StagedCapsule, Mig
     Ok(StagedCapsule { temp })
 }
 
-/// Refuse a destination that already exists.
 pub fn guard_output(path: &Path) -> Result<(), MigrateError> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => Err(MigrateError::transport(format!(
@@ -138,8 +126,6 @@ fn temp_sibling(path: &Path) -> PathBuf {
     PathBuf::from(tmp)
 }
 
-/// Directory that holds `path`. The parent of a bare relative filename is
-/// empty, and that names the current directory.
 pub fn containing_dir(path: &Path) -> &Path {
     path.parent()
         .filter(|parent| !parent.as_os_str().is_empty())

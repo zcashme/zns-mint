@@ -1,5 +1,3 @@
-//! OTP auth for locked names.
-//!
 use std::fmt;
 
 use rand::rand_core::UnwrapErr;
@@ -18,14 +16,10 @@ use crate::note::request::Request;
 use crate::note::{decode_controller_ua, Action, Name};
 use crate::registry::listing::{decode_terms, encode_terms, Ask};
 
-/// Thirty minutes; §5.3: D_OTP.
 pub const D_OTP: i64 = 1800;
 
-/// Wrong OTP responses tolerated per challenge (§5: the deployment
-/// fixes the maximum number of verification attempts).
 pub const MAX_ATTEMPTS: u32 = 6;
 
-/// A six-digit one-time passcode.
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct OtpCode(u32);
 
@@ -36,12 +30,10 @@ impl fmt::Debug for OtpCode {
 }
 
 impl OtpCode {
-    /// Uniform random six digits.
     pub fn generate() -> Self {
         Self(UnwrapErr(SysRng).random_range(0..1_000_000))
     }
 
-    /// The six ASCII digits.
     pub fn digits(&self) -> [u8; 6] {
         let mut digits = [0u8; 6];
         let mut n = self.0;
@@ -52,7 +44,6 @@ impl OtpCode {
         digits
     }
 
-    /// Parses six ASCII digits.
     pub fn from_digits(digits: &[u8; 6]) -> Option<Self> {
         digits
             .iter()
@@ -63,8 +54,6 @@ impl OtpCode {
     }
 }
 
-/// A Respond's code, name, verb, address, and the t1 and ask on a list
-/// or auction.
 pub type Respond = (
     OtpCode,
     Name,
@@ -73,7 +62,6 @@ pub type Respond = (
     Option<(TransparentAddress, Ask)>,
 );
 
-/// Reads a Respond: the Relay a controller sends back. Claims never appear.
 pub fn read_respond<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Respond> {
     let text = match Memo::try_from(memo).ok()? {
         Memo::Text(text) => text,
@@ -92,7 +80,6 @@ pub fn read_respond<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Resp
     let code = OtpCode::from_digits(digits.try_into().ok()?)?;
 
     let name = Name::parse(parts[3])?;
-    // A challenge is an update, a release, a list, or a delist.
     let action = Action::parse(parts[4]).filter(|action| {
         action.is_update()
             || action.is_release()
@@ -101,8 +88,6 @@ pub fn read_respond<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Resp
             || action.is_auction()
     })?;
 
-    // A list sentence carries the t1 and the price. An auction sentence
-    // carries the t1 and the terms. The other verbs stay six fields.
     let (ua, terms) = if action.is_list() || action.is_auction() {
         if parts.len() != if action.is_list() { 8 } else { 11 } {
             return None;
@@ -120,7 +105,6 @@ pub fn read_respond<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Resp
     Some((code, name, action, ua, terms))
 }
 
-/// An open challenge for a request.
 #[derive(Clone)]
 pub struct OtpChallenge {
     pub request: Request,
@@ -133,7 +117,6 @@ pub struct OtpChallenge {
 }
 
 impl OtpChallenge {
-    /// Checks the code and counts a failure if it is wrong.
     fn attempt(&mut self, code: &OtpCode) -> bool {
         let correct = bool::from(self.code.0.ct_eq(&code.0));
         if !correct {
@@ -142,7 +125,6 @@ impl OtpChallenge {
         correct
     }
 
-    /// The challenge's Relay memo.
     pub fn encode<P: Parameters>(&self, network: &P) -> MemoBytes {
         let otp: String = self.code.digits().into_iter().map(char::from).collect();
         let name = self.request.name().as_str();
@@ -158,8 +140,6 @@ impl OtpChallenge {
         MemoBytes::from_bytes(text.as_bytes()).expect("a Relay is shorter than its Name Note")
     }
 
-    /// `terms` are the t1 and the price or auction terms this challenge
-    /// names, and no others.
     pub fn same_terms(&self, terms: Option<&(TransparentAddress, Ask)>) -> bool {
         match &self.request {
             Request::List(listing) => {
@@ -173,22 +153,18 @@ impl OtpChallenge {
         }
     }
 
-    /// The request's txid.
     pub fn txid(&self) -> TxId {
         self.txid
     }
 
-    /// Who the code went to, once relayed.
     pub fn controller(&self) -> &UnifiedAddress {
         &self.controller
     }
 
-    /// Whether the code went out.
     pub fn is_relayed(&self) -> bool {
         self.relayed
     }
 
-    /// A Respond names this relayed challenge, whatever its code.
     fn named_by(&self, name: &Name, action: Action, ua: &UnifiedAddress) -> bool {
         self.relayed
             && self.request.name() == name
@@ -197,21 +173,18 @@ impl OtpChallenge {
     }
 }
 
-/// Open challenges, in order.
 #[derive(Clone, Default)]
 pub struct OtpQueue {
     challenges: Vec<OtpChallenge>,
 }
 
 impl OtpQueue {
-    /// A challenge for any request on `name` is open.
     pub fn holds_name(&self, name: &Name) -> bool {
         self.challenges
             .iter()
             .any(|challenge| challenge.request.name() == name)
     }
 
-    /// The challenge for `request`, opened if none is.
     pub fn open(
         &mut self,
         request: Request,
@@ -226,8 +199,6 @@ impl OtpQueue {
         {
             return open.clone();
         }
-        // A code names at most one open challenge, so a response can
-        // never match two.
         let code = loop {
             let code = OtpCode::generate();
             if !self
@@ -251,7 +222,6 @@ impl OtpQueue {
         challenge
     }
 
-    /// `request` is now paid by `txid`.
     pub fn paid_by(&mut self, request: &Request, txid: TxId) {
         if let Some(challenge) = self
             .challenges
@@ -262,7 +232,6 @@ impl OtpQueue {
         }
     }
 
-    /// The code for `request` went to `controller`.
     pub fn relayed(&mut self, request: &Request, controller: &UnifiedAddress) {
         for challenge in &mut self.challenges {
             if challenge.request == *request {
@@ -272,12 +241,10 @@ impl OtpQueue {
         }
     }
 
-    /// Every open challenge.
     pub fn iter(&self) -> impl Iterator<Item = &OtpChallenge> {
         self.challenges.iter()
     }
 
-    /// Challenges whose code has not gone out.
     pub fn unsent(&self) -> Vec<OtpChallenge> {
         self.challenges
             .iter()
@@ -286,7 +253,6 @@ impl OtpQueue {
             .collect()
     }
 
-    /// The relayed challenge `memo`'s code answers.
     pub fn answered_by<P: Parameters>(
         &self,
         network: &P,
@@ -298,7 +264,6 @@ impl OtpQueue {
         })
     }
 
-    /// Removes the challenge `memo` answers. A wrong code counts a try.
     pub fn answer<P: Parameters>(&mut self, network: &P, memo: &MemoBytes) -> Option<OtpChallenge> {
         let (code, name, action, ua, terms) = read_respond(network, memo)?;
         let right = self.challenges.iter().position(|challenge| {
@@ -318,7 +283,6 @@ impl OtpQueue {
         None
     }
 
-    /// Removes and returns challenges expired by `mtp`.
     pub fn expire(&mut self, mtp: Timestamp) -> Vec<OtpChallenge> {
         let (live, expired) = std::mem::take(&mut self.challenges)
             .into_iter()
@@ -327,7 +291,6 @@ impl OtpQueue {
         expired
     }
 
-    /// Removes every challenge for `name`.
     pub fn remove(&mut self, name: &Name) {
         self.challenges
             .retain(|challenge| challenge.request.name() != name);

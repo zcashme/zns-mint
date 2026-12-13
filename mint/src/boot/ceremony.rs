@@ -1,5 +1,3 @@
-//! The ceremony facts boot trusts: the custody manifest, its anchor on
-//! chain, and the genesis statement that attests it.
 use std::fs;
 
 use zcash_protocol::consensus::Parameters as _;
@@ -13,8 +11,6 @@ use crate::registry::Registry;
 use crate::zcash::CanonicalBlockSource;
 use crate::NETWORK;
 
-/// The ceremony's anchors were adopted. The live set may sit below
-/// standing size after a Registry spend that seated no successor.
 pub(super) fn require_established_ceremony(registry: &Registry) {
     assert!(
         registry.anchors_adopted(),
@@ -22,13 +18,9 @@ pub(super) fn require_established_ceremony(registry: &Registry) {
     );
 }
 
-/// Genesis facts and the hex-encoded SNP report, one file. `keys/` is
-/// read-only in production, so this stays in the working directory.
 #[cfg(all(not(feature = "regtest"), not(feature = "non-tee")))]
 const GENESIS_RECORD_FILE: &str = "zns_genesis_record.json";
 
-/// Attests the ceremony anchor after the seed is gone. `non-tee` builds
-/// skip this: no device.
 #[cfg(not(feature = "non-tee"))]
 pub(super) fn write_genesis_statement(capsule_hash: [u8; 32], manifest: &Manifest) {
     let record = GenesisRecord::new(
@@ -41,7 +33,6 @@ pub(super) fn write_genesis_statement(capsule_hash: [u8; 32], manifest: &Manifes
     let attestation = get_attestation(&report_data)
         .expect("FATAL: failed to obtain the genesis attestation report");
     let document = genesis::document(&record, attestation.as_bytes());
-    // One file, like the identity document. A torn write is a partial file.
     fs::write(GENESIS_RECORD_FILE, &document)
         .unwrap_or_else(|error| panic!("FATAL: failed to write {GENESIS_RECORD_FILE}: {error}"));
     tracing::info!(
@@ -51,10 +42,6 @@ pub(super) fn write_genesis_statement(capsule_hash: [u8; 32], manifest: &Manifes
     );
 }
 
-/// Reads `keys/zns_custody_manifest.toml`. Missing, malformed, or another
-/// network's manifest refuses boot: the manifest is the only record of
-/// which transaction anchored the mint, and a missing file must not
-/// silently skip the anchor check.
 pub(super) fn load_manifest() -> Manifest {
     let text = fs::read_to_string(custody::PATH)
         .unwrap_or_else(|error| panic!("FATAL: cannot read {}: {error}", custody::PATH));
@@ -71,9 +58,6 @@ pub(super) fn load_manifest() -> Manifest {
     manifest
 }
 
-/// The anchor, verified against the chain: the stored txid must be
-/// mined at the manifest birthday. A fabricated (birthday, txid) pair
-/// refuses boot here.
 pub(super) async fn require_anchor_on_chain(source: &CanonicalBlockSource, manifest: &Manifest) {
     let Manifest {
         anchor_txid,

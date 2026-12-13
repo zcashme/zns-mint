@@ -1,9 +1,3 @@
-//! Read a measurement and guest policy out of an attestation report.
-//!
-//! Calls `zns_canon::attestation::stored`: parse the SNP report, fetch
-//! AMD endorsement material, and check the pinned ARK before `report_data`
-//! is accepted. There is no development path: migration is a ceremony.
-
 use crate::error::MigrateError;
 
 pub(crate) struct VerifiedReport {

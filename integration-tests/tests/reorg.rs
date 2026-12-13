@@ -1,14 +1,3 @@
-//! Live reorg of the mint queues. Needs `zebrad` and `zallet-zebra`.
-//! Skips when either binary is missing.
-//!
-//! Run it with:
-//!
-//! ```sh
-//! cargo test --features chain --test reorg -- --nocapture
-//! ```
-//!
-//! The Daily workflow runs that same command at 06:00 UTC.
-
 use std::time::Duration;
 
 use anyhow::{bail, Result};
@@ -17,8 +6,6 @@ use zns_integration_tests::{zallet_bin, zebrad_bin, Mint, Zebrad};
 
 const SYNC_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// The user's shielded funds: five 2 ZEC payments and two 0.1 ZEC refund
-/// probes, about 10.2 ZEC, with headroom.
 const USER_ZATS: u64 = 2_000_000_000;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -34,9 +21,6 @@ async fn reorg_queues() -> Result<()> {
     let mint_build = tokio::task::spawn_blocking(Mint::build);
     let mut zebra = Zebrad::start().await?;
 
-    // The same funding as the happy path: only the funder mines, on an
-    // empty chain, and the user and the Treasury are paid by transfer, so
-    // no funded chain is restarted.
     let funder = fixture::User::fund(&mut zebra, 7).await?;
     fixture::wait_until_shielded(
         &funder.zallet,

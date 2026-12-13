@@ -1,13 +1,3 @@
-//! Upstream `InputSource` implementation.
-//!
-//! Sapling and Ironwood are the only owned shielded input lanes. The ordinary
-//! Orchard pool is a compatibility commitment tree only: commitments are
-//! appended and checkpointed, but received notes are never persisted or
-//! selected. `put_blocks` refuses a decryptable ordinary-Orchard output
-//! rather than applying an invisible credit. Selection, spendability, lock
-//! admission, and confirmation classification live here so that
-//! `wallet::read` balance reporting reuses exactly the same rules.
-
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
@@ -39,12 +29,6 @@ use super::read::WalletError;
 use super::Wallet;
 
 impl<P: Parameters> Wallet<P> {
-    /// Whether the Sapling note identified by `note_id` is spent as of
-    /// `target_height`.
-    ///
-    /// A spend recorded by an unmined transaction still blocks re-selection
-    /// unless the spending transaction has expired before the target height
-    /// (in which case it can never be mined).
     pub(super) fn sapling_note_is_spent(
         &self,
         note_id: &NoteId,
@@ -55,8 +39,6 @@ impl<P: Parameters> Wallet<P> {
             .is_some_and(|txid| self.spend_confirms_or_blocks(txid, target_height))
     }
 
-    /// Whether the Ironwood note identified by `note_id` is spent as of
-    /// `target_height`.
     pub(super) fn ironwood_note_is_spent(
         &self,
         note_id: &NoteId,
@@ -67,27 +49,16 @@ impl<P: Parameters> Wallet<P> {
             .is_some_and(|txid| self.spend_confirms_or_blocks(txid, target_height))
     }
 
-    /// Whether a recorded spending transaction either confirms the spend or
-    /// still potentially stands at `target_height`.
     fn spend_confirms_or_blocks(&self, txid: &TxId, target_height: TargetHeight) -> bool {
         match self.transaction_statuses.get(txid) {
-            // Every spend recorded by `put_blocks` is mined; a mined spend is
-            // confirmed.
             Some(TransactionStatus::Mined(_)) => true,
-            // Unmined spends (mempool / reorged / node no longer recognizes the
-            // txid) block re-selection until the retained raw transaction's
-            // expiry height is below the target — then the spend can never
-            // confirm. Expiry height zero means no expiry.
             Some(TransactionStatus::NotInMainChain | TransactionStatus::TxidNotRecognized) => {
                 self.unmined_spend_still_blocks(txid, target_height)
             }
-            // Missing status: conservative — keep the note unselectable.
             None => true,
         }
     }
 
-    /// Whether an unmined spending transaction still blocks its inputs at
-    /// `target_height`, based on the retained raw transaction's expiry.
     fn unmined_spend_still_blocks(&self, txid: &TxId, target_height: TargetHeight) -> bool {
         self.transactions
             .get(txid)
@@ -95,17 +66,9 @@ impl<P: Parameters> Wallet<P> {
                 let expiry = tx.expiry_height();
                 expiry == H0 || expiry >= BlockHeight::from(target_height)
             })
-            // No raw transaction retained: the conservative answer is that
-            // the spend still stands.
             .unwrap_or(true)
     }
 
-    /// The number of confirmations required before a note is spendable under
-    /// `policy` ([ZIP 315]): notes the wallet sent to itself (change) and
-    /// notes of transactions marked trusted via `set_tx_trust` require only
-    /// the trusted depth.
-    ///
-    /// [ZIP 315]: https://zips.z.cash/zip-0315
     pub(super) fn required_confirmations(
         &self,
         txid: &TxId,
@@ -119,8 +82,6 @@ impl<P: Parameters> Wallet<P> {
         }
     }
 
-    /// Whether the lock on `output` (if any) admits selection at
-    /// `target_height` under `lock_filter`.
     pub(super) fn lock_admits(
         &self,
         output: &OutputRef,
@@ -131,7 +92,6 @@ impl<P: Parameters> Wallet<P> {
             None => true,
             Some((owner, expiry)) => {
                 if *expiry < BlockHeight::from(target_height) {
-                    // The lock has lapsed.
                     true
                 } else {
                     match lock_filter {
@@ -143,15 +103,12 @@ impl<P: Parameters> Wallet<P> {
         }
     }
 
-    /// Whether `output` has a lock that has not yet lapsed at `target_height`.
     fn lock_is_live(&self, output: &OutputRef, target_height: TargetHeight) -> bool {
         self.locks
             .get(output)
             .is_some_and(|(_, expiry)| *expiry >= BlockHeight::from(target_height))
     }
 
-    /// Preferred lock bucket first, then older notes. `Exclude` and
-    /// `Unfiltered` have no bucket preference, so this is age only.
     fn lock_tier_order(
         &self,
         left: &NoteId,
@@ -174,8 +131,6 @@ impl<P: Parameters> Wallet<P> {
         }
     }
 
-    /// The mined height of `txid`, if the wallet has applied a block mining
-    /// it.
     pub(crate) fn mined_height(&self, txid: &TxId) -> Option<BlockHeight> {
         match self.transaction_statuses.get(txid) {
             Some(TransactionStatus::Mined(height)) => Some(*height),
@@ -183,8 +138,6 @@ impl<P: Parameters> Wallet<P> {
         }
     }
 
-    /// Whether a received note satisfies the trusted/untrusted confirmation
-    /// policy at `target_height`.
     fn confirmations_satisfied(
         &self,
         txid: &TxId,
@@ -201,8 +154,6 @@ impl<P: Parameters> Wallet<P> {
         }
     }
 
-    /// Builds the [`ReceivedNote`] for a retained Sapling output, or `None`
-    /// when the spending key scope was not retained.
     pub(crate) fn sapling_received_note(
         &self,
         note_id: NoteId,
@@ -216,14 +167,10 @@ impl<P: Parameters> Wallet<P> {
             output.recipient_key_scope()?,
             output.note_commitment_tree_position(),
             self.mined_height(note_id.txid()),
-            // The mint never shields transparent funds, so no shielded note of
-            // this wallet was created from transparent inputs.
             None,
         ))
     }
 
-    /// Builds the [`ReceivedNote`] for a retained Ironwood output, or `None`
-    /// when the spending key scope was not retained.
     pub(crate) fn ironwood_received_note(
         &self,
         note_id: NoteId,
@@ -241,10 +188,6 @@ impl<P: Parameters> Wallet<P> {
         ))
     }
 
-    /// Collects the eligible Sapling notes of `account`. Preferred lock
-    /// tier first, then oldest by commitment tree position.
-    /// `confirmations_policy` of `None` selects every unspent note
-    /// irrespective of confirmations.
     fn eligible_sapling(
         &self,
         account: AccountId,
@@ -289,8 +232,6 @@ impl<P: Parameters> Wallet<P> {
         notes
     }
 
-    /// Collects the eligible Ironwood notes of `account`. Preferred lock
-    /// tier first, then oldest by commitment tree position.
     fn eligible_ironwood(
         &self,
         account: AccountId,
@@ -335,11 +276,6 @@ impl<P: Parameters> Wallet<P> {
         notes
     }
 
-    /// Whether every unspent, spendable-scope note in `sources` is eligible
-    /// under `confirmations_policy` and `lock_filter`. Used by
-    /// `AllFunds(Everything)`: a leftover unconfirmed or locked note would
-    /// make a "spend all" proposal a lie. Dust is never selected, so it is
-    /// never a leftover.
     fn everything_spendable(
         &self,
         account: AccountId,
@@ -405,13 +341,6 @@ impl<P: Parameters> Wallet<P> {
         true
     }
 
-    /// Whether `value` satisfies `filter`. `None` means the filter cannot be
-    /// evaluated from this wallet's data.
-    ///
-    /// `account_balance` is the account's shielded total used by
-    /// [`NoteFilter::ExceedsBalancePercentage`]. Each
-    /// [`NoteFilter::ExceedsPriorSendPercentile`] node computes its own
-    /// percentile threshold from send history.
     fn note_matches_filter(
         &self,
         value: Zatoshis,
@@ -427,8 +356,6 @@ impl<P: Parameters> Wallet<P> {
             NoteFilter::ExceedsPriorSendPercentile(pct) => self
                 .prior_send_threshold(pct.value())
                 .map(|threshold| value >= threshold),
-            // Both conditions are evaluated; one that cannot be evaluated is
-            // ignored, and if neither can the combined filter cannot either.
             NoteFilter::Combine(a, b) => {
                 match (
                     self.note_matches_filter(value, a, account_balance),
@@ -447,8 +374,6 @@ impl<P: Parameters> Wallet<P> {
         }
     }
 
-    /// Value at the `pct`-th percentile of previously sent output amounts, if
-    /// any sends have been recorded.
     fn prior_send_threshold(&self, pct: u8) -> Option<Zatoshis> {
         let mut values: Vec<u64> = self
             .sent_outputs
@@ -459,17 +384,10 @@ impl<P: Parameters> Wallet<P> {
             return None;
         }
         values.sort_unstable();
-        // Nearest-rank: for 10 sends at the 50th percentile this is the 5th
-        // value (index 4), matching the fixture's 2_500_000 ZAT median.
         let rank = (values.len() * usize::from(pct) / 100).saturating_sub(1);
         Zatoshis::from_u64(values[rank.min(values.len() - 1)]).ok()
     }
 
-    /// Aggregates unspent notes of one pool into [`PoolMeta`], returning
-    /// `None` when the selector cannot be evaluated.
-    ///
-    /// Confirmation depth is ignored: metadata is a wallet-structure query
-    /// and the caller may pass a `target_height` that predates later receives.
     #[allow(clippy::too_many_arguments)]
     fn pool_meta(
         &self,
@@ -513,7 +431,6 @@ impl<P: Parameters> Wallet<P> {
         Some(PoolMeta::new(count, total))
     }
 
-    /// Sum of unspent Sapling and Ironwood note values for `account`.
     fn shielded_unspent_total(
         &self,
         account: AccountId,
@@ -584,7 +501,6 @@ impl<P: Parameters> InputSource for Wallet<P> {
                     })
                 }))
             }
-            // The mint owns no ordinary-Orchard notes.
             ShieldedPool::Orchard => Ok(None),
         }
     }
@@ -597,8 +513,6 @@ impl<P: Parameters> InputSource for Wallet<P> {
         let checkpoint = match protocol {
             ShieldedPool::Sapling => self.sapling_tree.store().get_checkpoint(&height),
             ShieldedPool::Ironwood => self.ironwood_tree.store().get_checkpoint(&height),
-            // The compatibility tree is maintained, so ordinary-Orchard
-            // anchors are computable to the same extent.
             ShieldedPool::Orchard => self.orchard_tree.store().get_checkpoint(&height),
         };
         Ok(super::from_infallible(checkpoint).is_some())
@@ -635,10 +549,6 @@ impl<P: Parameters> InputSource for Wallet<P> {
         let mut ironwood = Vec::new();
         let mut accumulated = Zatoshis::ZERO;
 
-        // Pools are drawn on in the caller's preference order; within a pool
-        // notes are taken preferred lock tier first, then oldest, while the
-        // total is still short of the target. The note that meets it is included.
-        // Dust is skipped, as in `zcash_client_sqlite`.
         for pool in sources {
             match pool {
                 ShieldedPool::Sapling => {
@@ -695,7 +605,6 @@ impl<P: Parameters> InputSource for Wallet<P> {
                         ironwood.push(note);
                     }
                 }
-                // The mint owns no ordinary-Orchard inputs.
                 ShieldedPool::Orchard => {}
             }
         }
@@ -764,9 +673,6 @@ impl<P: Parameters> InputSource for Wallet<P> {
             return Err(WalletError::AccountUnknown(account));
         }
 
-        // Metadata describes note-set structure, not spendability at a tip:
-        // the fixture may query with a `target_height` that predates later
-        // receives, so confirmation depth is not applied here.
         let account_balance =
             self.shielded_unspent_total(account, target_height, exclude, lock_filter);
 
@@ -788,7 +694,6 @@ impl<P: Parameters> InputSource for Wallet<P> {
             lock_filter,
             account_balance,
         );
-        // Ordinary Orchard is not a tracked pool of this wallet.
         Ok(AccountMeta::new(
             sapling_meta,
             None,
@@ -802,8 +707,6 @@ impl<P: Parameters> InputSource for Wallet<P> {
         _outpoint: &OutPoint,
         _target_height: TargetHeight,
     ) -> Result<Option<WalletTransparentOutput<Self::AccountId>>, Self::Error> {
-        // Transparent support is outbound-only: the mint never spends
-        // transparent inputs.
         Ok(None)
     }
 
@@ -815,8 +718,6 @@ impl<P: Parameters> InputSource for Wallet<P> {
         _output_filter: CoinbaseFilter,
         _lock_filter: LockFilter<'_>,
     ) -> Result<Vec<WalletTransparentOutput<Self::AccountId>>, Self::Error> {
-        // Transparent support is outbound-only: the mint never spends
-        // transparent inputs.
         Ok(Vec::new())
     }
 
@@ -832,8 +733,6 @@ impl<P: Parameters> InputSource for Wallet<P> {
         _fee_rule: &StandardFeeRule,
         _lock_filter: LockFilter<'_>,
     ) -> Result<Vec<WalletTransparentOutput<Self::AccountId>>, Self::Error> {
-        // Transparent support is outbound-only: the mint never spends
-        // transparent inputs.
         Ok(Vec::new())
     }
 }

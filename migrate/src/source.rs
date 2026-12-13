@@ -1,23 +1,3 @@
-//! M1. One pass, then exit.
-//!
-//! ```text
-//! verify manifest structure (already done by the loader)
-//! verify M2 attestation
-//! verify target measurement and guest policy
-//! verify our measurement and guest policy are the source's
-//! verify the capsule file and fingerprint are the named seed
-//! unseal
-//! encrypt
-//! attest the transfer
-//! publish the transfer only if that report matches the source measurement and policy
-//! zeroize seed
-//! wait for the receipt and the target's attestation of it
-//! exit only when that report matches the target measurement and policy
-//! ```
-//!
-//! There is no second offer: any failed check returns before the seed is
-//! unsealed.
-
 use rand::rngs::SysRng;
 use tracing::info;
 use zns_canon::capsule;
@@ -169,7 +149,6 @@ pub(crate) fn require_source_capsule(
     Ok(())
 }
 
-/// The custody manifest beside the capsule: the mint's only ceremony input.
 fn read_custody_manifest(capsule: &std::path::Path) -> Result<Vec<u8>, MigrateError> {
     let path = crate::persist::containing_dir(capsule).join(custody::FILE);
     transport::read_regular(&path, transport::CEREMONY_MAX)

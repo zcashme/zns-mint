@@ -1,10 +1,3 @@
-//! One-shot migration between two measured guests.
-//!
-//! `source` runs in the guest that holds the capsule. `target` runs in the
-//! guest that will hold the next one. Sealing, unsealing, the manifest hash,
-//! and the migration `report_data` come from `zns-canon`. SNP report
-//! verification on the source is `zns_canon::attestation::stored`.
-
 mod attest;
 mod cli;
 mod error;
@@ -58,8 +51,6 @@ pub(crate) fn execute(args: cli::Args) -> Result<(), MigrateError> {
         transport::trusted_outside_transport(path, channel.dir(), kind)?;
     }
     let loaded = manifest::authorize(&args.upgrade_document, &args.attestation_bundle)?;
-    // Migration attests every step, so it runs only on the enclave: derive
-    // the hardware sealing key once and pass it through.
     let sealing_key = zns_canon::sealing::derive_sealing_key().map_err(MigrateError::Tee)?;
     match args.role {
         cli::Role::Source => source::run(&sealing_key, &args, &loaded, &channel),

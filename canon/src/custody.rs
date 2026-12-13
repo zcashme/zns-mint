@@ -1,10 +1,3 @@
-//! The custody manifest, `keys/zns_custody_manifest.toml`: which seed the
-//! capsule beside it holds, how keygen sealed and attested it, and where
-//! the Registry starts.
-//!
-//! keygen writes the [`Record`] once, at the ceremony. Every boot reads its
-//! [`Manifest`]. migrate carries the file's bytes to the next guest unparsed.
-
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -14,25 +7,19 @@ use zip32::fingerprint::SeedFingerprint;
 
 use crate::network_label;
 
-/// The manifest's file name, beside the capsule.
 pub const FILE: &str = "zns_custody_manifest.toml";
 
-/// The manifest's path in the guest's working directory.
 pub const PATH: &str = "keys/zns_custody_manifest.toml";
 
-/// The fields every boot reads. The file's other fields are ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Raw")]
 pub struct Manifest {
     pub network: NetworkType,
     pub seed_fingerprint: SeedFingerprint,
-    /// The transaction that anchored the Registry.
     pub anchor_txid: TxId,
-    /// The height the anchor transaction was mined at.
     pub birthday: BlockHeight,
 }
 
-/// The same fields as the file writes them.
 #[derive(Deserialize)]
 struct Raw {
     network: String,
@@ -53,7 +40,6 @@ impl TryFrom<Raw> for Manifest {
             network,
             seed_fingerprint: SeedFingerprint::from_str(raw.seed_fingerprint.trim())
                 .map_err(|_| "invalid seed fingerprint")?,
-            // Display order, as the file writes it; `from_hex` reverses it.
             anchor_txid: TxId::from_hex(raw.anchor_txid.trim())
                 .ok_or("anchor txid is not 64 hex digits")?,
             birthday: BlockHeight::from_u32(raw.birthday),
@@ -69,7 +55,6 @@ impl FromStr for Manifest {
     }
 }
 
-/// The whole file as keygen writes it, in its order.
 #[derive(Clone, Debug, Serialize)]
 pub struct Record {
     pub manifest_version: u32,

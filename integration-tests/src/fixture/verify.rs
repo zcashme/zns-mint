@@ -1,8 +1,3 @@
-//! Independent Name Note scan: `zns-verify` trial-decrypt and
-//! `verify_bound_name_note` — never mint's decoder. Every field asserted by
-//! the happy path is checked here, in this repo, including the chain: each
-//! successor's `prev` must be its predecessor's on-chain `cmx`.
-
 use std::io::Cursor;
 use std::time::{Duration, Instant};
 
@@ -15,8 +10,6 @@ use zns_verify::NameNote;
 use super::{account_usk, regtest_network, DEV_SEED};
 use crate::{Mint, Zebrad};
 
-/// A Name Note that decrypted under the Registry FVK and whose memo fields
-/// reproduce the on-chain `cmx`.
 pub struct VerifiedNameNote {
     pub height: u32,
     pub txid: String,
@@ -24,10 +17,7 @@ pub struct VerifiedNameNote {
     pub action: String,
     pub ua: String,
     pub expires_at: Option<String>,
-    /// The memo's `prev` slot, verbatim hex — 64 zeros for a claim.
     pub prev: String,
-    /// This note's own `cmx`, as its action published it — the value a
-    /// successor's `prev` must carry.
     pub own_cmx: String,
     pub value: u64,
     pub g_d: [u8; 32],
@@ -39,8 +29,6 @@ fn registry_fvk() -> Result<orchard::keys::FullViewingKey> {
     Ok(orchard::keys::FullViewingKey::from(usk.orchard()))
 }
 
-/// An address's `(g_d, pk_d)`: `pk_d` from its raw bytes, `g_d` from orchard's
-/// diversify hash of `d`, which falls back to the empty input on the identity.
 fn commitment_keys(address: &orchard::Address) -> ([u8; 32], [u8; 32]) {
     let raw = address.to_raw_address_bytes();
     let (d, pk_d) = raw.split_at(11);
@@ -56,12 +44,10 @@ fn commitment_keys_for_fvk(fvk: &orchard::keys::FullViewingKey) -> ([u8; 32], [u
     commitment_keys(&fvk.address_at(0u32, orchard::keys::Scope::External))
 }
 
-/// ZIP-32 `g_d` / `pk_d` of the non-tee Registry address (account 1, j=0).
 pub(crate) fn registry_commitment_keys() -> Result<([u8; 32], [u8; 32])> {
     Ok(commitment_keys_for_fvk(&registry_fvk()?))
 }
 
-/// Mine until a Name Note for `name` is in a block and `zns-verify` accepts it.
 pub(crate) async fn wait_for_verified_name_note(
     zebra: &Zebrad,
     mint: &mut Mint,
@@ -91,7 +77,6 @@ pub(crate) async fn wait_for_verified_name_note(
     }
 }
 
-/// Every verified Name Note for `name` in `[from_height, tip]`, oldest first.
 pub(crate) async fn verified_name_notes(
     zebra: &Zebrad,
     from_height: u32,

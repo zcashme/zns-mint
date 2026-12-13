@@ -1,7 +1,3 @@
-//! Upstream `WalletRead` implementation, its private fixed-account value,
-//! and the Ironwood note reads that upstream's generic traits cannot express
-//! — notably the Registry lookup by a record's nullifier.
-
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::num::NonZeroU32;
@@ -40,64 +36,36 @@ use zip32::{AccountId, Scope};
 use super::Wallet;
 use crate::{REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
-/// Errors produced by the mint's fixed-account in-memory WalletDb.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum WalletError {
-    /// A lifecycle operation that cannot exist in this wallet: account
-    /// creation, import, or deletion, address generation or reservation.
     #[error("operation is not supported by the fixed Treasury/Registry wallet")]
     FixedAccountsOnly,
-    /// A query or mutation named an account other than 0 (Treasury) or
-    /// 1 (Registry).
     #[error("unknown account {}", u32::from(*.0))]
     AccountUnknown(AccountId),
-    /// `put_blocks` was called with non-sequential heights or a `from_state`
-    /// that does not connect to the wallet's applied tip, or a truncation was
-    /// requested against a chain state that contradicts the applied blocks.
-    /// The payload is the height at which continuity broke.
     #[error("chain discontinuity detected at or before height {0}")]
     ChainDiscontinuity(BlockHeight),
-    /// Truncation was requested to a height below every checkpoint retained by
-    /// all three note commitment trees.
     #[error("no retained checkpoint at or below height {0}")]
     TruncationTargetUnavailable(BlockHeight),
-    /// A note commitment tree operation failed.
     #[error("note commitment tree error: {0}")]
     CommitmentTree(#[from] ShardTreeError<Infallible>),
-    /// A value aggregation would overflow `MAX_MONEY`.
     #[error("balance error: {0}")]
     Balance(#[from] BalanceError),
-    /// `AllFunds(Everything)` was requested but some notes in the spend
-    /// pools are not currently spendable (unconfirmed, locked, or otherwise
-    /// ineligible).
     #[error("not all funds in the requested pools are spendable")]
     UnspendableFunds,
-    /// A scanned block contained an ordinary-Orchard output belonging to a
-    /// mint account. This wallet keeps no Orchard note table; accepting the
-    /// block would make that value invisible.
     #[error("scanned ordinary-Orchard receive is not stored by this wallet")]
     UnexpectedOrchardReceive,
-    /// A rescan was requested, but the in-memory projection retains no
-    /// blocks to re-scan. The process must be restarted, replaying from the
-    /// birthday.
     #[error(
         "rescan is not supported: the wallet retains no blocks to re-scan; restart to replay from the birthday"
     )]
     RescanUnsupported,
 }
 
-/// No variant: an infallible operation never produces a `WalletError`.
 impl From<Infallible> for WalletError {
     fn from(e: Infallible) -> Self {
         match e {}
     }
 }
 
-/// The concrete `WalletRead::Account` value for a fixed mint account.
-///
-/// Upstream provides the `Account` trait but no production record type. This
-/// value is constructed only for an existing UFVK map entry and is never held
-/// by `Wallet`; the database itself remains the fixed account-0/account-1 map.
 pub struct FixedAccount {
     id: AccountId,
     ufvk: UnifiedFullViewingKey,
@@ -160,10 +128,6 @@ impl UpstreamAccount for FixedAccount {
     }
 }
 
-/// The largest retained checkpoint height at or below `bound`, walking down
-/// from `start`.
-///
-/// Bounded by this store's own retained checkpoint range, never another tree's.
 pub(super) fn max_checkpoint_at_or_below<H, S>(
     store: &S,
     start: BlockHeight,
@@ -187,10 +151,6 @@ where
 }
 
 impl<P: consensus::Parameters> Wallet<P> {
-    /// Folds one unspent note into its account's per-pool balance.
-    ///
-    /// Confirmation and trust classification is delegated to `wallet::input`
-    /// so that balance reporting and input selection can never disagree.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn add_note_to_balance(
         &self,
@@ -214,9 +174,6 @@ impl<P: consensus::Parameters> Wallet<P> {
             ShieldedPool::Ironwood => balance.with_ironwood_balance_mut(|b| f(b)),
         };
 
-        // Notes at or below the ZIP 317 marginal fee are uneconomic: they do
-        // not contribute to `Balance::total` or spendable, and can only be
-        // spent as grace inputs.
         if value <= MARGINAL_FEE {
             return with_pool(&mut |pool_balance| Ok(pool_balance.add_uneconomic_value(value)?));
         }
@@ -280,9 +237,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         &self,
         _derivation: &Zip32Derivation,
     ) -> Result<Option<Self::Account>, Self::Error> {
-        // The wallet deliberately holds no ZIP-32 derivation metadata: the
-        // seed never leaves the attested boundary, so no account can be
-        // identified by seed fingerprint here.
         Ok(None)
     }
 
@@ -292,10 +246,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         _seed: &SecretVec<u8>,
     ) -> Result<bool, Self::Error> {
         match self.ufvks.get(&account_id) {
-            // The wallet never sees the seed, so it cannot validate one; this
-            // is the documented "no known ZIP-32 derivation" error path.
             Some(_) => Err(WalletError::FixedAccountsOnly),
-            // A missing account is documented to return false.
             None => Ok(false),
         }
     }
@@ -304,7 +255,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         &self,
         _seed: &SecretVec<u8>,
     ) -> Result<SeedRelevance<Self::AccountId>, Self::Error> {
-        // Both accounts are imported viewing keys by construction.
         Ok(SeedRelevance::NoDerivedAccounts)
     }
 
@@ -312,9 +262,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         &self,
         ufvk: &UnifiedFullViewingKey,
     ) -> Result<Option<Self::Account>, Self::Error> {
-        // `UnifiedFullViewingKey` has no equality, but
-        // `UnifiedIncomingViewingKey` does (zcash_keys `keys.rs:1316`), so
-        // compare through the incoming viewing keys.
         let queried = ufvk.to_unified_incoming_viewing_key();
         Ok(self.ufvks.iter().find_map(|(id, ufvk)| {
             (ufvk.to_unified_incoming_viewing_key() == queried)
@@ -327,8 +274,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     }
 
     fn list_addresses(&self, account: Self::AccountId) -> Result<Vec<AddressInfo>, Self::Error> {
-        // The wallet tracks no address index: addresses are derived on demand
-        // from the fixed UFVKs and are never exposed through this database.
         let _ = account;
         Ok(Vec::new())
     }
@@ -346,7 +291,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         account: Self::AccountId,
         _address_filter: UnifiedAddressRequest,
     ) -> Result<Option<UnifiedAddress>, Self::Error> {
-        // No address is ever generated or persisted by this wallet.
         let _ = account;
         Ok(None)
     }
@@ -361,8 +305,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     }
 
     fn get_wallet_recover_until(&self) -> Result<Option<BlockHeight>, Self::Error> {
-        // The fixed accounts were created at the deployment scan floor, not
-        // restored from backup, so there is no recovery horizon.
         Ok(None)
     }
 
@@ -370,9 +312,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         &self,
         confirmations_policy: ConfirmationsPolicy,
     ) -> Result<Option<WalletSummary<Self::AccountId>>, Self::Error> {
-        // Reference height: chain knowledge, falling back to the applied
-        // position. Upstream's suite pins the fallback and the
-        // None-absence rule.
         let chain_tip_height = match self.zebra_tip {
             Some(tip) => tip,
             None if !self.blocks.is_empty() => self.tip().block_height(),
@@ -380,8 +319,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         };
         let target_height = TargetHeight::from(chain_tip_height + 1);
 
-        // Scanning is one linear prefix: the fully scanned height IS the
-        // position.
         let fully_scanned_height = self.tip().block_height();
 
         let mut account_balances = self
@@ -425,8 +362,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
             )?;
         }
 
-        // Literal, unreduced counts — upstream's suite pins `1/1`, `2/2`.
-        // Always complete here: knowledge only ever mirrors the position.
         let birthday = self
             .wallet_birthday()
             .unwrap_or_else(|| self.seed.block_height() + 1);
@@ -444,7 +379,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
             chain_tip_height,
             fully_scanned_height,
             progress,
-            // The mint puts no subtree roots: every next range starts at 0.
             0,
             0,
             0,
@@ -453,7 +387,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     }
 
     fn chain_height(&self) -> Result<Option<BlockHeight>, Self::Error> {
-        // Upstream's chain knowledge — not the applied position.
         Ok(self.zebra_tip)
     }
 
@@ -466,8 +399,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     }
 
     fn block_fully_scanned(&self) -> Result<Option<BlockMetadata>, Self::Error> {
-        // Blocks are only ever applied sequentially, so the highest applied
-        // block is by definition fully scanned.
         Ok(self.blocks.last_key_value().map(|(_, metadata)| *metadata))
     }
 
@@ -479,12 +410,10 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     }
 
     fn block_max_scanned(&self) -> Result<Option<BlockMetadata>, Self::Error> {
-        // This wallet never scans out of order.
         self.block_fully_scanned()
     }
 
     fn suggest_scan_ranges(&self) -> Result<Vec<ScanRange>, Self::Error> {
-        // No network tip held: no gap to express.
         Ok(Vec::new())
     }
 
@@ -492,18 +421,11 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         &self,
         min_confirmations: NonZeroU32,
     ) -> Result<Option<(TargetHeight, BlockHeight)>, Self::Error> {
-        // Proposals anchor at heights the wallet can actually witness: its
-        // own position, never the node's. Before the first applied block no
-        // checkpoint exists, so no anchor can either.
         if self.blocks.is_empty() {
             return Ok(None);
         }
         let target = self.tip().block_height() + 1;
-        // The anchor must have at least `min_confirmations` blocks on top of
-        // it, relative to the next block.
         let bound = target - u32::from(min_confirmations);
-        // The mint only ever spends Sapling and Ironwood, so the ordinary
-        // Orchard compatibility tree does not constrain the anchor.
         let sapling = max_checkpoint_at_or_below(self.sapling_tree.store(), bound, bound);
         let ironwood = max_checkpoint_at_or_below(self.ironwood_tree.store(), bound, bound);
         let anchor = match (sapling, ironwood) {
@@ -549,8 +471,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
                 let note = self.sapling_notes.get(note_id)?;
                 match query {
                     NullifierQuery::All => Some((*note.account_id(), *nf)),
-                    // Spends known only from unmined transactions are not yet
-                    // confirmed, so their nullifiers remain live for scanning.
                     NullifierQuery::Unspent => {
                         let confirmed = self
                             .sapling_note_spends
@@ -568,8 +488,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         &self,
         _query: NullifierQuery,
     ) -> Result<Vec<(Self::AccountId, OrchardNullifier)>, Self::Error> {
-        // The ordinary Orchard tree is maintained for compatibility only; the
-        // mint owns no ordinary-Orchard notes and tracks no nullifiers.
         Ok(Vec::new())
     }
 
@@ -600,9 +518,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     fn get_unspent_transparent_outpoints(
         &self,
     ) -> Result<HashMap<OutPoint, Self::AccountId>, Self::Error> {
-        // The mint never receives, stores, or spends transparent money (see
-        // `WalletWrite::put_received_transparent_utxo`): the unspent set is
-        // empty by construction, never by omission.
         Ok(HashMap::new())
     }
 
@@ -612,9 +527,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         HashMap<TransparentAddress, (Self::AccountId, Option<TransparentKeyScope>)>,
         Self::Error,
     > {
-        // The Treasury publishes a SHIELDED-only address and the Registry's
-        // address is Orchard-only: this wallet derives no transparent
-        // receivers, so no scanned transparent output can pay it.
         Ok(HashMap::new())
     }
 
@@ -624,8 +536,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         _include_change: bool,
         _include_standalone: bool,
     ) -> Result<HashMap<TransparentAddress, TransparentAddressMetadata>, Self::Error> {
-        // Transparent support is outbound-only: neither fixed account owns,
-        // derives, or reserves a transparent receiver through this wallet.
         Ok(HashMap::new())
     }
 
@@ -661,8 +571,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     }
 
     fn transaction_data_requests(&self) -> Result<Vec<TransactionDataRequest>, Self::Error> {
-        // This wallet keeps no enhancement queue; transaction data arrives
-        // through `put_blocks` and `store_decrypted_tx`.
         Ok(Vec::new())
     }
 
@@ -718,13 +626,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Ironwood note reads beyond the upstream trait surface
-// ---------------------------------------------------------------------------
-
 impl<P: consensus::Parameters> Wallet<P> {
-    /// Returns every Sapling note owned by `account` that is selectable at
-    /// `tip`: the same selection rule as the Ironwood lane.
     pub fn unspent_sapling_notes(
         &self,
         account: AccountId,
@@ -745,10 +647,6 @@ impl<P: consensus::Parameters> Wallet<P> {
             .collect()
     }
 
-    /// Returns every Ironwood note owned by `account` that is selectable at
-    /// `tip`: unspent (a spend recorded by a transaction whose expiry height
-    /// has passed releases its note) and not actively locked for an
-    /// in-flight transaction.
     pub fn unspent_ironwood_notes(
         &self,
         account: AccountId,
@@ -769,7 +667,6 @@ impl<P: consensus::Parameters> Wallet<P> {
             .collect()
     }
 
-    /// Returns one Ironwood note selectable at `tip`.
     pub(crate) fn unspent_ironwood_note(
         &self,
         account: AccountId,
@@ -788,9 +685,6 @@ impl<P: consensus::Parameters> Wallet<P> {
         .flatten()
     }
 
-    /// Finds an unspent owned Ironwood note by the exact nullifier it reveals
-    /// when spent. Registry authority is expressed in nullifiers: claim
-    /// anchors and current Name Notes are selected through this boundary.
     pub fn unspent_ironwood_note_by_nullifier(
         &self,
         account: AccountId,

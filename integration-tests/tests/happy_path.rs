@@ -1,9 +1,3 @@
-//! Boot e2e chained into the happy path: real ownership flow (funder
-//! pays the Treasury, Treasury keys author the 40-anchor ceremony, funder
-//! reaped), in-process `Boot::start()` with its evidence assertions, then
-//! the mint binary serving a claim, an update that moves the name to a
-//! second wallet, and that wallet's release.
-
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
@@ -26,7 +20,6 @@ async fn boot_then_claim_update_release() -> Result<()> {
         return Ok(());
     }
 
-    // Build the binary in parallel with the chain leg.
     let mint_build = tokio::task::spawn_blocking(Mint::build);
 
     let fixture_dir = tempfile::tempdir()?;
@@ -34,9 +27,6 @@ async fn boot_then_claim_update_release() -> Result<()> {
 
     let mut zebra = Zebrad::start().await?;
 
-    // Only the funder mines coinbase. This switches the miner on an
-    // empty chain, then matures and shields its rewards. Fund the user
-    // by transfer so no funded chain is restarted during setup.
     let funder = fixture::User::fund(&mut zebra, 7).await?;
     fixture::wait_until_shielded(
         &funder.zallet,
@@ -49,8 +39,6 @@ async fn boot_then_claim_update_release() -> Result<()> {
     eprintln!("user miner: {}", user.miner_address);
     eprintln!("user UA: {}", user.ua);
 
-    // Each transfer spends the funder's shielded note. Wait for its
-    // confirmed change to be scanned before the next payment.
     let tip = zebra.tip_height().await?;
     funder.zallet.wait_until_synced(tip, SYNC_TIMEOUT).await?;
     fixture::wait_until_shielded(
@@ -72,7 +60,6 @@ async fn boot_then_claim_update_release() -> Result<()> {
     let (taddr, _) = fixture::treasury_taddr(&network, &fixture::DEV_SEED)?;
     fixture::fund_treasury(&funder.zallet, &zebra, &taddr).await?;
 
-    // The funder holds no mint authority: gone before boot.
     drop(funder);
 
     let (birthday, anchor_txid) = fixture::publish_ceremony(&zebra).await?;
@@ -107,17 +94,12 @@ async fn boot_then_claim_update_release() -> Result<()> {
         "dev docs must not carry an attestation report"
     );
 
-    // The binary re-derives the same keys/ contract and re-verifies the
-    // anchor on its way to the run loop.
     let mint_bin = mint_build.await.expect("mint build task")?;
     let mint = Stack::launch_mint(&mut zebra, mint_bin, birthday, &anchor_txid).await?;
     let mut stack = Stack { zebra, mint, user };
 
-    // Unprotected, so the claim needs no access code.
     let claim_note = claim(&mut stack, "alice").await?;
     let update_note = update(&mut stack, &claim_note, &new_owner.ua).await?;
-    // The name is the second wallet's now. The mint relays the release
-    // challenge to it, and only its wallet can read the code.
     stack.user = new_owner;
     release(&mut stack, &update_note).await?;
     Ok(())
