@@ -1,5 +1,22 @@
 # Changelog
 
+## zns-migrate sign takes the upgrade document (#758)
+
+2026-12-13
+
+`zns-migrate sign` signs an ID block only for an upgrade document the
+deployment workflow attested, and checks it the way the source of a
+migration does: its own measurement and policy are the document's source,
+and the capsule's seed fingerprint and hash are the document's. It signs
+the document's target measurement and policy. So the org approves each
+signature for one hop, as it approves each migration, and a release the
+workflow built is no longer enough.
+
+- `sign` takes `--upgrade-document`, `--attestation-bundle`,
+  `--input-capsule` and `--out-dir`. `--measurement` and `--tag` are gone.
+- zns-migrate no longer has a `testnet` feature, and canon no longer checks
+  an attested subject's name; only `sign` used them (#751).
+
 ## The seed is sealed only under its own ID key (#755)
 
 2026-12-13

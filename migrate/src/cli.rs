@@ -14,14 +14,15 @@ USAGE:
     zns-migrate target --upgrade-document <BYTES> \\
                        --attestation-bundle <BUNDLE> --transport-dir <DIR> \\
                        --output-capsule <PATH> --timeout-secs <N>
-    zns-migrate sign --input-capsule <PATH> --measurement <FILE> \\
-                     --attestation-bundle <BUNDLE> --tag <vX.Y.Z> --out-dir <DIR>
+    zns-migrate sign --upgrade-document <BYTES> \\
+                     --attestation-bundle <BUNDLE> --input-capsule <PATH> \\
+                     --out-dir <DIR>
 
-Sign reads one release's zns-<network>-snp-measurement.txt, requires the
-zns-deployment release workflow to have attested it under that name for that
-tag, unseals the capsule with the key of its own launch, and writes
-id-block.bin and id-auth.bin, the ID block for that measurement and guest
-policy 0x30000 signed with the seed's ID key. It will not overwrite them.
+Sign takes the same upgrade document as a migration and checks it the same
+way the source does: the attestation, its own measurement and policy, the
+seed fingerprint and the capsule hash. It then writes id-block.bin and
+id-auth.bin, the ID block for the document's target measurement and policy
+signed with the seed's ID key. It will not overwrite them.
 
 Source and target may start in either order. Target waits until source marks
 the transport directory, then publishes an attested offer before source
@@ -81,10 +82,9 @@ pub struct Args {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignArgs {
-    pub input_capsule: PathBuf,
-    pub measurement: PathBuf,
+    pub upgrade_document: PathBuf,
     pub attestation_bundle: PathBuf,
-    pub tag: String,
+    pub input_capsule: PathBuf,
     pub out_dir: PathBuf,
 }
 
@@ -207,18 +207,16 @@ where
 }
 
 fn parse_sign(mut args: impl Iterator<Item = String>) -> Result<Command, MigrateError> {
-    let mut input_capsule = None;
-    let mut measurement = None;
+    let mut upgrade_document = None;
     let mut attestation_bundle = None;
-    let mut tag = None;
+    let mut input_capsule = None;
     let mut out_dir = None;
     while let Some(arg) = args.next() {
         let slot = match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
-            "--input-capsule" => &mut input_capsule,
-            "--measurement" => &mut measurement,
+            "--upgrade-document" => &mut upgrade_document,
             "--attestation-bundle" => &mut attestation_bundle,
-            "--tag" => &mut tag,
+            "--input-capsule" => &mut input_capsule,
             "--out-dir" => &mut out_dir,
             other => {
                 return Err(MigrateError::usage(format!(
@@ -232,10 +230,9 @@ fn parse_sign(mut args: impl Iterator<Item = String>) -> Result<Command, Migrate
         slot.ok_or_else(|| MigrateError::usage(format!("{flag} is required")))
     };
     Ok(Command::Sign(SignArgs {
-        input_capsule: PathBuf::from(required(input_capsule, "--input-capsule")?),
-        measurement: PathBuf::from(required(measurement, "--measurement")?),
+        upgrade_document: PathBuf::from(required(upgrade_document, "--upgrade-document")?),
         attestation_bundle: PathBuf::from(required(attestation_bundle, "--attestation-bundle")?),
-        tag: required(tag, "--tag")?,
+        input_capsule: PathBuf::from(required(input_capsule, "--input-capsule")?),
         out_dir: PathBuf::from(required(out_dir, "--out-dir")?),
     }))
 }
