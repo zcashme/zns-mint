@@ -19,6 +19,41 @@ carries an ID key digest and `Measurement` when it does not. Source and target
 do not change. No release runs `sign` yet; the image must also build
 zns-migrate with `--features testnet` for testnet.
 
+## A request needs a controller with an Orchard receiver (#752)
+
+2026-12-13
+
+A request or an OTP response is read only if its controller address has
+an Orchard receiver. A Sapling receiver beside it is still accepted, and
+the name shows it. A Sapling-only controller is refused, so the mint
+never pays a controller in Sapling: an OTP relay spends Ironwood only and
+pays the controller's Orchard receiver. From NU8, ZIP 219 lets the mint
+fund a Sapling payment only from Sapling notes it already holds.
+
+- A refused request is an unrecognized payment, and the payment is kept:
+  its only address is the Sapling-only controller.
+- A Name Note is read as before. A name whose recorded controller is
+  Sapling-only gets no OTP relay; no live name has one.
+
+## treasury: the published address has no Sapling receiver (#750)
+
+2026-12-13
+
+The Treasury's published address is upstream's
+`UnifiedAddressRequest::ORCHARD`: one Orchard receiver at diversifier
+index 0, with no Sapling and no transparent receiver. From NU8, ZIP 219
+lets a payer reach a Sapling receiver only from Sapling notes, and asks
+wallets not to give out new addresses with one.
+
+- On mainnet the address string changes, and with it the identity
+  document and the attestation report data; anyone pinning the old
+  report data must update.
+- Where diversifier index 0 is not a valid Sapling diversifier, as for
+  the mainnet Treasury key, the address is the one published before
+  #366.
+- Payments to the earlier addresses are still read, Sapling ones
+  included.
+
 ## canon: the sealing key can be bound to the launch's ID key (#743)
 
 2026-12-13

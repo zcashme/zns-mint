@@ -303,20 +303,12 @@ fn challenge(
         &SingleOutputChangeStrategy::new(
             fee_rule.clone(),
             None,
-            if controller.has_orchard() {
-                ShieldedPool::Ironwood
-            } else {
-                ShieldedPool::Sapling
-            },
+            ShieldedPool::Ironwood,
             DustOutputPolicy::new(DustAction::Reject, Some(MARGINAL_FEE)),
         ),
         request,
         CONFIRMATIONS,
-        &SpendPolicy::shielded_pools([if controller.has_orchard() {
-            ShieldedPool::Ironwood
-        } else {
-            ShieldedPool::Sapling
-        }]),
+        &SpendPolicy::shielded_pools([ShieldedPool::Ironwood]),
         None,
         None,
     )
