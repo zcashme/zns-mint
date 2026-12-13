@@ -1,4 +1,3 @@
-mod attest;
 mod cli;
 mod error;
 mod handoff;

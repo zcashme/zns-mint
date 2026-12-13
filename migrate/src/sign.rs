@@ -3,7 +3,6 @@ use zns_canon::id_key::{id_block, IdKey};
 use zns_canon::sealing::{derive_sealing_key, get_attestation, SealedTo};
 use zns_canon::upgrade;
 
-use crate::attest::{self, require_measurement, require_policy};
 use crate::cli::SignArgs;
 use crate::error::MigrateError;
 use crate::manifest;
@@ -23,17 +22,13 @@ pub fn run(args: &SignArgs) -> Result<(), MigrateError> {
     if report.as_bytes().is_empty() {
         return Err(MigrateError::transport("TEE returned an empty attestation"));
     }
-    let own = attest::verified_report(report.as_bytes(), &report_data)?;
-    require_measurement(
-        &own.measurement,
-        &manifest.from_measurement,
-        MigrateError::SourceMeasurement,
-    )?;
-    require_policy(
-        own.guest_policy,
-        manifest.from_guest_policy,
-        MigrateError::SourceGuestPolicy,
-    )?;
+    let own = zns_canon::attestation::stored(report.as_bytes().to_vec(), &report_data)?;
+    if own.measurement != manifest.from_measurement {
+        return Err(MigrateError::SourceMeasurement);
+    }
+    if own.guest_policy != manifest.from_guest_policy {
+        return Err(MigrateError::SourceGuestPolicy);
+    }
 
     let capsule_bytes = capsule::read_capsule_file(&args.input_capsule)?;
     let capsule = capsule::parse_capsule(&capsule_bytes)?;
