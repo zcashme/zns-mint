@@ -1,4 +1,3 @@
-// Development escape hatches must never reach a production artifact.
 #[cfg(all(feature = "regtest", not(debug_assertions)))]
 compile_error!(
     "regtest is a development-only feature and must not be enabled in release/production builds"
@@ -19,28 +18,19 @@ use zcash_protocol::consensus::{TestNetwork, TEST_NETWORK};
 use zcash_protocol::{consensus::BlockHeight, local_consensus::LocalNetwork};
 use zip32::AccountId;
 
-/// The build-selected network type; exactly one per build.
 #[cfg(not(feature = "regtest"))]
 #[cfg(not(feature = "testnet"))]
 pub type Network = MainNetwork;
-/// The build-selected network type; exactly one per build.
 #[cfg(all(feature = "testnet", not(feature = "regtest")))]
 pub type Network = TestNetwork;
-/// The build-selected network type; exactly one per build.
 #[cfg(feature = "regtest")]
 pub type Network = LocalNetwork;
 
-/// The one network value this build serves. Everything else that depends
-/// on the network reads it from here.
 #[cfg(not(feature = "regtest"))]
 #[cfg(not(feature = "testnet"))]
 pub const NETWORK: Network = MAIN_NETWORK;
-/// The one network value this build serves. Everything else that depends
-/// on the network reads it from here.
 #[cfg(all(feature = "testnet", not(feature = "regtest")))]
 pub const NETWORK: Network = TEST_NETWORK;
-/// The one network value this build serves. Everything else that depends
-/// on the network reads it from here.
 #[cfg(feature = "regtest")]
 pub const NETWORK: Network = LocalNetwork {
     overwinter: Some(BlockHeight::from_u32(1)),
@@ -56,9 +46,7 @@ pub const NETWORK: Network = LocalNetwork {
     nu7: None,
 };
 
-/// The Treasury's ZIP-32 account: the user-facing payment lane.
 pub const TREASURY_ACCOUNT: AccountId = AccountId::const_from_u32(0);
-/// The Registry's ZIP-32 account: the sole Name Note signer.
 pub const REGISTRY_ACCOUNT: AccountId = AccountId::const_from_u32(1);
 
 pub mod boot;

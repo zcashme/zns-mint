@@ -1,5 +1,3 @@
-//! Anchor transaction builder.
-
 use orchard::builder::{Builder as OrchardBuilder, BundleType};
 use orchard::bundle::BundleVersion;
 use orchard::circuit::{OrchardCircuitVersion, ProvingKey};
@@ -15,15 +13,12 @@ use zcash_primitives::transaction::{
 use zcash_protocol::consensus::{BlockHeight, BranchId, Parameters};
 use zcash_protocol::value::{ZatBalance, Zatoshis};
 
-// rand 0.10 OS entropy. `UnwrapErr` restores rand 0.8 `OsRng`'s panic-on-failure
-// semantics behind the infallible `Rng` bounds orchard 0.16 demands.
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
 
 const NUM_ANCHORS: usize = 40;
 const DEFAULT_TX_EXPIRY_DELTA: u32 = 40;
 
-/// Custom auth for the unauthorized tx.
 struct UnauthorizedTx;
 impl Authorization for UnauthorizedTx {
     type TransparentAuth = transparent::builder::Unauthorized;
@@ -32,11 +27,6 @@ impl Authorization for UnauthorizedTx {
         orchard::builder::InProgress<orchard::builder::Unproven, orchard::builder::Unauthorized>;
 }
 
-/// Build the anchor transaction.
-///
-/// Creates NUM_ANCHORS zero-value Ironwood outputs to the Registry
-/// address, plus one Ironwood change output to Treasury internal.
-/// Funded by transparent inputs from the operator.
 pub fn build_anchor_transaction<P: Parameters>(
     network: &P,
     treasury_sk: &mut secp256k1::SecretKey,
@@ -51,7 +41,6 @@ pub fn build_anchor_transaction<P: Parameters>(
     let branch_id = BranchId::for_height(network, target_height);
     let expiry = target_height + DEFAULT_TX_EXPIRY_DELTA;
 
-    // Fee: NUM_ANCHORS + 1 change = 41 Ironwood actions, plus transparent inputs.
     let ironwood_actions = NUM_ANCHORS + 1;
     let fee = FeeRule::standard()
         .fee_required(
@@ -75,7 +64,6 @@ pub fn build_anchor_transaction<P: Parameters>(
         "economics"
     );
 
-    // ── 1. Build Ironwood bundle (unproven, unsigned) ───────────
     let bundle_version = BundleVersion::ironwood_v3();
     let flags = bundle_version.default_flags();
     let anchor = orchard::Anchor::empty_tree();
@@ -120,14 +108,12 @@ pub fn build_anchor_transaction<P: Parameters>(
         "FATAL: action count mismatch"
     );
 
-    // ── 2. Build transparent bundle (unsigned) ──────────────────
     let mut t_builder = TransparentBuilder::empty();
     for input in inputs {
         t_builder.add_input(input.clone());
     }
     let transparent_bundle = t_builder.build();
 
-    // ── 3. Assemble unauthorized tx (clones for sighash) ────────
     let unauthed_tx: TransactionData<UnauthorizedTx> = TransactionData::from_parts_v6(
         branch_id,
         0,
@@ -138,18 +124,12 @@ pub fn build_anchor_transaction<P: Parameters>(
         Some(ironwood_bundle.clone()),
     );
 
-    // ── 4. Compute txid digest + sighashes ──────────────────────
     let sighash = PrecomputedSighashData::new_zip244(unauthed_tx)
         .unwrap_or_else(|_| panic!("FATAL: v6 sighash"));
 
-    // ── 5. Authorize transparent inputs ─────────────────────────
-    // The signing key is erased once the signatures exist, before the
-    // Ironwood proof.
     let authorized_transparent = transparent_bundle
         .map(|bundle| authorize_transparent(bundle, inputs, &sighash, treasury_sk));
 
-    // ── 6. Create Ironwood proof + sign ─────────────────────────
-    // Output-only bundle: all spends are dummies, auto-signed by prepare.
     let shielded_sighash = sighash.signature_hash(&SignableInput::Shielded);
 
     let pk = ProvingKey::build(OrchardCircuitVersion::PostNu6_3);
@@ -161,7 +141,6 @@ pub fn build_anchor_transaction<P: Parameters>(
         .finalize()
         .expect("FATAL: ironwood finalize");
 
-    // ── 7. Reassemble with Authorized bundles + freeze ──────────
     let authorized_tx: TransactionData<transaction::Authorized> = TransactionData::from_parts_v6(
         branch_id,
         0,
@@ -175,8 +154,6 @@ pub fn build_anchor_transaction<P: Parameters>(
     authorized_tx.freeze().expect("FATAL: freeze")
 }
 
-/// Sign every transparent input with `treasury_sk`, erase that key, then apply
-/// the signatures.
 fn authorize_transparent(
     bundle: transparent::bundle::Bundle<transparent::builder::Unauthorized>,
     inputs: &[TransparentInputInfo],

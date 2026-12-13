@@ -1,9 +1,3 @@
-//! Channel encoding and the reports that bind a migration attempt.
-//!
-//! The X25519 seed wrap lives in `zns-canon`: `generate_ephemeral_keypair`,
-//! `encrypt_seed`, and `decrypt_seed`. This module checks the receipt and
-//! builds the source, transfer, and receipt reports.
-
 use blake2b_simd::Params as Blake2bParams;
 use secrecy::{ExposeSecret, Secret};
 use thiserror::Error;
@@ -14,30 +8,16 @@ use zns_canon::upgrade::{self, UpgradeManifest};
 
 pub use zns_canon::migration::TRANSFER_LEN;
 
-/// Domain separation for [`source_report_data`].
-///
-/// Distinct from the offer, transfer, and receipt domains. The source
-/// requests this report before unsealing and does not publish it.
 pub const SOURCE_REPORT_DOMAIN: &[u8] = b"ZNS_MIGRATION_SOURCE_V1";
 
-/// Domain separation for [`transfer_report_data`].
-///
-/// Distinct from `ZNS_MIGRATION_V1`, which binds only the target's offer.
 pub const TRANSFER_REPORT_DOMAIN: &[u8] = b"ZNS_MIGRATION_TRANSFER_V1";
 
-/// Domain separation for [`receipt_report_data`].
-///
-/// Distinct from the offer and transfer domains, so those reports cannot
-/// be presented as a receipt.
 pub const RECEIPT_REPORT_DOMAIN: &[u8] = b"ZNS_MIGRATION_RECEIPT_V1";
 
-/// `ephemeral_pubkey || nonce || manifest_hash`.
 pub const OFFER_LEN: usize = 32 + 32 + 32;
 
-/// `manifest_hash || new_capsule_hash || seed_fingerprint`.
 pub const RECEIPT_LEN: usize = 32 + 32 + 32;
 
-/// What M2 sends after it has resealed the seed and reopened that capsule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MigrationReceipt {
     pub manifest_hash: [u8; 32],
@@ -72,11 +52,6 @@ pub enum HandoffError {
     ReceiptEmpty,
 }
 
-/// `BLAKE2b-512(b"ZNS_MIGRATION_SOURCE_V1" || offer)`.
-///
-/// The source passes this to `get_attestation` before unsealing; it is
-/// never written to the channel. The published source attestation is
-/// [`transfer_report_data`].
 pub fn source_report_data(offer: &MigrationOffer) -> [u8; REPORT_DATA_LEN] {
     let offer_bytes = encode_offer(offer);
     let mut input = Vec::with_capacity(SOURCE_REPORT_DOMAIN.len() + offer_bytes.len());
@@ -85,10 +60,6 @@ pub fn source_report_data(offer: &MigrationOffer) -> [u8; REPORT_DATA_LEN] {
     blake2b_512(&input)
 }
 
-/// `BLAKE2b-512(b"ZNS_MIGRATION_TRANSFER_V1" || offer || transfer || BLAKE2b-256(custody_manifest))`.
-///
-/// The target decrypts only when the source report matches these bytes, so
-/// swapped seed or manifest in the channel fails the check.
 pub fn transfer_report_data(
     offer: &MigrationOffer,
     transfer: &EncryptedSeedTransfer,
@@ -106,12 +77,6 @@ pub fn transfer_report_data(
     blake2b_512(&input)
 }
 
-/// `BLAKE2b-512(b"ZNS_MIGRATION_RECEIPT_V1" || offer || receipt)`.
-///
-/// The target passes this to `get_attestation` after the resealed
-/// capsule is on disk. The source accepts a receipt only when its report
-/// matches these exact bytes, so a writer who knows the seed fingerprint
-/// cannot finish the attempt with a receipt the target did not produce.
 pub fn receipt_report_data(
     offer: &MigrationOffer,
     receipt: &MigrationReceipt,
@@ -137,10 +102,6 @@ pub fn ensure_same_seed(
     }
 }
 
-/// BLAKE2b-256 of the on-disk capsule bytes.
-///
-/// Same construction as `zns-keygen`'s `capsule_hash_blake2b256`: the raw
-/// capsule, with no extra domain string.
 pub fn hash_capsule(bytes: &[u8]) -> [u8; 32] {
     blake2b_256(bytes)
 }

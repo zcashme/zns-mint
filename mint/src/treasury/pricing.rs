@@ -1,6 +1,3 @@
-//! USD/ZEC pricing.
-//!
-
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -16,12 +13,9 @@ use zcash_protocol::value::{Zatoshis, COIN};
 use crate::boot::HttpsClient;
 use crate::note::{Name, Term};
 
-/// ZEC spot-price provider
 struct Exchange {
     name: &'static str,
-    /// Ticker endpoint
     url: &'static str,
-    /// RFC 6901 JSON pointer to the last-price value.
     pointer: &'static str,
 }
 
@@ -73,27 +67,14 @@ const EXCHANGES: [Exchange; 9] = [
     },
 ];
 
-/// The trusted anchor venue: NYDFS-regulated Gemini. Below the
-/// median quorum (N < 3), only Gemini's own quote publishes; no
-/// two-source mean is ever taken.
 const TRUSTED: &str = "gemini";
 
-/// Timeout duration for one source end-to-end (connect + request + body).
 const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Cap on one venue response body. Ticker payloads are a few hundred
-/// bytes; anything larger is hostile or broken and is dropped before it
-/// can spend the mint's memory.
 const MAX_BODY_BYTES: usize = 64 * 1024;
 
-/// The plausible ZEC/USD price band, enforced per exchange before the round
-/// aggregates. A value outside it is a bug or an attack, and either way it poisons the rate.
 const MAX_USD_PRICE: u64 = 1_000_000;
 
-/// Fetches one venue's last price. Every failure mode — DNS, TCP, TLS, HTTP
-/// status, JSON shape, pointer miss, malformed decimal, oversized body,
-/// implausible price — collapses to `None` and the venue is dropped from
-/// the round.
 async fn fetch_last(client: &HttpsClient, exchange: &Exchange) -> Option<Decimal> {
     let uri: Uri = match exchange.url.parse() {
         Ok(uri) => uri,
@@ -178,15 +159,9 @@ async fn fetch_last(client: &HttpsClient, exchange: &Exchange) -> Option<Decimal
     }
 }
 
-// ===========================================================================
-// Aggregation
-// ===========================================================================
-
 fn aggregate(quotes: Vec<(&'static str, Decimal)>) -> Option<Decimal> {
     match quotes.len() {
         0 => None,
-        // Below the median quorum, Gemini's own quote publishes alone
-        // if present; the two-source mean is deliberately never taken.
         1 | 2 => quotes
             .iter()
             .find(|(name, _)| *name == TRUSTED)
@@ -237,16 +212,9 @@ pub async fn fetch_round(client: &HttpsClient) -> Option<Decimal> {
     aggregate(quotes)
 }
 
-// ===========================================================================
-// Name schedule — the product's pricing law, independent of the rate
-// ===========================================================================
-
-/// Annual USD price by name length: the nine tiers cover 1–9 character
-/// names and longer names pay the minimum.
 const ANNUAL_USD: [u64; 9] = [12_480, 2_720, 920, 472, 188, 112, 48, 32, 24];
 const MINIMUM_USD: u64 = 18;
 
-/// Forever registration of names costs four annual prices.
 const FOREVER_MULTIPLE: u64 = 4;
 
 fn annual_usd(name: &Name) -> u64 {
@@ -262,23 +230,12 @@ fn forever_usd(name: &Name) -> u64 {
     annual_usd(name) * FOREVER_MULTIPLE
 }
 
-// ===========================================================================
-// Oracle
-// ===========================================================================
-
-/// The rounds the rate is taken over. A buyer who pays the spot price of
-/// any of them pays enough.
 const WINDOW: usize = 120;
 
-/// The zats-per-USD rate: the lowest of the last [`WINDOW`] rounds that
-/// returned a price.
 pub struct Oracle {
-    /// Never empty: a round with no price leaves the window as it is.
     rates: VecDeque<Zatoshis>,
 }
 
-/// ZEC price (USD per ZEC) → rate (zats per USD): 10^8 zats over the
-/// price, rounded up so a quote never lands below its USD tariff.
 fn zats_per_usd(usd_per_zec: Decimal) -> Option<Zatoshis> {
     if usd_per_zec <= Decimal::ZERO {
         tracing::warn!(price = %usd_per_zec, "pricing round dropped: non-positive");
@@ -290,7 +247,6 @@ fn zats_per_usd(usd_per_zec: Decimal) -> Option<Zatoshis> {
 }
 
 impl Oracle {
-    /// Creates the oracle from the first successful pricing round.
     pub fn new(initial_price: Decimal) -> Self {
         let rate =
             zats_per_usd(initial_price).expect("an in-range price always yields a positive rate");
@@ -299,12 +255,10 @@ impl Oracle {
         }
     }
 
-    /// The rate in zats per USD.
     pub fn current(&self) -> Zatoshis {
         *self.rates.iter().min().expect("the window is never empty")
     }
 
-    /// Adds one round to the window, dropping the oldest past [`WINDOW`].
     pub fn record(&mut self, price: Option<Decimal>) {
         let Some(rate) = price.and_then(zats_per_usd) else {
             return;
@@ -315,14 +269,10 @@ impl Oracle {
         }
     }
 
-    /// Registration quote in zats at the published rate. `None` when the
-    /// product does not fit a zat amount.
     pub fn quote(&self, name: &Name, term: Term) -> Option<Zatoshis> {
         Self::quote_at(self.current(), name, term)
     }
 
-    /// Registration quote in zats at `rate` zats per USD. `None` when
-    /// the product does not fit a zat amount, or the term buys no time.
     pub fn quote_at(rate: Zatoshis, name: &Name, term: Term) -> Option<Zatoshis> {
         let usd = match term {
             Term::Forever => forever_usd(name),

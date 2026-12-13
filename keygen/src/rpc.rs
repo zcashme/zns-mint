@@ -1,5 +1,3 @@
-//! Zebra JSON-RPC client.
-
 use serde::{Deserialize, Serialize};
 use zcash_protocol::consensus::BlockHeight;
 
@@ -8,7 +6,6 @@ const RPC_URL: &str = "http://127.0.0.1:8232";
 #[cfg(feature = "testnet")]
 const RPC_URL: &str = "http://127.0.0.1:18232";
 
-/// Stateless JSON-RPC transport.
 pub struct Rpc;
 
 impl Rpc {
@@ -49,13 +46,11 @@ impl Rpc {
         }
     }
 
-    /// Chain tip height + hash.
     pub fn tip() -> Result<(BlockHeight, String), String> {
         let info: BlockchainInfo = Self::call("getblockchaininfo", serde_json::json!({}))?;
         Ok((BlockHeight::from_u32(info.blocks), info.best_block_hash))
     }
 
-    /// UTXOs for a transparent address.
     pub fn address_utxos(addr: &str) -> Result<Vec<AddressUtxo>, String> {
         Self::call(
             "getaddressutxos",
@@ -63,15 +58,10 @@ impl Rpc {
         )
     }
 
-    /// Broadcast raw tx hex.
     pub fn send_raw(hex: &str) -> Result<String, String> {
         Self::call("sendrawtransaction", serde_json::json!([hex]))
     }
 
-    /// Whether `txid` is already in the mempool or chain.
-    ///
-    /// A missing-transaction RPC error is `Absent`. Any other failure is
-    /// returned so the caller does not broadcast when the node cannot be asked.
     pub fn transaction_presence(txid: &str) -> Result<TxLookup, String> {
         match Self::call::<_, _, serde_json::Value>(
             "getrawtransaction",
@@ -87,18 +77,14 @@ impl Rpc {
     }
 }
 
-/// Result of looking up one transaction id.
 pub enum TxLookup {
     Absent,
-    /// `height` is missing in the mempool and negative on a side chain.
-    /// `block_hash` is missing until the transaction is in a block.
     Found {
         height: Option<i64>,
         block_hash: Option<String>,
     },
 }
 
-/// The node has to serve this block. The same pins the mint uses.
 fn pinned() -> (u32, &'static str) {
     #[cfg(feature = "testnet")]
     {
@@ -117,7 +103,6 @@ fn pinned() -> (u32, &'static str) {
 }
 
 impl Rpc {
-    /// Refuses a node whose block at the pinned height is not the pinned hash.
     pub fn pinned_block_ok() -> Result<(), String> {
         let (height, expected) = pinned();
         let actual = Self::block_hash(height)?;
@@ -127,12 +112,10 @@ impl Rpc {
         Ok(())
     }
 
-    /// Display hash of the block at `height`.
     pub fn block_hash(height: u32) -> Result<String, String> {
         Self::call("getblockhash", serde_json::json!([height]))
     }
 
-    /// `true` when `depth - 1` previous-hash links from `tip_hash` land on `inclusion_hash`.
     pub fn inclusion_under_tip(
         tip_hash: &str,
         inclusion_hash: &str,
@@ -159,9 +142,6 @@ impl Rpc {
     }
 }
 
-/// Height and block hash from a verbose transaction object.
-///
-/// A negative height is a side chain and is preserved.
 pub(crate) fn transaction_position(value: &serde_json::Value) -> (Option<i64>, Option<String>) {
     let height = value.get("height").and_then(serde_json::Value::as_i64);
     let block_hash = value
@@ -171,7 +151,6 @@ pub(crate) fn transaction_position(value: &serde_json::Value) -> (Option<i64>, O
     (height, block_hash)
 }
 
-/// HTTP basic auth for Zebra's cookie file, when that file exists.
 fn cookie_header() -> Option<String> {
     let path =
         std::env::var("ZEBRA_COOKIE_FILE").unwrap_or_else(|_| "/var/lib/zebra/.cookie".to_string());
@@ -223,9 +202,6 @@ fn base64(input: &str) -> String {
     out
 }
 
-/// True only for the RPC error Zebra and zcashd use when a txid is unknown.
-///
-/// Other failures, including a missing RPC method, must not look like absence.
 pub(crate) fn transaction_is_absent(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
     lower.contains("no such mempool")
@@ -234,7 +210,6 @@ pub(crate) fn transaction_is_absent(error: &str) -> bool {
         || lower.contains("transaction not found in mempool or best chain")
 }
 
-/// True when Zebra rejected the stored anchor because its expiry height passed.
 pub(crate) fn transaction_is_expired(error: &str) -> bool {
     error
         .to_ascii_lowercase()
@@ -265,7 +240,6 @@ struct BlockchainInfo {
     best_block_hash: String,
 }
 
-/// UTXO from getaddressutxos.
 #[derive(Deserialize)]
 pub struct AddressUtxo {
     pub txid: String,

@@ -1,24 +1,12 @@
-//! Authenticated statement of the finished genesis ceremony.
-//!
-//! The capsule attestation binds only the seed fingerprint and the capsule
-//! hash. This module binds the rest of the genesis state once the anchor
-//! transaction has a confirmed birthday.
-//! Ceremony orchestration stays in `zns-keygen`; this is the canonical record.
-
 use zcash_protocol::consensus::NetworkType;
 
 use crate::attestation::REPORT_DATA_LEN;
 use crate::custody::Manifest;
 
-/// Domain separation for [`genesis_report_data`].
 pub const GENESIS_DOMAIN: &[u8] = b"ZNS_GENESIS_V1";
 
-/// Fixed layout of [`canonical_encoding`]:
-/// version (4) || network (1) || fingerprint (32) || capsule hash (32)
-/// || anchor txid (32) || birthday (4).
 pub const GENESIS_ENCODING_LEN: usize = 4 + 1 + 32 + 32 + 32 + 4;
 
-/// Which Zcash network the genesis anchor was mined on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum NetworkId {
@@ -35,8 +23,6 @@ impl From<NetworkId> for NetworkType {
     }
 }
 
-/// Regtest has no id: a regtest mint has no device, so it attests no
-/// genesis. The refused network is the error.
 impl TryFrom<NetworkType> for NetworkId {
     type Error = NetworkType;
 
@@ -49,7 +35,6 @@ impl TryFrom<NetworkType> for NetworkId {
     }
 }
 
-/// The genesis facts a later guest must recognize before it adopts the seed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GenesisRecord {
     pub version: u32,
@@ -61,9 +46,6 @@ pub struct GenesisRecord {
 }
 
 impl GenesisRecord {
-    /// The record of a finished ceremony. It keeps the anchor txid in
-    /// display order, as the custody manifest and the published document
-    /// write it.
     pub fn new(network: NetworkId, manifest: &Manifest, capsule_hash: [u8; 32]) -> Self {
         let mut anchor_txid = *manifest.anchor_txid.as_ref();
         anchor_txid.reverse();
@@ -78,7 +60,6 @@ impl GenesisRecord {
     }
 }
 
-/// Little-endian fixed fields. No length prefixes and no omitted values.
 pub fn canonical_encoding(record: &GenesisRecord) -> [u8; GENESIS_ENCODING_LEN] {
     let mut out = [0u8; GENESIS_ENCODING_LEN];
     let mut offset = 0;
@@ -92,10 +73,6 @@ pub fn canonical_encoding(record: &GenesisRecord) -> [u8; GENESIS_ENCODING_LEN] 
     out
 }
 
-/// `BLAKE2b-512(b"ZNS_GENESIS_V1" || canonical_encoding(record))`.
-///
-/// The result is the 64-byte `report_data` for a second SNP attestation,
-/// requested after the anchor's birthday is confirmed.
 pub fn genesis_report_data(record: &GenesisRecord) -> [u8; REPORT_DATA_LEN] {
     let encoding = canonical_encoding(record);
     let mut input = Vec::with_capacity(GENESIS_DOMAIN.len() + encoding.len());
@@ -104,8 +81,6 @@ pub fn genesis_report_data(record: &GenesisRecord) -> [u8; REPORT_DATA_LEN] {
     crate::blake2b::<REPORT_DATA_LEN>(&input)
 }
 
-/// `zns_genesis_record.json`: the record in display form, with the
-/// attestation report that binds [`genesis_report_data`].
 pub fn document(record: &GenesisRecord, report: &[u8]) -> Vec<u8> {
     let network = crate::network_label(record.network.into());
     serde_json::to_vec_pretty(&serde_json::json!({
@@ -113,7 +88,6 @@ pub fn document(record: &GenesisRecord, report: &[u8]) -> Vec<u8> {
         "network": network,
         "seed_fingerprint": hex::encode(record.seed_fingerprint),
         "capsule_hash": hex::encode(record.capsule_hash),
-        // Display order, as the record holds it.
         "anchor_txid": hex::encode(record.anchor_txid),
         "birthday": record.birthday,
         "report": hex::encode(report),

@@ -1,7 +1,3 @@
-//! The protected-names table, cached in memory and read at
-//! every tip. Claims are judged against the current MTP; a
-//! failed read keeps the last table. Codes are derived in the TEE.
-
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -25,26 +21,20 @@ use zns_canon::access_code::{self, purpose_key};
 use crate::boot::HttpsClient;
 use crate::note::Name;
 
-/// Supabase project HTTP origin. PostgREST only.
 const PROTECTION_HOST: &str = "https://cclrkfymckyjfufvqedr.supabase.co";
 
-/// Protected-name collection.
 const PROTECTION_TABLE: &str = "zn_names";
 
-/// Public Supabase publishable key (`apikey` for PostgREST).
 const PROTECTION_PUBLISHABLE_KEY: &str = "sb_publishable_eRyX0Z5CY3bHm11iCFoZRA_-u2WgStF";
 
-/// Bounds the whole read, request and body.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Whole-table body cap; over it, the read is refused.
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 
 fn protection_rest_url() -> String {
     format!("{PROTECTION_HOST}/rest/v1/{PROTECTION_TABLE}")
 }
 
-/// A six-digit protected-name access code (same wire shape as an OTP).
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct AccessCode(u32);
 
@@ -55,7 +45,6 @@ impl fmt::Debug for AccessCode {
 }
 
 impl AccessCode {
-    /// Parses exactly six ASCII digits.
     pub fn parse(s: &str) -> Option<Self> {
         let bytes = s.as_bytes();
         if bytes.len() != 6 || !bytes.iter().all(|b| b.is_ascii_digit()) {
@@ -64,12 +53,10 @@ impl AccessCode {
         str::from_utf8(bytes).ok()?.parse::<u32>().ok().map(Self)
     }
 
-    /// Constant-time equality.
     pub fn ct_eq(&self, other: &Self) -> bool {
         bool::from(self.0.ct_eq(&other.0))
     }
 
-    /// The six ASCII digits.
     pub fn digits(&self) -> [u8; 6] {
         let mut digits = [0u8; 6];
         let mut n = self.0;
@@ -81,20 +68,13 @@ impl AccessCode {
     }
 }
 
-/// A name's protection. Absence is `Unprotected`; a lift moment is
-/// judged against the current MTP per claim.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProtectionStatus {
-    /// Never stored — the flattened absence.
     Unprotected,
-    /// Protection lifts at this timestamp.
     WithExpiry(Timestamp),
-    /// Protection never lifts.
     Forever,
 }
 
-/// A `zn_names` row: `name` must parse as a [`Name`], `expiry_at`
-/// null means forever.
 #[derive(Deserialize)]
 pub struct ProtectedRow {
     pub name: String,
@@ -102,8 +82,6 @@ pub struct ProtectedRow {
     pub expiry_at: Option<Timestamp>,
 }
 
-/// PostgREST `timestamptz` (RFC 3339); `null` → `None`, anything
-/// else fails the read.
 fn deserialize_optional_timestamp<'de, D>(deserializer: D) -> Result<Option<Timestamp>, D::Error>
 where
     D: Deserializer<'de>,
@@ -117,13 +95,10 @@ where
     Ok(Some(ts))
 }
 
-/// name → protection; absent is unprotected. Pure data —
-/// [`ProtectedNames::from_rows`] is the only writer.
 #[derive(Clone, Debug)]
 pub struct ProtectedNames(BTreeMap<Name, ProtectionStatus>);
 
 impl ProtectedNames {
-    /// The stored fact — `Unprotected` for absent names; never `None`.
     pub fn status(&self, name: &Name) -> ProtectionStatus {
         self.0
             .get(name)
@@ -131,8 +106,6 @@ impl ProtectedNames {
             .unwrap_or(ProtectionStatus::Unprotected)
     }
 
-    /// The judged question: protected at this MTP? Expiry is never
-    /// stored, so protection lifts exactly on schedule.
     pub fn is_protected(&self, name: &Name, mtp: Timestamp) -> bool {
         match self.status(name) {
             ProtectionStatus::Unprotected => false,
@@ -141,10 +114,6 @@ impl ProtectedNames {
         }
     }
 
-    /// Rows in, new table out: re-purchases coalesce to the
-    /// strongest term (`Forever` over any expiry, the later expiry
-    /// wins). A name that does not parse is skipped and warned;
-    /// the other rows still install.
     pub fn from_rows(self, rows: impl IntoIterator<Item = ProtectedRow>) -> Self {
         let mut map = self.0;
         for row in rows {
@@ -183,26 +152,19 @@ impl ProtectedNames {
     }
 }
 
-/// Why a protected-names read failed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum FetchError {
-    /// The read did not complete; a retry may succeed.
     #[error("read failed")]
     Unavailable,
-    /// The read finished but its completeness is unproven — count
-    /// missing or mismatched.
     #[error("read could not be confirmed complete")]
     Unconfirmed,
 }
 
-/// Reads the whole table; installs only when every counted row landed.
 pub async fn fetch(client: &HttpsClient) -> Result<ProtectedNames, FetchError> {
     let (rows, landed, total) = fetch_rows(client).await.ok_or(FetchError::Unavailable)?;
     complete(rows, landed, total)
 }
 
-/// Installs only when the exact count matches the rows that landed.
-/// A row skipped while decoding still counts as landed.
 fn complete(
     rows: Vec<ProtectedRow>,
     landed: usize,
@@ -229,9 +191,6 @@ fn complete(
     }
 }
 
-/// A JSON array of rows. An element that does not decode is skipped
-/// and warned, and still counts as landed. A body that is not an
-/// array fails the read.
 fn decode_rows(body: &[u8]) -> Result<(Vec<ProtectedRow>, usize), JsonError> {
     let values: Vec<Value> = serde_json::from_slice(body)?;
     let landed = values.len();
@@ -245,7 +204,6 @@ fn decode_rows(body: &[u8]) -> Result<(Vec<ProtectedRow>, usize), JsonError> {
     Ok((rows, landed))
 }
 
-/// Every row and the exact count; `None` on any failure, each warned.
 async fn fetch_rows(client: &HttpsClient) -> Option<(Vec<ProtectedRow>, usize, Option<usize>)> {
     let url = format!("{}?select=name,expiry_at", protection_rest_url());
     let uri: Uri = url.parse().ok()?;
@@ -295,25 +253,18 @@ async fn fetch_rows(client: &HttpsClient) -> Option<(Vec<ProtectedRow>, usize, O
     })
 }
 
-/// Zeroizing holder for the boot-derived access-code key.
 #[derive(Clone)]
 pub struct AccessCodeDerivationKey(Zeroizing<[u8; 32]>);
 
 impl AccessCodeDerivationKey {
-    /// From the unsealed ceremony seed, via `zns_canon::access_code`:
-    /// the seed-derived X25519 scalar agrees with the issuer's public
-    /// key; this is that shared secret's purpose key.
     pub fn from_seed(seed: &[u8; 32]) -> Self {
         Self(purpose_key(seed))
     }
 
-    /// The six-digit code `name` must present: [`zns_canon::access_code::code`].
     pub fn derive(&self, name: &Name) -> AccessCode {
         AccessCode(access_code::code(&self.0, name.as_str()))
     }
 
-    /// Does `offered` match the code for `name`? Missing never
-    /// matches.
     pub fn accepts(&self, name: &Name, offered: Option<&AccessCode>) -> bool {
         match offered {
             Some(offered) => self.derive(name).ct_eq(offered),

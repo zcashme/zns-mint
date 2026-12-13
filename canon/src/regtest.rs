@@ -1,6 +1,3 @@
-//! Dev keys for regtest fixtures: the all-zero seed and the two files
-//! boot reads.
-
 use secrecy::Secret;
 use std::path::Path;
 use zip32::fingerprint::SeedFingerprint;
@@ -8,17 +5,12 @@ use zip32::fingerprint::SeedFingerprint;
 use crate::capsule;
 use crate::sealing::dev_sealing_key;
 
-/// 32 zero bytes. Every dev key derives from it.
 pub const DEV_SEED: [u8; 32] = [0u8; 32];
 
-/// The seed's ZIP-32 fingerprint.
 pub fn dev_seed_fingerprint() -> SeedFingerprint {
     SeedFingerprint::from_seed(&DEV_SEED).expect("32 bytes is a valid seed")
 }
 
-/// Writes the dev `keys/` dir: `zns_seed.capsule` +
-/// `zns_custody_manifest.toml`. `birthday` is the height the ceremony
-/// anchor `anchor_txid` was mined at — boot verifies both against the chain.
 pub fn write_dev_keys(
     dir: impl AsRef<Path>,
     birthday: u32,
@@ -33,9 +25,6 @@ pub fn write_dev_keys(
     let blob = capsule::serialize_capsule(&sealed).expect("a fresh capsule serializes");
     std::fs::write(dir.join("zns_seed.capsule"), blob)?;
 
-    // The manifest fields boot reads, formatted by hand; boot parses them
-    // through `custody` and `genesis`. Display form, not hex: boot's
-    // `FromStr` is bech32.
     let manifest = format!(
         "network = \"{}\"\n\
          seed_fingerprint = \"{}\"\n\

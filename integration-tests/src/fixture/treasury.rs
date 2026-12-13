@@ -1,9 +1,3 @@
-//! What the Treasury paid to an address, read from the chain and Zebra's
-//! mempool with the Treasury's own keys, never from the mint's log.
-//!
-//! The mint sends with the Treasury's outgoing viewing key, so upstream
-//! `decrypt_transaction` recovers every output it paid, in every pool.
-
 use std::collections::HashMap;
 use std::io::Cursor;
 
@@ -19,15 +13,12 @@ use super::verify::read_block;
 use super::{account_usk, regtest_network, DEV_SEED};
 use crate::Zebrad;
 
-/// One Treasury output of value to the address asked about.
 #[derive(Debug)]
 pub struct Payout {
     pub txid: String,
     pub zats: u64,
 }
 
-/// Every Treasury output of value to `ua` mined in `[from, tip]` or waiting
-/// in Zebra's mempool.
 pub(crate) async fn treasury_payouts_to(
     zebra: &Zebrad,
     ua: &str,
@@ -54,7 +45,6 @@ pub(crate) async fn treasury_payouts_to(
     Ok(payouts)
 }
 
-/// The shielded receivers of one unified address.
 struct Receivers {
     orchard: Option<[u8; 43]>,
     sapling: Option<[u8; 43]>,
@@ -113,7 +103,6 @@ impl Receivers {
     }
 }
 
-/// Every transaction waiting in Zebra's mempool.
 async fn mempool(zebra: &Zebrad, tip: u32) -> Result<Vec<Transaction>> {
     let branch = BranchId::for_height(&regtest_network(), BlockHeight::from_u32(tip + 1));
     let txids = zebra

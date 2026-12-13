@@ -1,6 +1,3 @@
-//! Sync: one canonical block applied to the wallet, the Registry and the
-//! MTP clock. Boot and the run loop both follow the chain through it.
-
 use std::convert::Infallible;
 
 use orchard::note::Nullifier;
@@ -21,11 +18,6 @@ use crate::wallet::{Wallet, WalletError};
 use crate::zcash::mtp::MtpTracker;
 use crate::{MintKeys, Network, NETWORK, REGISTRY_ACCOUNT};
 
-/// Applies one verified canonical successor to every faculty: scan, clock,
-/// Registry law, wallet commit, and Treasury decode.
-/// Returns Treasury arrivals, which the caller routes, and the block's
-/// MTP, the time the law judged it at.
-/// Never fetches, never broadcasts.
 pub fn apply(
     keys: &MintKeys,
     block: Block,
@@ -67,10 +59,6 @@ pub fn apply(
     )
     .expect("FATAL: a canonical block failed deterministic wallet scanning");
 
-    // The confirmation pass: the scanner's transactions in block order.
-    // Two claims for one name in the same block: the lower vtx is
-    // offered first and wins. The loser's payment is not returned.
-    // Sequencing is here; the law is the Registry's.
     for wtx in scanned.transactions() {
         let txid = wtx.txid();
         let nfs: Vec<Nullifier> = wtx
@@ -103,11 +91,6 @@ pub fn apply(
             error => panic!("FATAL: wallet block commit failed: {error}"),
         }
     }
-    // The scanner drops note plaintexts, so Treasury memos decode
-    // here, once per block, into arrivals; the block remains the
-    // durable record. Decisions belong to the run loop. The mempool
-    // quick path reads the same memos earlier and ephemerally; it
-    // records nothing — this pass stays the only intake.
     let arrivals = treasury_memos
         .into_iter()
         .map(|(txid, paid, memo)| (txid, MintInbound::decode(&NETWORK, &memo), paid))

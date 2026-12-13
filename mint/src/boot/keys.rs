@@ -1,5 +1,3 @@
-//! The mint's keys: two accounts, one seed, capabilities over copies.
-
 use std::marker::PhantomData;
 
 use orchard::keys::{FullViewingKey, SpendAuthorizingKey};
@@ -14,15 +12,11 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// A mint-controlled ZIP-32 account — Treasury (0) or Registry (1), sealed.
 pub trait MintAccount: sealed::Sealed {
-    /// The ZIP-32 account index.
     const ACCOUNT_ID: AccountId;
 }
 
-/// Treasury — account 0, the user-facing payment lane.
 pub enum Treasury {}
-/// Registry — account 1, the sole Name Note signer.
 pub enum Registry {}
 
 impl sealed::Sealed for Treasury {}
@@ -35,10 +29,8 @@ impl MintAccount for Registry {
     const ACCOUNT_ID: AccountId = REGISTRY_ACCOUNT;
 }
 
-/// An account's signing capability — generated once at boot and retained.
 pub struct AccountKeys<A: MintAccount> {
     spending: UnifiedSpendingKey,
-    /// `fn() -> A` holds no value and touches no auto traits.
     marker: PhantomData<fn() -> A>,
 }
 
@@ -46,7 +38,6 @@ pub type TreasuryKeys = AccountKeys<Treasury>;
 pub type RegistryKeys = AccountKeys<Registry>;
 
 impl<A: MintAccount> AccountKeys<A> {
-    /// Derives the account's keys from the sealed seed; panics only on a cryptographically broken seed.
     fn derive(seed: &Secret<[u8; 32]>) -> Self {
         let usk = UnifiedSpendingKey::from_seed(&NETWORK, seed.expose_secret(), A::ACCOUNT_ID)
             .expect("FATAL: key derivation");
@@ -56,30 +47,25 @@ impl<A: MintAccount> AccountKeys<A> {
         }
     }
 
-    /// The unified full viewing key — for scanning and address derivation.
     pub(crate) fn fvk(&self) -> UnifiedFullViewingKey {
         self.spending.to_unified_full_viewing_key()
     }
 
-    /// The Orchard spend-authorizing capability used to sign Ironwood spends.
     pub(crate) fn orchard_ask(&self) -> SpendAuthorizingKey {
         self.spending.orchard().into()
     }
 
-    /// The Orchard-family full viewing key, for internal viewing operations.
     pub(crate) fn orchard_fvk(&self) -> FullViewingKey {
         self.spending.orchard().into()
     }
 }
 
 impl AccountKeys<Treasury> {
-    /// Copies the Treasury USK into upstream's `SpendingKeys` for one payment.
     pub(crate) fn spending_keys(&self) -> SpendingKeys {
         SpendingKeys::new(self.spending.clone())
     }
 }
 
-/// The keys of both mint accounts, derived together from one seed.
 pub struct MintKeys {
     pub treasury: TreasuryKeys,
     pub registry: RegistryKeys,

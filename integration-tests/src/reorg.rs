@@ -1,18 +1,3 @@
-//! Reorgs against a live mint: one stack, then each queue the run loop rewinds.
-//!
-//! Zebra shortens the best chain with `invalidateblock`. The mint's run loop
-//! walks to the common ancestor and then:
-//!
-//! - Registry, Name Notes, requests, and refunds drop what was above that
-//!   height. A seen Name Note whose payment survived is authorized again
-//!   and resubmitted.
-//! - The OTP queue is replaced with an empty one, even when its payment is
-//!   still canonical. The spent request is not re-decided, so the old code
-//!   does nothing and a new payment is what starts a new challenge.
-//!
-//! `zcash` and `zebra` both have to be protected for the whole run.
-//! `zcash` is the name the mint e2e already claims.
-
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -24,24 +9,17 @@ use crate::fixture::{
     wait_for_verified_name_note, Payout, Stack, VerifiedNameNote, PAYMENT_ZATS,
 };
 
-/// The name a reorg is not allowed to drop.
 const KEEP: &str = "zcash";
-/// The name a later reorg drops. Must be protected, same as [`KEEP`].
 const DROP: &str = "zebra";
-/// A forever claim paid below its price: admitted, then refunded.
 const REFUND_NAME: &str = "alice";
 
-/// 0.1 ZEC: above the withheld refund fee (`CHALLENGE_FEE`, 100,000 zats), and below
-/// [`REFUND_NAME`]'s forever price of $752 while ZEC is under $7,520.
 const REFUND_ZATS: u64 = 10_000_000;
-/// What the Treasury pays back for [`REFUND_ZATS`]: the payment less `CHALLENGE_FEE`.
 const REFUNDED_ZATS: u64 = REFUND_ZATS - 100_000;
 
 const SCAN_TIMEOUT: Duration = Duration::from_secs(120);
 const DECIDE_TIMEOUT: Duration = Duration::from_secs(180);
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// Refund, Name Note, a second name, then OTP, on one chain.
 pub async fn run(stack: &mut Stack) -> Result<()> {
     refunds(stack).await.context("refund")?;
     let (keep_pay, keep_note) = claim_protected(stack, KEEP).await.context("claim keep")?;
@@ -56,8 +34,6 @@ pub async fn run(stack: &mut Stack) -> Result<()> {
     Ok(())
 }
 
-/// A refund admitted for the tip payment is dropped with that block.
-/// The same raw transaction, mined on the new chain, is refunded once.
 async fn refunds(stack: &mut Stack) -> Result<()> {
     let memo = format!("ZNS:claim:forever:{REFUND_NAME}:{}", stack.user.ua);
     let txid = pay_treasury(stack, &memo, REFUND_ZATS).await?;
@@ -75,8 +51,6 @@ async fn refunds(stack: &mut Stack) -> Result<()> {
         bail!("{txid} was refunded while its block was still the tip: {paid:?}");
     }
 
-    // Payment hex, read while that transaction is still in a block and
-    // submitted again after the block is invalidated.
     let raw = stack.zebra.raw_transaction(&txid).await?;
     let mark = stack.mint.log_text().len();
     let ancestor = height - 1;
@@ -102,8 +76,6 @@ async fn refunds(stack: &mut Stack) -> Result<()> {
         log::refund(tail(log, mark), &txid).is_some()
     })
     .await?;
-    // Built on the pass after the payment's block, into Zebra's mempool; the
-    // next block mines it.
     stack.zebra.generate_blocks(1).await?;
     let paid = wait_payouts(stack, &ua, height).await?;
     let [refund] = paid.as_slice() else {
@@ -139,7 +111,6 @@ async fn refunds(stack: &mut Stack) -> Result<()> {
     Ok(())
 }
 
-/// Claim `name` with the dev access code and wait until the Name Note is verified.
 async fn claim_protected(stack: &mut Stack, name: &str) -> Result<(String, VerifiedNameNote)> {
     let memo = format!(
         "ZNS:claim:{}:forever:{name}:{}",
@@ -156,7 +127,6 @@ async fn claim_protected(stack: &mut Stack, name: &str) -> Result<(String, Verif
     Ok((pay, note))
 }
 
-/// Orphan the Name Note's block and leave the payment. The mint resubmits.
 async fn reorg_confirmation(
     stack: &mut Stack,
     payment: &str,
@@ -189,8 +159,6 @@ async fn reorg_confirmation(
     {
         bail!("orphaned Name Note {} is still canonical", note.txid);
     }
-    // The rewind pass proves the resubmit on its own. Mining here would let
-    // the still-valid original transaction confirm before that pass logs it.
     wait_for(stack, SETTLE_TIMEOUT, "name note resubmit", false, |log| {
         !name_notes_sent(tail(log, mark), note.name.as_str(), "claim").is_empty()
     })
@@ -228,7 +196,6 @@ async fn reorg_confirmation(
     Ok(fresh)
 }
 
-/// Drop `name`'s payment and its Name Note. `keep` stays, and `name` can be claimed again.
 async fn orphan_payment(
     stack: &mut Stack,
     name: &str,
@@ -276,8 +243,6 @@ async fn orphan_payment(
     Ok(())
 }
 
-/// An empty-block reorg above a relayed update wipes the challenge. The old
-/// code is refunded. A second update payment is challenged again.
 async fn otp_wipe(stack: &mut Stack, name: &str) -> Result<()> {
     let request = format!("ZNS:update:none:{name}:{}", stack.user.ua);
     let mark = stack.mint.log_text().len();
@@ -322,13 +287,10 @@ async fn otp_wipe(stack: &mut Stack, name: &str) -> Result<()> {
         log::refund(tail(log, echo_mark), &echo_txid).is_some()
     })
     .await?;
-    // `mint rules applied at canonical tip` is logged after Name Note
-    // submission for that tip. Proving runs inside that pass.
     wait_for(stack, SETTLE_TIMEOUT, "rules applied", false, |log| {
         rules_reached(tail(log, echo_mark), echo_height)
     })
     .await?;
-    // One block mines whatever that pass sent; the chain says if it was an update.
     stack.zebra.generate_blocks(1).await?;
     if let Some(note) = verified_name_notes(&stack.zebra, echo_height, name)
         .await?
@@ -387,8 +349,6 @@ async fn wait_name_note(
         );
     }
     let note = wait_for_verified_name_note(&stack.zebra, &mut stack.mint, name, scan_from).await?;
-    // Read after the wait: an order that expired during it was sent again,
-    // and the mint logs a send before its transaction can be mined.
     let sent = name_notes_sent(log::tail(&stack.mint.log_text(), mark), name, "claim");
     if !sent.contains(&note.txid) {
         bail!(
@@ -416,13 +376,10 @@ async fn wait_rewind(stack: &mut Stack, mark: usize) -> Result<u32> {
     rewind_height(tail(&stack.mint.log_text(), mark)).context("rewind line lost")
 }
 
-/// Wait until a `scanned to tip` line after the latest rewind in the log
-/// past `since` reaches `height`.
 async fn wait_scanned(stack: &mut Stack, height: u32, since: usize) -> Result<()> {
     wait_scanned_within(stack, height, since, SCAN_TIMEOUT).await
 }
 
-/// [`wait_scanned`] bounded by `timeout`.
 async fn wait_scanned_within(
     stack: &mut Stack,
     height: u32,
@@ -458,8 +415,6 @@ async fn wait_state(
     }
 }
 
-/// Wait until the rules pass at `height` or above, logged past `since`, has
-/// finished. Everything that pass built is in Zebra's mempool by then.
 async fn wait_rules(stack: &mut Stack, height: u32, since: usize) -> Result<()> {
     wait_for(stack, DECIDE_TIMEOUT, "rules applied", false, |log| {
         rules_reached(tail(log, since), height)
@@ -467,8 +422,6 @@ async fn wait_rules(stack: &mut Stack, height: u32, since: usize) -> Result<()> 
     .await
 }
 
-/// Wait until the Treasury has paid `ua` from `from` on, in a block or the
-/// mempool, and return every such payout.
 async fn wait_payouts(stack: &mut Stack, ua: &str, from: u32) -> Result<Vec<Payout>> {
     let deadline = Instant::now() + DECIDE_TIMEOUT;
     loop {
@@ -520,10 +473,6 @@ async fn wait_for(
     }
 }
 
-/// Pay the Treasury `zats` once the wallet is at Zebra's tip block and holds
-/// that much spendable. After a reorg the wallet stays on the orphaned fork
-/// until Zebra's chain outgrows it, and Zebra rejects a spend built on that
-/// fork's anchor.
 async fn pay_treasury(stack: &mut Stack, memo: &str, zats: u64) -> Result<String> {
     stack.zebra.outgrow_orphaned_forks().await?;
     let tip = stack.zebra.tip_height().await?;
@@ -544,8 +493,6 @@ fn ensure_running(stack: &mut Stack) -> Result<()> {
     }
 }
 
-/// A rules pass at `height` or above has finished. Name Note submission for
-/// that pass is already in the log.
 fn rules_reached(log: &str, height: u32) -> bool {
     log.lines().any(|line| {
         let line = strip_ansi(line);
@@ -563,7 +510,6 @@ fn rewind_height(log: &str) -> Option<u32> {
     })
 }
 
-/// Latest `scanned to tip` height after the last rewind in `log`.
 fn scan_height(log: &str) -> Option<u32> {
     let mut height = None;
     for line in log.lines() {

@@ -1,5 +1,3 @@
-//! The best chain: where it is, and what's in it.
-
 use std::time::Duration;
 
 use futures_util::{FutureExt as _, StreamExt as _};
@@ -22,37 +20,26 @@ use super::{
 };
 use crate::NETWORK;
 
-/// The indexer's gRPC endpoint.
 #[cfg(not(all(feature = "testnet", not(feature = "regtest"))))]
 const ZEBRA_INDEXER_URL: &str = "http://127.0.0.1:8230";
 #[cfg(all(feature = "testnet", not(feature = "regtest")))]
 const ZEBRA_INDEXER_URL: &str = "http://127.0.0.1:18230";
 
-/// zebrad's lightwalletd `CompactTxStreamer` gRPC endpoint.
 #[cfg(not(all(feature = "testnet", not(feature = "regtest"))))]
 const ZEBRA_LIGHTWALLETD_URL: &str = "http://127.0.0.1:9067";
 #[cfg(all(feature = "testnet", not(feature = "regtest")))]
 const ZEBRA_LIGHTWALLETD_URL: &str = "http://127.0.0.1:19067";
 
-/// TCP connect timeout for a fresh gRPC connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Keep-alive ping interval on the gRPC connection.
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(30);
-/// Unanswered keep-alive pings before the connection is declared dead.
 const KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// The gRPC answer bound: a consensus-max block fits twice over —
-/// 4,000,000 bytes, strictly tighter than tonic's 4 MiB default, so the
-/// limit is ours in effect as well as by declaration.
 const GRPC_MAX_RESPONSE_BYTES: usize = 2 * MAX_BLOCK_BYTES;
 
-/// A client for the node's gRPC announcements about the chain.
 #[derive(Clone)]
 pub struct ChainClient(pub(crate) ZebraClient);
 
-/// A gRPC endpoint on the local Zebra, keep-alive on: a stream hangs
-/// silently on a dead peer otherwise.
 fn endpoint(url: &'static str) -> Endpoint {
     Endpoint::from_static(url)
         .connect_timeout(CONNECT_TIMEOUT)
@@ -62,7 +49,6 @@ fn endpoint(url: &'static str) -> Endpoint {
         .keep_alive_while_idle(true)
 }
 
-/// Connects to zebrad's `CompactTxStreamer`.
 pub(crate) async fn connect_lightwalletd() -> Result<LightwalletdClient, TonicError> {
     let client = LightwalletdClient::connect(endpoint(ZEBRA_LIGHTWALLETD_URL))
         .await?
@@ -71,7 +57,6 @@ pub(crate) async fn connect_lightwalletd() -> Result<LightwalletdClient, TonicEr
 }
 
 impl ChainClient {
-    /// Connects to the indexer's gRPC endpoint.
     pub(crate) async fn connect() -> Result<Self, TonicError> {
         let client = ZebraClient::connect(endpoint(ZEBRA_INDEXER_URL))
             .await?
@@ -79,11 +64,6 @@ impl ChainClient {
         Ok(Self(client))
     }
 
-    /// One `Indexer.GetBlock` by height: the block's raw consensus bytes
-    /// and its wire hash, from the node's best chain. A miss answers
-    /// `not_found` — the verdict [`not_on_best_chain`] turns into a
-    /// re-converge, never a retry. A height above the highest Zebra serves
-    /// is that same verdict.
     pub(crate) async fn block_and_hash(
         &mut self,
         height: BlockHeight,
@@ -109,8 +89,6 @@ impl ChainClient {
 
 pub(crate) type TipStream = Streaming<BlockHashAndHeight>;
 
-/// A tip announcement, decoded: `(height, hash)` from one message.
-/// A malformed hash is bad node data — the typed verdict, never a panic.
 pub(crate) fn tip_height_hash(
     tip: &BlockHashAndHeight,
 ) -> Result<(BlockHeight, BlockHash), TransportError> {
@@ -121,11 +99,6 @@ pub(crate) fn tip_height_hash(
     Ok((BlockHeight::from_u32(tip.height), hash))
 }
 
-// ============================================================================
-// The tip session — the stream's one owner
-// ============================================================================
-
-/// The tip stream's one owner: subscription, client, repair.
 pub struct TipSession {
     client: ChainClient,
     stream: TipStream,
@@ -137,8 +110,6 @@ impl TipSession {
         Ok(Self { client, stream })
     }
 
-    /// One tip per wake-up: the newest queued announcement, or a
-    /// canonical-tip read when the stream dies or the push is malformed.
     pub async fn next_tip(
         &mut self,
         source: &CanonicalBlockSource,
@@ -151,20 +122,16 @@ impl TipSession {
             }
         }
         match next {
-            // A push: Zebra's own state watch, read at wake time.
             Some(Ok(notification)) => match tip_height_hash(&notification) {
                 Ok(tip) => {
                     tracing::info!(height = u32::from(tip.0), "tip notification received");
                     Ok(tip)
                 }
-                // Bad node data: fall back to the read.
                 Err(error) => {
                     tracing::warn!(%error, "Zebra tip announcement malformed; using canonical tip");
                     source.canonical_tip().await
                 }
             },
-            // The stream died: read the tip first, then resubscribe. A
-            // verdict is not a death: no reopen changes it.
             Some(Err(status)) => {
                 let error = TransportError::from(status);
                 if !error.is_retryable() {
@@ -185,7 +152,6 @@ impl TipSession {
         }
     }
 
-    /// Pause, reopen.
     async fn repair(&mut self) -> Result<(), TransportError> {
         sleep(RETRY_PAUSE).await;
         self.stream = Self::subscribe(self.client.clone())
@@ -194,7 +160,6 @@ impl TipSession {
         Ok(())
     }
 
-    /// Opens the tip stream, retrying while the node is merely unavailable.
     async fn subscribe(mut client: ChainClient) -> Result<TipStream, TransportError> {
         loop {
             match client.chain_tip_change_stream().await {
@@ -209,16 +174,12 @@ impl TipSession {
     }
 }
 
-/// Reverses Zebra's display-order bytes into a `BlockHash`.
 pub(crate) fn block_hash_from_display(bytes: &[u8; 32]) -> BlockHash {
     let mut arr = *bytes;
     arr.reverse();
     BlockHash(arr)
 }
 
-/// Parses an Indexer block answer under the compiled consensus parameters
-/// and refuses an answer that names another height: the node's bytes are
-/// adopted only when they are the block we asked for.
 fn block_from_wire<P: Parameters>(
     data: &[u8],
     network: &P,
@@ -235,9 +196,6 @@ fn block_from_wire<P: Parameters>(
 }
 
 impl CanonicalBlockSource {
-    /// Returns the exact `(height, hash)` pair for the current best-chain
-    /// tip, parsed from one `GetLatestBlock` answer so observations from
-    /// different tips cannot be combined.
     pub async fn exact_tip(&self) -> Result<(BlockHeight, BlockHash), TransportError> {
         let tip = self
             .lightwalletd
@@ -253,7 +211,6 @@ impl CanonicalBlockSource {
         Ok((BlockHeight::from_u32(height), BlockHash(*hash)))
     }
 
-    /// The canonical tip, retrying while the node is merely unavailable.
     pub async fn canonical_tip(&self) -> Result<(BlockHeight, BlockHash), TransportError> {
         loop {
             match self.exact_tip().await {
@@ -267,18 +224,11 @@ impl CanonicalBlockSource {
         }
     }
 
-    /// Fetches a full canonical block by height over the Indexer gRPC —
-    /// raw consensus bytes, no hex detour — and parses it under the
-    /// compiled consensus parameters. Best-chain membership remains
-    /// Zebra's word: the bytes are the state-committed block's own
-    /// serialization.
     pub async fn get_block(&self, height: BlockHeight) -> Result<Block, TransportError> {
         let fetched = self.chain.clone().block_and_hash(height).await?;
         block_from_wire(&fetched.data, &NETWORK, height)
     }
 
-    /// The best-chain block at a height, retrying while the node is merely
-    /// unavailable.
     pub async fn canonical_block(&self, height: BlockHeight) -> Result<Block, TransportError> {
         loop {
             match self.get_block(height).await {
@@ -296,9 +246,6 @@ impl CanonicalBlockSource {
         }
     }
 
-    /// The shielded tree state at a block, as the upstream [`ChainState`]
-    /// — the connection point for `WalletWrite::put_blocks`. A height off
-    /// the best chain is [`TransportError::NotOnBestChain`].
     pub async fn chain_state_at(&self, height: BlockHeight) -> Result<ChainState, TransportError> {
         let request =
             BlockId::from_height(u32::from(height)).ok_or(TransportError::NotOnBestChain)?;
@@ -319,7 +266,6 @@ impl CanonicalBlockSource {
         chain_state_from_tree_state(response)
     }
 
-    /// A best-chain block's header time, for MTP backfill.
     pub async fn header_time(&self, height: BlockHeight) -> Result<u32, TransportError> {
         loop {
             match self.get_block(height).await {
@@ -340,14 +286,6 @@ impl CanonicalBlockSource {
     }
 }
 
-// ============================================================================
-// Typed responses
-// ============================================================================
-
-/// `GetTreeState` as the upstream [`ChainState`], by upstream's own
-/// conversion. Every pool's tree is mandatory: Zebra sends an empty string
-/// for a pool that is not active yet, which upstream reads as an empty
-/// tree.
 fn chain_state_from_tree_state(response: TreeState) -> Result<ChainState, TransportError> {
     if response.sapling_tree.is_empty() {
         return Err(TransportError::BadNodeData("missing Sapling tree"));
@@ -358,7 +296,6 @@ fn chain_state_from_tree_state(response: TreeState) -> Result<ChainState, Transp
     if response.ironwood_tree.is_empty() {
         return Err(TransportError::BadNodeData("missing Ironwood tree"));
     }
-    // The same lightwalletd message, generated by upstream.
     service::TreeState {
         network: response.network,
         height: response.height,

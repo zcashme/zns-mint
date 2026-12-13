@@ -1,18 +1,3 @@
-//! Dev-only fixture: the chain facts `Boot::start()` requires, built the
-//! way production builds them. A real Zallet wallet mines and shields
-//! coinbase and pays the Treasury's transparent address; the Treasury's
-//! own keys — derived from the all-zero seed exactly as boot derives them
-//! — then author the 40-anchor Registry ceremony plus their own Ironwood
-//! funding. One transaction, one input, the whole ownership flow.
-//!
-//! Adapted from the `ceremony` and `tx` modules of zns-integration-tests
-//! f28fabfb56e4962a7e95283134791fb41c51337c (themselves adapted from
-//! zns-keygen's anchor builder), with two deliberate divergences:
-//! 1. no coinbase-maturity filter on the Treasury input — the funding
-//!    payment is a regular UTXO, not coinbase;
-//! 2. no ceremony-tx cache — the funding txid is random, so a cached
-//!    ceremony transaction cannot be reproducible across runs.
-
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -61,23 +46,14 @@ pub use user::User;
 pub(crate) use user::PAYMENT_ZATS;
 pub(crate) use verify::{verified_name_notes, wait_for_verified_name_note, VerifiedNameNote};
 
-/// The mainnet ceremony made 40 anchors. This is its own literal, not the
-/// mint's `ANCHOR_POOL_SIZE`, so a change to that constant fails boot here
-/// instead of passing silently.
 pub const ANCHOR_POOL_SIZE: usize = 40;
 
-/// Zebra `MIN_TRANSPARENT_COINBASE_MATURITY`.
 pub(crate) const COINBASE_MATURITY: u32 = 100;
 
-/// The all-zero seed: canon owns it now (one constant, every harness).
 pub use zns_canon::regtest::DEV_SEED;
 
-/// One whole-ZEC transparent payment covers 42 ZIP-317 actions plus the
-/// 200,000-zat Treasury minimum with orders of magnitude to spare.
 pub const TREASURY_PAYMENT_ZATS: u64 = 100_000_000;
 
-/// The mint's regtest network, `zns_mint::NETWORK`. Zebra's and
-/// Zallet's configs are generated from it too.
 pub fn regtest_network() -> LocalNetwork {
     NETWORK
 }
@@ -95,8 +71,6 @@ pub(crate) fn account_usk(
     .map_err(|e| anyhow!("ZIP-32 USK account {account}: {e}"))
 }
 
-/// The Treasury's Orchard-only UA (ZIP-32 account 0, j=0 external): where
-/// the user pays request memos.
 pub(crate) fn treasury_ua() -> Result<String> {
     let network = regtest_network();
     let usk = account_usk(&network, &DEV_SEED, 0)?;
@@ -112,7 +86,6 @@ pub(crate) fn treasury_ua() -> Result<String> {
     .map(|ua| ua.encode(&network))
 }
 
-/// The Treasury's transparent P2PKH (ZIP-32 account 0, j=0 external).
 pub fn treasury_taddr(
     network: &LocalNetwork,
     seed: &[u8; 32],
@@ -127,7 +100,6 @@ pub fn treasury_taddr(
     Ok((encode_transparent_address_p(network, &addr), child))
 }
 
-/// One entry of zebra's `getaddressutxos` response.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AddressUtxo {
@@ -142,11 +114,6 @@ pub(crate) struct Coin {
     pub coin: transparent::bundle::TxOut,
 }
 
-/// The Treasury's unspent transparent UTXOs, largest first. No maturity
-/// filter: the funding payment is a regular output, spendable on
-/// confirmation. `getaddressutxos` is itself the unspent set — zebra's
-/// `gettxout` answers null for these non-coinbase outputs, so it is no
-/// use as a liveness re-check here (zebra regtest, observed).
 pub(crate) async fn collect_treasury_utxos(zebra: &Zebrad, taddr: &str) -> Result<Vec<Coin>> {
     let utxos: Vec<AddressUtxo> = serde_json::from_value(
         zebra
@@ -159,8 +126,6 @@ pub(crate) async fn collect_treasury_utxos(zebra: &Zebrad, taddr: &str) -> Resul
     let mut coins = Vec::new();
     for utxo in utxos {
         let script = hex::decode(&utxo.script).context("script hex")?;
-        // Canonical display hex is big-endian; OutPoint wants the
-        // internal byte order, so reverse and self-check the round-trip.
         let mut txid: [u8; 32] = hex::decode(&utxo.txid)
             .ok()
             .and_then(|v| <[u8; 32]>::try_from(v).ok())
@@ -186,9 +151,6 @@ pub(crate) async fn collect_treasury_utxos(zebra: &Zebrad, taddr: &str) -> Resul
     Ok(coins)
 }
 
-/// Node-side mature-coinbase truth: total value paid to `address` that is
-/// spendable under zebra's inclusive rule, `h + 100 <= tip + 1` — the
-/// same rule the wallet's `transparent.coinbase.spendable` bucket applies.
 pub(crate) async fn mature_coinbase_zats(zebra: &Zebrad, address: &str) -> Result<u64> {
     let tip = zebra.tip_height().await?;
     let utxos: Vec<serde_json::Value> = serde_json::from_value(
@@ -208,10 +170,6 @@ pub(crate) async fn mature_coinbase_zats(zebra: &Zebrad, address: &str) -> Resul
     Ok(sum)
 }
 
-/// Poll until the wallet's scan reaches the node's mature-coinbase truth,
-/// so a shield sees every UTXO and not a mid-scan prefix. Status sync is
-/// not enough: the balance scan trails the sync engine, and the shield
-/// snapshots whatever the wallet has scanned so far.
 pub(crate) async fn wait_until_sees_coinbase(
     zallet: &Zallet,
     expected_zats: u64,
@@ -243,9 +201,6 @@ pub(crate) async fn wait_until_sees_coinbase(
     );
 }
 
-/// Poll until account 0's spendable shielded balance reaches `min_zats`;
-/// the wallet's scan of its fresh shielded note trails the confirming
-/// block, so the budget is a wait, not an immediate assert.
 pub async fn wait_until_shielded(zallet: &Zallet, min_zats: u64, timeout: Duration) -> Result<()> {
     let deadline = Instant::now() + timeout;
     loop {
@@ -260,10 +215,6 @@ pub async fn wait_until_shielded(zallet: &Zallet, min_zats: u64, timeout: Durati
     }
 }
 
-/// Account 0's spendable shielded balance: `ironwood` plus `orchard`.
-/// Ironwood (NU6.3, ZIP 2005) notes are Orchard-shaped, and funds received
-/// to an Orchard receiver once NU6.3 is active are reported under
-/// `ironwood` — reading `orchard` alone is always zero on this chain.
 pub(crate) async fn shielded_spendable_zats(zallet: &Zallet) -> Result<u64> {
     let balances = zallet.call("z_getbalanceforaccount", json!([0])).await?;
     let pool = |name: &str| {
@@ -275,9 +226,6 @@ pub(crate) async fn shielded_spendable_zats(zallet: &Zallet) -> Result<u64> {
     Ok(pool("ironwood") + pool("orchard"))
 }
 
-/// The funding wallet pays the Treasury's transparent address one whole
-/// ZEC (no memo: memos are refused to transparent recipients), mines a
-/// confirming block, and waits for the UTXO to answer on the node.
 pub async fn fund_treasury(zallet: &Zallet, zebra: &Zebrad, taddr: &str) -> Result<()> {
     let amount = TREASURY_PAYMENT_ZATS as f64 / 100_000_000.0;
     let sent = zallet
@@ -310,9 +258,6 @@ type UnprovenIronwood = orchard::Bundle<
     ZatBalance,
 >;
 
-/// Sign the transparent inputs, prove+sign the Ironwood bundle, freeze a
-/// v6 tx. Vendored verbatim from `zns-integration-tests` `src/tx.rs` at
-/// f28fabf: one place owns the sign/prove/freeze sequence.
 pub(crate) fn assemble_v6_transparent_ironwood<P: Parameters>(
     network: &P,
     target: BlockHeight,
@@ -373,9 +318,6 @@ pub(crate) fn assemble_v6_transparent_ironwood<P: Parameters>(
     .freeze()?)
 }
 
-/// The dev ceremony: the Treasury's transparent input becomes 40
-/// zero-value Registry Ironwood anchors plus the Treasury's Ironwood
-/// funding, paying ZIP-317 fees — authored by the Treasury's own keys.
 pub(crate) fn build_ceremony_tx(
     network: &LocalNetwork,
     treasury_usk: &UnifiedSpendingKey,
@@ -475,8 +417,6 @@ pub(crate) fn build_ceremony_tx(
     )
 }
 
-/// Broadcast the ceremony and mine a confirming block; returns the new
-/// tip. Halo2 proving is the long pole — minutes on the 42-action bundle.
 pub async fn publish_ceremony(zebra: &Zebrad) -> Result<(u32, String)> {
     let network = regtest_network();
     let (taddr, child) = treasury_taddr(&network, &DEV_SEED)?;
@@ -516,8 +456,6 @@ pub async fn publish_ceremony(zebra: &Zebrad) -> Result<(u32, String)> {
     Ok((tip + 1, tx.txid().to_string()))
 }
 
-/// The attested identity strings: the Treasury's default shielded
-/// address and the Registry UFVK, both derived from the seed alone.
 pub fn mint_identity_strings() -> (String, String) {
     let network = regtest_network();
     let treasury_fvk = account_usk(&network, &DEV_SEED, 0)

@@ -1,8 +1,3 @@
-//! Treasury wallet view and Treasury policy for the mint: the vault
-//! sweep, the challenge relay, the request queue, and refunds
-//! of underpaid payments.
-//!
-
 pub mod pricing;
 
 mod market;
@@ -61,13 +56,8 @@ type TreasuryBuildError =
     CreateErrT<Wallet<Network>, GreedyInputSelectorError, FeeRule, FeeError, NoteId>;
 type TreasuryProposal = Proposal<FeeRule, NoteId>;
 
-/// The marginal fee per logical action on every transaction the mint
-/// builds. Zebra 7.0.0's mempool accepts it; its `getstandardfee` reports
-/// it only from Mainnet height 3,590,000. Upstream's `MARGINAL_FEE` is
-/// still 5,000, and stays the dust floor below.
 const ACTION_FEE: Zatoshis = Zatoshis::const_from_u64(1_000);
 
-/// ZIP 317 at `ACTION_FEE` per logical action.
 pub fn fee_rule() -> FeeRule {
     FeeRule::non_standard(
         ACTION_FEE,
@@ -78,25 +68,16 @@ pub fn fee_rule() -> FeeRule {
     .expect("upstream ZIP-317 sizes are nonzero")
 }
 
-/// Minimum Treasury Ironwood balance after boot sync (0.002 ZEC).
 pub const MIN_TREASURY_BALANCE: u64 = 200_000;
 
-/// Minimum vault payment for a sweep to fire (1 ZEC): a floor on what
-/// actually moves, not on the balance behind it.
 pub const SWEEP_MINIMUM: Zatoshis = Zatoshis::const_from_u64(100_000_000);
 
-/// Amount retained as Treasury change after a sweep (0.01 ZEC): the
-/// operating float that funds the next Name Note's fee.
 pub const SWEEP_RESERVE: Zatoshis = Zatoshis::const_from_u64(1_000_000);
 
-/// The relay sends no value — the memo is the message. The
-/// transaction's ZIP-317 fee is calculated separately.
 pub const CHALLENGE_RELAY_VALUE: Zatoshis = Zatoshis::ZERO;
 
-/// The project vault's mainnet Unified Address.
 const MAINNET_VAULT_ADDRESS: &str = "u1u0zxet96mm6chufy5y3mg5n93x69ht98js44rs4448xwcfk5l6xrx6zl34439vpup6fz040v4ensc3npx6jsk679e7kksdf7qv5mq53n";
 
-/// The project vault's testnet Unified Address (also used on regtest).
 const TESTNET_VAULT_ADDRESS: &str = "utest1v5p9lqxsshgrhdcj3gsg60vglxlkhwmhpvhtv3884pgwxktas9s95ws5qvypv4qyxadd5gjhzp4vczpd95flh307x42ssrynp9az3j4fyhz8knacwkzf8xk2f9726480ym2ntmv3ftk9z7gy5a8tarndrm0p992dx7gsczewsglqnpxg";
 
 fn vault_address<P: Parameters>(network: &P) -> Address {
@@ -109,27 +90,16 @@ fn vault_address<P: Parameters>(network: &P) -> Address {
     .expect("FATAL: the configured vault Unified Address is invalid for its network")
 }
 
-/// A Treasury transaction was not built. Distinct from "nothing to do".
-///
-/// The upstream errors print with `Debug`: their `Display` requires a
-/// `Display` note reference, and upstream's `NoteId` has none.
 #[derive(Debug, Error)]
 pub enum BuildFailure<ProposalError, TransactionError> {
-    /// The sendable total overflowed the monetary range.
     #[error("sendable total is invalid: {0}")]
     Balance(#[source] BalanceError),
-    /// The upstream wallet API rejected transaction proposal construction.
     #[error("proposal failed: {0:?}")]
     Proposal(ProposalError),
-    /// The upstream wallet API rejected transaction construction or storage.
     #[error("transaction build failed: {0:?}")]
     Transaction(TransactionError),
 }
 
-/// Builds one refund: a Treasury payment of its amount to its recipient,
-/// funded from Sapling or Ironwood, with change in Ironwood. The wallet owns
-/// it from there, as it owns a sweep: one that expires unmined is kept, and
-/// the next sweep moves the money. `Ok(None)` means the Treasury cannot fund it yet.
 pub fn issue_refund(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
@@ -203,8 +173,6 @@ pub fn issue_refund(
         "refund built"
     );
 
-    // The build stored the tx and marked its inputs spent; a miss here is
-    // the wallet contradicting itself, not a skip. Stop; restart rescans.
     Ok(Some(
         wallet
             .get_transaction(*txids.first())
@@ -213,7 +181,6 @@ pub fn issue_refund(
     ))
 }
 
-/// Pays the vault what send-max could deliver, less the float.
 fn propose_vault_sweep(
     wallet: &mut Wallet<Network>,
     fee_rule: &FeeRule,
@@ -274,7 +241,6 @@ fn propose_vault_sweep(
     .map_err(BuildFailure::Proposal)
 }
 
-/// Builds the vault sweep. `Ok(None)` means nothing to move.
 pub fn sweep_to_vault(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
@@ -302,8 +268,6 @@ pub fn sweep_to_vault(
 
     tracing::info!(txid = %txids.first(), "vault sweep built");
 
-    // The build stored the tx and marked its inputs spent; a miss here is
-    // the wallet contradicting itself, not a skip. Stop; restart rescans.
     Ok(Some(
         wallet
             .get_transaction(*txids.first())
@@ -312,9 +276,6 @@ pub fn sweep_to_vault(
     ))
 }
 
-/// Builds and records a zero-value Treasury payment carrying an OTP memo.
-/// Inputs and change are Ironwood when the recipient has an Orchard
-/// receiver, otherwise Sapling.
 fn challenge(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
@@ -389,8 +350,6 @@ fn challenge(
         .expect("FATAL: challenge transaction was not recorded"))
 }
 
-/// Builds a payment carrying `memo` to `to` and submits it. Returns false
-/// when the Treasury cannot fund it yet, or the node refuses it.
 #[allow(clippy::too_many_arguments)]
 pub async fn relay(
     wallet: &mut Wallet<Network>,
@@ -432,44 +391,30 @@ pub async fn relay(
     }
 }
 
-// ---------------------------------------------------------------------------
-// RequestQueue — Treasury requests decoded once, at block application
-// ---------------------------------------------------------------------------
-
-/// Treasury requests decoded once at block application: what each memo
-/// said, what it paid, the block that carried it. Entries are queued at
-/// block application and leave by decision (`resolved`) or by reorg
-/// (`truncate_to`); nothing else removes them.
 #[derive(Clone, Debug, Default)]
 pub struct RequestQueue {
     requests: Vec<(TxId, Request, Zatoshis, BlockHeight)>,
 }
 
 impl RequestQueue {
-    /// A recognized request, routed after block application. Admission
-    /// records facts in transaction order; the deciding pass rules.
     pub fn record(&mut self, txid: TxId, request: Request, paid: Zatoshis, height: BlockHeight) {
         self.requests.push((txid, request, paid, height));
     }
 
-    /// Every request pending decision, in queue order.
     pub fn pending(&self) -> Vec<(TxId, Request, Zatoshis, BlockHeight)> {
         self.requests.clone()
     }
 
-    /// The name of every request pending decision, borrowed.
     pub fn names(&self) -> impl Iterator<Item = &Name> {
         self.requests
             .iter()
             .map(|(_, request, _, _)| request.name())
     }
 
-    /// The request is decided. The only removal besides reorg truncation.
     pub fn resolved(&mut self, txid: TxId) {
         self.requests.retain(|(queued, _, _, _)| *queued != txid);
     }
 
-    /// Reorg: entries whose block was orphaned fall with it.
     pub fn truncate_to(&mut self, ancestor: BlockHeight) {
         self.requests
             .retain(|(_, _, _, height)| *height <= ancestor);

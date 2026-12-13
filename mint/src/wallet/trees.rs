@@ -1,6 +1,3 @@
-//! `WalletCommitmentTrees` over Wallet's direct upstream shard trees, plus
-//! the Ironwood witness/anchor reads that bundle construction consumes.
-
 use std::convert::Infallible;
 
 use incrementalmerkletree::{Address, MerklePath, Position};
@@ -45,7 +42,6 @@ impl<P: Parameters> WalletCommitmentTrees for Wallet<P> {
         start_index: u64,
         roots: &[CommitmentTreeRoot<Node>],
     ) -> Result<(), ShardTreeError<Self::Error>> {
-        // All or nothing: a failed batch restores the saved tree.
         let saved_tree = clone_shard_tree(&self.sapling_tree)?;
         if let Err(error) = self.with_sapling_tree_mut(|tree| {
             for (root, index) in roots.iter().zip(start_index..) {
@@ -102,7 +98,6 @@ impl<P: Parameters> WalletCommitmentTrees for Wallet<P> {
         start_index: u64,
         roots: &[CommitmentTreeRoot<MerkleHashOrchard>],
     ) -> Result<(), ShardTreeError<Self::Error>> {
-        // All or nothing: a failed batch restores the saved tree.
         let saved_tree = clone_shard_tree(&self.orchard_tree)?;
         if let Err(error) = self.with_orchard_tree_mut(|tree| {
             for (root, index) in roots.iter().zip(start_index..) {
@@ -154,25 +149,17 @@ impl<P: Parameters> WalletCommitmentTrees for Wallet<P> {
 }
 
 impl<P: Parameters> Wallet<P> {
-    /// The Ironwood witness at `anchor_height` for the note at `position`.
-    ///
-    /// `Ok(None)` means no witness exists yet at that checkpoint (note not
-    /// yet observed under that anchor); errors are tree-structural.
     pub fn ironwood_witness(
         &mut self,
         position: Position,
         anchor_height: BlockHeight,
     ) -> Result<Option<IronwoodWitness>, TreeError> {
-        // with_ironwood_tree_mut wraps the callback's Ok payload in an
-        // outer Option; `?` then flatten collapses both layers.
         let witnessed = self.with_ironwood_tree_mut(|tree| {
             tree.witness_at_checkpoint_id_caching(position, &anchor_height)
         })?;
         Ok(witnessed.flatten())
     }
 
-    /// The Ironwood tree root at `anchor_height` as an Orchard-family
-    /// anchor for the builder.
     pub fn ironwood_anchor(
         &mut self,
         anchor_height: BlockHeight,

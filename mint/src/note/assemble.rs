@@ -1,6 +1,3 @@
-//! The write path: one prepare function resolves the law's NameNote
-//! against the wallet and stages, proves, and signs the transaction.
-
 use std::cmp::Reverse;
 use std::iter;
 
@@ -28,37 +25,24 @@ use super::NameNote;
 use crate::wallet::{TreeError, Wallet};
 use crate::{treasury, MintKeys, Network, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
-/// Why a Name Note transaction was not built. The caller retries next tip.
-/// Only [`PrepareError::FeeUnfunded`] means the Treasury could not cover
-/// the fee; the other variants are a different fact.
 #[derive(Debug, Error)]
 pub enum PrepareError {
-    /// The claim anchor or predecessor is not spendable at this tip.
     #[error("authority note is not spendable")]
     AuthorityUnavailable,
-    /// Treasury notes cannot cover the ZIP-317 fee.
     #[error("Treasury cannot cover the fee")]
     FeeUnfunded,
-    /// The note is in the wallet and has no witness at the applied tip.
     #[error("owned note has no witness at the applied tip")]
     WitnessUnavailable,
-    /// The applied tip has no Ironwood anchor.
     #[error("no Ironwood anchor at the applied tip")]
     AnchorUnavailable,
-    /// A note-commitment tree operation failed.
     #[error("note commitment tree error: {0}")]
     Tree(#[source] TreeError),
-    /// The ZIP-317 fee rule could not calculate the required fee.
     #[error("ZIP-317 fee calculation failed: {0}")]
     Fee(FeeError),
-    /// The transaction builder or prover rejected the transaction.
     #[error("Name Note transaction build failed: {0}")]
     Builder(#[source] builder::Error<FeeError>),
 }
 
-/// Builds a Name Note transaction and its fee without recording a send.
-/// `authority_nf` is the claim anchor or the predecessor; Treasury fee
-/// notes cover the fee at the Treasury's fixed fee rule.
 pub fn prepare(
     wallet: &mut Wallet<Network>,
     keys: &MintKeys,
@@ -79,13 +63,8 @@ pub fn prepare(
 
     let excluded = [*authority.internal_note_id()];
     let fixed_spends = 1;
-    let fixed_outputs = if note.action().is_claim() {
-        3 // NameNote + successor anchor + change
-    } else {
-        2 // NameNote + change
-    };
+    let fixed_outputs = if note.action().is_claim() { 3 } else { 2 };
 
-    // Treasury funding: largest first, so fewest notes fund the fee.
     let mut candidates =
         wallet.unspent_ironwood_notes(TREASURY_ACCOUNT, TargetHeight::from(target_height));
     candidates.retain(|n| !excluded.contains(n.internal_note_id()));
@@ -107,8 +86,6 @@ pub fn prepare(
         fee_notes.push((*candidate.note(), witness_at(wallet, candidate, tip)?));
     };
 
-    // Change = every Treasury input value − the fee. The loop above
-    // only breaks once funding covers the fee.
     let treasury_change = (fee_funding - transaction_fee).expect("fee funding covers the fee");
 
     let anchor = wallet
@@ -133,21 +110,16 @@ pub fn prepare(
         },
     );
 
-    // Authority spend: the anchor for a claim, the predecessor Name Note
-    // for every other verb.
     builder
         .add_ironwood_spend::<FeeError>(registry_fvk.clone(), authority_note, authority_path)
         .map_err(PrepareError::Builder)?;
 
-    // Fee notes.
     for (note, path) in fee_notes {
         builder
             .add_ironwood_spend::<FeeError>(treasury_fvk.clone(), note, path)
             .map_err(PrepareError::Builder)?;
     }
 
-    // The successor Name Note: a zero-value output whose rseed is derived
-    // from its record.
     let memo =
         MemoBytes::from_bytes(&note.encode(&NETWORK)).expect("a Name Note memo is 512 bytes");
     builder
@@ -160,8 +132,6 @@ pub fn prepare(
         )
         .map_err(PrepareError::Builder)?;
 
-    // Claims also stage a successor anchor: an ordinary zero-value Registry
-    // output that authorizes the next claim.
     if note.action().is_claim() {
         builder
             .add_ironwood_output::<FeeError>(
@@ -173,7 +143,6 @@ pub fn prepare(
             .map_err(PrepareError::Builder)?;
     }
 
-    // Treasury change.
     if treasury_change > Zatoshis::ZERO {
         builder
             .add_ironwood_output::<FeeError>(
@@ -199,10 +168,6 @@ pub fn prepare(
     Ok((built.transaction().clone(), transaction_fee))
 }
 
-/// Records a mint-built transaction as sent-but-unconfirmed intent:
-/// marks its input spends (which also releases any locks) so the same
-/// notes cannot be selected again until the transaction either mines
-/// or expires.
 pub fn record_sent(
     wallet: &mut Wallet<Network>,
     transaction: &Transaction,

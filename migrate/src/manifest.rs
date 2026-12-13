@@ -1,12 +1,3 @@
-//! Upgrade document.
-//!
-//! The `zns-deployment` release workflow attests
-//! [`zns_canon::upgrade::canonical_encoding`] of the upgrade's fields. Both
-//! sides read those fields from the signed bytes with [`authorize`] before a
-//! sealing key is derived. The attestation must come from
-//! [`ZcashmeRelease::deployment`]. The readable `upgrade.toml` in a release is
-//! for people; it is not read here.
-
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
@@ -19,9 +10,6 @@ const MAX_BYTES: u64 = 64 * 1024;
 const MAX_BUNDLE_BYTES: u64 = 1024 * 1024;
 const MAX_RELEASE_LEN: usize = 256;
 
-/// Read the upgrade document and its bundle, require that the
-/// `zns-deployment` release workflow attested the document, and return the
-/// upgrade it holds.
 pub fn authorize(document: &Path, bundle: &Path) -> Result<UpgradeManifest, MigrateError> {
     let document = read_regular(document, MAX_BYTES)?;
     let bundle = read_regular(bundle, MAX_BUNDLE_BYTES)?;

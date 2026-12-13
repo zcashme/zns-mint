@@ -1,13 +1,3 @@
-//! A real `zallet` wallet as the claim user: regtest provisioning, daemon,
-//! and JSON-RPC.
-//!
-//! The user is a genuine wallet — its own mnemonic, its own scan — instead
-//! of in-process signing from a harness-held seed. Provisioning uses only
-//! supported non-interactive paths (`generate-encryption-identity`,
-//! `init-wallet-encryption`, `generate-mnemonic`, the regtest account
-//! helper); the backend binary shares zallet's full CLI surface, so the
-//! harness points `ZALLET_BIN` at `zallet-zebra` directly.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -25,7 +15,6 @@ use crate::zebra::{pick_port, Zebrad};
 const RPC_UP_TIMEOUT: Duration = Duration::from_secs(120);
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// Must match `[[rpc.auth]]` in [`zallet_toml`].
 const RPC_USER: &str = "user";
 const RPC_PASS: &str = "pass";
 
@@ -35,19 +24,11 @@ pub struct Zallet {
     datadir: TempDir,
     log_path: PathBuf,
     rpc_port: u16,
-    /// One client for every RPC call — polling loops fire every 50–500 ms,
-    /// so a client-per-call would churn fresh connection pools the whole run.
     http: reqwest::Client,
-    /// Transparent address zebrad mines to so this wallet holds coinbase.
     pub miner_address: String,
 }
 
 impl Zallet {
-    /// Provision a fresh regtest wallet: encryption identity, mnemonic, and
-    /// account 0 with its miner address. The daemon is not running yet —
-    /// zallet's regtest helper requires a fresh single-seed wallet, so this
-    /// must run before any other wallet use. Follow with
-    /// [`Zallet::start_daemon`].
     pub(crate) fn init(zebra: &Zebrad) -> Result<Self> {
         let bin = zallet_bin()
             .context(concat!(
@@ -102,7 +83,6 @@ impl Zallet {
         })
     }
 
-    /// Spawn the daemon and wait for its JSON-RPC. Zebrad must be running.
     pub(crate) async fn start_daemon(&mut self) -> Result<()> {
         let datadir = self
             .datadir
@@ -153,7 +133,6 @@ impl Zallet {
         }
     }
 
-    /// Issue a JSON-RPC call, returning the `result` on success.
     pub(crate) async fn call(&self, method: &str, params: Value) -> Result<Value> {
         let body = json!({ "jsonrpc": "1.0", "id": "harness", "method": method, "params": params });
         let resp = self
@@ -171,15 +150,6 @@ impl Zallet {
         Ok(envelope.get("result").cloned().unwrap_or(Value::Null))
     }
 
-    /// Poll until the wallet has scanned to `target` and is unlocked.
-    ///
-    /// `getwalletstatus.locked` is true while the sync engine has not fully
-    /// synced; spend and balance RPCs refuse to operate in that state.
-    /// Poll until the wallet has actually scanned to `target`.
-    ///
-    /// `wallet_tip` and `locked` alone are vacuously satisfied right
-    /// after daemon start, before the first scan; `fully_synced_height`
-    /// only climbs with real scan progress, so it is the wait's substance.
     pub async fn wait_until_synced(&self, target: u32, timeout: Duration) -> Result<()> {
         let deadline = Instant::now() + timeout;
         loop {
@@ -207,8 +177,6 @@ impl Zallet {
         }
     }
 
-    /// Wait until the wallet is unlocked, fully synced, and its tip is
-    /// `height` with Zebra's `block_hash`.
     pub(crate) async fn wait_until_canonical(
         &self,
         height: u32,
@@ -246,10 +214,6 @@ impl Zallet {
         }
     }
 
-    /// Poll until account 0's spendable shielded balance reaches
-    /// `min_zats`. The wallet's own scan of its fresh shielded note
-    /// trails the confirming block, so the fund budget is a wait, not
-    /// an immediate assert.
     pub(crate) async fn wait_until_shielded(&self, min_zats: u64, timeout: Duration) -> Result<()> {
         let deadline = Instant::now() + timeout;
         loop {
@@ -267,7 +231,6 @@ impl Zallet {
         }
     }
 
-    /// Account 0's Orchard-only UA — the claim payout address.
     pub(crate) async fn orchard_ua(&self) -> Result<String> {
         let ua = self
             .call("z_getaddressforaccount", json!([0, ["orchard"]]))
@@ -278,7 +241,6 @@ impl Zallet {
             .ok_or_else(|| anyhow!("z_getaddressforaccount returned no address: {ua}"))
     }
 
-    /// The UUID `z_sendfromaccount` keys accounts by.
     pub(crate) async fn account_uuid(&self) -> Result<String> {
         let accounts = self.call("z_listaccounts", json!([])).await?;
         accounts
@@ -289,8 +251,6 @@ impl Zallet {
             .ok_or_else(|| anyhow!("z_listaccounts returned no account uuid: {accounts}"))
     }
 
-    /// Shield all mature coinbase into account 0's Orchard pool.
-    /// Returns how many eligible coinbase UTXOs were left unshielded.
     pub(crate) async fn shield_coinbase(&self) -> Result<u64> {
         let ua = self.orchard_ua().await?;
         let op = self
@@ -308,13 +268,6 @@ impl Zallet {
         Ok(remaining)
     }
 
-    /// Account 0's spendable shielded balance, in zatoshis: the `orchard`
-    /// pool plus `ironwood`, its NU6.3 sibling. Ironwood (ZIP 2005) notes
-    /// are Orchard-shaped, and funds received to an Orchard receiver once
-    /// NU6.3 is active are reported under `ironwood` (per the pinned
-    /// rev's own RPC docs) — reading `orchard` alone is always zero on
-    /// this chain. `z_getbalanceforaccount` reports each pool flat
-    /// (`valueZat`, spendable only; zero pools omitted).
     pub(crate) async fn shielded_spendable_zats(&self) -> Result<u64> {
         let balances = self.call("z_getbalanceforaccount", json!([0])).await?;
         let pool = |name: &str| {
@@ -326,8 +279,6 @@ impl Zallet {
         Ok(pool("orchard") + pool("ironwood"))
     }
 
-    /// Spend from account 0 through `fund_source` (e.g. `"orchard"`),
-    /// waiting for the operation and returning the broadcast txid.
     pub(crate) async fn send_from_account(
         &self,
         fund_source: &str,
@@ -341,10 +292,6 @@ impl Zallet {
                 json!([uuid, fund_source, recipients, 1, privacy_policy]),
             )
             .await?;
-        // This zallet sends synchronously: built, proved, signed, and
-        // broadcast within the call (the in-call PCZT pipeline), answering
-        // with a SendResult. A bare-string body would be an async operation
-        // id — poll it if one shows up.
         if let Some(txid) = op.get("txid").and_then(|t| t.as_str()) {
             if op.get("broadcast").and_then(|b| b.as_bool()) != Some(true) {
                 bail!("zallet recorded but did not broadcast the send: {op}");
@@ -404,8 +351,6 @@ impl Drop for Zallet {
     }
 }
 
-/// Operation ids come back either as a bare JSON string (`z_sendfromaccount`)
-/// or as an object carrying `opid` plus shielding stats (`z_shieldcoinbase`).
 fn extract_opid(op: &Value) -> Option<&str> {
     op.as_str()
         .or_else(|| op.get("opid").and_then(|v| v.as_str()))
@@ -459,8 +404,6 @@ fn run_with_stdout(
         })
 }
 
-/// `regtest_nuparams` lists NU5 and later, each as its upstream branch id
-/// at the height the mint's `zns_mint::NETWORK` gives it.
 fn zallet_toml(
     zebra_rpc_port: u16,
     zebra_indexer_port: u16,

@@ -1,5 +1,3 @@
-//! The genesis document: `vectors/genesis/vectors.json`.
-
 use zns_vectors as vectors;
 
 use serde::Deserialize;
@@ -9,14 +7,11 @@ use zns_canon::genesis::{self, genesis_report_data, GenesisRecord, NetworkId};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Vectors {
-    /// What the file pins; read by people, not by the test.
     #[allow(dead_code)]
     contract: String,
     document: vectors::Cases<Document>,
 }
 
-/// One finished ceremony, from the custody manifest to what boot publishes
-/// and attests.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {

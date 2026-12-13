@@ -1,5 +1,3 @@
-//! Cross-stack process harness for ZNS integration tests.
-
 mod binaries;
 mod child;
 pub mod fixture;

@@ -1,5 +1,3 @@
-//! The boot sequence: acquire and verify every capability the run loop
-//! cannot acquire for itself, then hand them over as one contract.
 mod ceremony;
 mod https;
 mod keys;
@@ -48,8 +46,6 @@ use crate::zcash::mtp::MtpTracker;
 use crate::zcash::{self, CanonicalBlockSource, ChainClient};
 use crate::{metrics, sync, Network, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
-/// `non-tee` builds use the public test key, even on an SNP guest.
-/// Hardware builds require the guest sealing key.
 fn sealing_key() -> Result<SealingKey, TeeError> {
     #[cfg(feature = "non-tee")]
     {
@@ -61,57 +57,33 @@ fn sealing_key() -> Result<SealingKey, TeeError> {
     }
 }
 
-/// The boot product: constructed only after every boot check succeeds.
-/// Consumed exactly once by `main`'s exhaustive destructure — the seam
-/// contract, one criterion line per field.
 pub struct Boot {
-    /// acquired: boot proved that both Zebra transports are live
     pub chain: ChainClient,
-    /// acquired: the node source used during boot sync
     pub source: CanonicalBlockSource,
-    /// produced: trees seeded from the verified origin
     pub wallet: Wallet<Network>,
-    /// produced: derived from the seed — the seed dies before this exists
     pub keys: MintKeys,
-    /// must not fail after attestation: hash-verified before the report
     pub sapling_prover: LocalTxProver,
-    /// produced: backfilled before the first scan
     pub mtp: MtpTracker,
-    /// produced: the birthday block's MTP, day zero of the sweep clock
     pub birthday: Timestamp,
-    /// must not: fail-closed at birth — the first price or no start
     pub oracle: Oracle,
-    /// initialized: pending OTP challenges
     pub challenges: OtpQueue,
-    /// TEE-derived access-code key (HMAC purpose key, not the root)
     pub access_code_key: AccessCodeDerivationKey,
-    /// must not: fail-closed at birth — the table or no start
     pub protected_names: ProtectedNames,
-    /// initialized: the one client every HTTPS read goes through
     pub https_client: HttpsClient,
-    /// produced: scanned and verified during boot sync
     pub registry: Registry,
-    /// initialized: pending Name Note authorizations
     pub name_notes: NameNoteQueue,
-    /// initialized: pending Treasury requests
     pub requests: RequestQueue,
-    /// initialized: refunds due
     pub refunds: RefundQueue,
-    /// initialized: open buys
     pub market: Market,
-    /// for the identity gauge: the attested Treasury address and Registry view key
     pub identity: metrics::Identity,
-    /// for the ceremony gauge: kept after the seed is wiped
     pub ceremony: metrics::Ceremony,
     #[cfg(not(feature = "non-tee"))]
     pub guest: metrics::Guest,
 }
 
-/// The boot identity document: written once, at attestation time.
 const IDENTITY_DOC_FILE: &str = "zns_mint_identity.json";
 
 impl Boot {
-    /// Boot sequence for this build's network.
     pub async fn start() -> Self {
         tracing::info!("boot: starting");
 
@@ -121,31 +93,22 @@ impl Boot {
              never point at production"
         );
 
-        // 1. Liveness + connect: confirm every Zebra transport.
-        //    The one node handle is bound to the clients this boot proved live.
         let (chain_client, source) = connect_zebra().await;
 
-        // Ceremony facts — the custody manifest, every network: keygen
-        // writes it in deployment, the fixture on regtest.
         let manifest = load_manifest();
 
-        // 2. Seed: read the capsule, check keygen's report, unseal, derive.
-        //    The seed lives only in this block; Secret's Drop wipes it.
         let (keys, ceremony_capsule_hash, access_code_key) = {
             tracing::info!("boot: reading seed capsule from keys/zns_seed.capsule");
             let blob = read_capsule_file("keys/zns_seed.capsule").expect(
                 "FATAL: failed to read keys/zns_seed.capsule. The mint cannot boot without the sealed seed.",
             );
             let capsule = parse_capsule(&blob).expect("FATAL: failed to parse zns_seed.capsule");
-            // Manifest, capsule field, and the attested fingerprint are one
-            // value. Unseal then requires that value of the decrypted seed.
             if manifest.seed_fingerprint.to_bytes() != capsule.fingerprint {
                 panic!(
                     "FATAL: capsule fingerprint does not match {}",
                     custody::PATH
                 );
             }
-            // The AMD-signed keygen report must cover this capsule file.
             #[cfg(not(feature = "non-tee"))]
             {
                 let report = fs::read("keys/zns_attestation.bin").unwrap_or_else(|error| {
@@ -164,8 +127,6 @@ impl Boot {
         };
         tracing::info!("boot: keys derived (treasury=acct0, registry=acct1); seed wiped");
 
-        // 3. Sapling parameters, before the sync: a bad file stops boot in
-        //    seconds, and a mint that attests can prove what it must send.
         let params_dir = env::var("ZCASH_PARAMS_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|_| {
@@ -177,17 +138,11 @@ impl Boot {
             &params_dir.join(SAPLING_OUTPUT_NAME),
         );
 
-        // 4. The anchor, verified against the chain before anything
-        //    downstream trusts the ceremony file.
         require_anchor_on_chain(&source, &manifest).await;
 
-        // The genesis attestation, written after the seed is wiped;
-        // `non-tee` builds have no device.
         #[cfg(not(feature = "non-tee"))]
         write_genesis_statement(ceremony_capsule_hash, &manifest);
 
-        // 5. Born complete: fetch the origin checkpoint and build the wallet
-        // from its frontiers.
         let origin = origin_checkpoint(&source, manifest.birthday).await;
         let checkpoint_height = origin.block_height();
         let mut wallet = Wallet::new(
@@ -204,10 +159,6 @@ impl Boot {
             "boot: wallet born complete from the origin checkpoint"
         );
 
-        // 5b. MTP backfill: the 11 header timestamps through the origin
-        // checkpoint, the block before the birthday, so the MTP window is
-        // complete before the first scan. Their median is the birthday
-        // block's MTP: day zero of the vault sweep's clock.
         let mut mtp = MtpTracker::default();
         mtp.backfill(checkpoint_height, |height| {
             let source = source.clone();
@@ -223,11 +174,6 @@ impl Boot {
             u32::from(checkpoint_height)
         );
 
-        // 6. Boot sync: scan from checkpoint to chain tip. The body is
-        // `sync::apply` — the same one the run loop calls — with scratch
-        // queues: arrivals from history are balance, not instruction, so
-        // each block's intake lands in a queue that falls out of scope with
-        // the iteration.
         let mut registry = Registry::new();
         let (best_height, _best_hash) = source
             .exact_tip()
@@ -261,12 +207,8 @@ impl Boot {
             "boot: synced to chain tip"
         );
 
-        // 7. Genesis sanity checks. The ceremony's anchors were adopted. A
-        // later Registry spend may leave the live set short.
         require_established_ceremony(&registry);
         let anchor_count = registry.anchor_pool().len();
-        // Boot refuses to run with a treasury below MIN_TREASURY_BALANCE.
-        // The node's tip is never pushed into the wallet.
         let treasury_balance = wallet
             .get_wallet_summary(CONFIRMATIONS)
             .expect("FATAL: balance summary failed")
@@ -287,7 +229,6 @@ impl Boot {
             "boot: genesis sanity checks passed"
         );
 
-        // 8. Price fetch (MTP is now at the tip).
         let https_client = https::client();
         let price = pricing::fetch_round(&https_client)
             .await
@@ -299,7 +240,6 @@ impl Boot {
             "boot: initial price ingested"
         );
 
-        // 8b. Protected names: fail-closed at birth — no table, no start.
         let protected_names = loop {
             match protection::fetch(&https_client).await {
                 Ok(names) => {
@@ -319,10 +259,6 @@ impl Boot {
         let challenges = OtpQueue::default();
         let market = Market::default();
 
-        // 9. Identity. Nothing fallible is acquired after this point.
-        //
-        // Regtest selects non-tee, so its identity document declares
-        // development mode and contains no attestation report.
         let (treasury_address, registry_ufvk) = mint_identity(&keys);
         #[cfg(not(feature = "non-tee"))]
         let (report, guest) = {
@@ -349,7 +285,6 @@ impl Boot {
             &registry_ufvk,
             mode,
         );
-        // Rewritten every boot; a verifier rejects a partial file, since its report won't match.
         fs::write(IDENTITY_DOC_FILE, &doc).expect("FATAL: failed to write identity doc to disk");
         tracing::info!(
             doc_hash = %Params::new().hash_length(32).hash(&doc).to_hex(),
@@ -394,9 +329,7 @@ impl Boot {
     }
 }
 
-/// Zebra liveness.
 async fn connect_zebra() -> (ChainClient, CanonicalBlockSource) {
-    // Indexer gRPC liveness
     let mut chain = ChainClient::connect()
         .await
         .expect("FATAL: Zebra gRPC unreachable or timed out");
@@ -406,7 +339,6 @@ async fn connect_zebra() -> (ChainClient, CanonicalBlockSource) {
         .expect("FATAL: chain_tip_change gRPC call failed");
     tracing::info!("boot: gRPC chain client connected");
 
-    // CompactTxStreamer gRPC liveness
     let lightwalletd = zcash::chain::connect_lightwalletd()
         .await
         .expect("FATAL: Zebra CompactTxStreamer gRPC unreachable or timed out");
@@ -424,12 +356,6 @@ async fn connect_zebra() -> (ChainClient, CanonicalBlockSource) {
     (chain, source)
 }
 
-/// Fetches the treestate immediately before the wallet scan window.
-/// The checkpoint height must sit at or after every pool's activation —
-/// `z_gettreestate` omits pool sections that were never active.
-///
-/// Zebra is part of the same measured TEE image; its identity is guaranteed
-/// by the SEV-SNP attestation, not by runtime RPC checks.
 async fn origin_checkpoint(source: &CanonicalBlockSource, birthday: BlockHeight) -> ChainState {
     let checkpoint_height = birthday - 1;
 
@@ -447,18 +373,12 @@ async fn origin_checkpoint(source: &CanonicalBlockSource, birthday: BlockHeight)
     chain_state
 }
 
-/// The Treasury's published address shape: Orchard and Sapling receivers,
-/// never transparent. `SHIELDED` only allows Sapling, and drops it whenever
-/// diversifier index 0 is not a valid Sapling diversifier; requiring both
-/// takes the first index valid for each.
 pub const TREASURY_ADDRESS_REQUEST: UnifiedAddressRequest = UnifiedAddressRequest::unsafe_custom(
     ReceiverRequirement::Require,
     ReceiverRequirement::Require,
     ReceiverRequirement::Omit,
 );
 
-/// The mint's public identity: the Treasury's shielded default address and
-/// the Registry's UFVK, in exactly the encoded form the attestation binds.
 fn mint_identity(keys: &MintKeys) -> (String, String) {
     let (treasury_addr, _) = keys
         .treasury

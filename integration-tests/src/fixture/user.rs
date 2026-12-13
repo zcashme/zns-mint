@@ -1,5 +1,3 @@
-//! The user: a real Zallet wallet that pays Treasury request memos.
-
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
@@ -10,34 +8,19 @@ use super::{
 };
 use crate::Zebrad;
 
-/// Zatoshis per request payment, 2 ZEC. Deliberately overpays the
-/// oracle-priced fees: intake is fail-closed and an underpay is a dead attempt.
 pub(crate) const PAYMENT_ZATS: u64 = 200_000_000;
 
 const SYNC_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// A funded Zallet wallet playing the user.
 pub struct User {
     pub zallet: Zallet,
-    /// Transparent address zebrad mines to so the wallet holds coinbase.
     pub miner_address: String,
-    /// The wallet-derived Orchard UA that goes into request memos. The
-    /// wallet sees payments made back to it, which the OTP challenge
-    /// read relies on.
     pub ua: String,
 }
 
 impl User {
-    /// Spendable shielded funds for claim, update, release, OTP
-    /// echoes, and fees with margin. Both funding paths use this budget.
     pub const BUDGET_ZATS: u64 = 1_200_000_000;
 
-    /// Bring up a funded user: fresh wallet, mature coinbase, and a
-    /// shielded balance, with the wallet synced to the chain.
-    ///
-    /// Restarts zebrad — call before the ceremony and before mint runs:
-    /// restarts drop non-finalized blocks, which would erase the freshly
-    /// mined ceremony block.
     pub async fn fund(zebra: &mut Zebrad, mature_coinbases: u32) -> Result<Self> {
         if mature_coinbases == 0 {
             bail!("fund requires at least one mature coinbase");
@@ -52,9 +35,6 @@ impl User {
 
         zallet.start_daemon().await?;
         zallet.wait_until_synced(target, SYNC_TIMEOUT).await?;
-        // The shield must capture every mature UTXO, which requires the
-        // wallet's scan to reach the node's mature-coinbase truth first:
-        // status sync trails the balance scan.
         let truth = mature_coinbase_zats(zebra, &zallet.miner_address).await?;
         wait_until_sees_coinbase(&zallet, truth, SYNC_TIMEOUT).await?;
         zallet.shield_coinbase().await?;
@@ -71,12 +51,10 @@ impl User {
         })
     }
 
-    /// Spend shielded funds to the Treasury with `memo`; returns the txid.
     pub(crate) async fn pay_treasury(&self, memo: &str) -> Result<String> {
         self.pay_treasury_zats(memo, PAYMENT_ZATS).await
     }
 
-    /// Spend `zats` zatoshis to the Treasury with `memo`; returns the txid.
     pub(crate) async fn pay_treasury_zats(&self, memo: &str, zats: u64) -> Result<String> {
         self.zallet.wait_until_synced(0, SYNC_TIMEOUT).await?;
         let memo_hex: String = memo.bytes().map(|b| format!("{b:02x}")).collect();
@@ -94,8 +72,6 @@ impl User {
             .context("user pays treasury")
     }
 
-    /// A second wallet on the node, funded by a shielded transfer from
-    /// `funder`. No zebrad restart — safe after the mint is live.
     pub async fn fund_attached(zebra: &mut Zebrad, funder: &User, zats: u64) -> Result<Self> {
         let mut zallet = Zallet::init(zebra)?;
         zallet.start_daemon().await?;
@@ -115,7 +91,6 @@ impl User {
         Ok(this)
     }
 
-    /// Spend `zats` zatoshis shielded to `address`; returns the txid.
     pub(crate) async fn pay_ua(&self, address: &str, zats: u64) -> Result<String> {
         self.zallet.wait_until_synced(0, SYNC_TIMEOUT).await?;
         let amount = format!("{}.{:08}", zats / 100_000_000, zats % 100_000_000);

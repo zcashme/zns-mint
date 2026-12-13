@@ -1,23 +1,15 @@
-//! Key derivation from seed.
-
 use transparent::keys::{IncomingViewingKey, NonHardenedChildIndex, TransparentKeyScope};
 use zcash_protocol::consensus::{NetworkConstants, Parameters};
 
 use crate::{REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 use zip32::AccountId;
 
-/// Public Treasury data needed to display the funding address and later
-/// identify the funding UTXO. Holds no spending-key material.
 pub struct TreasuryFundingInfo {
     address: transparent::address::TransparentAddress,
     pubkey: secp256k1::PublicKey,
 }
 
 impl TreasuryFundingInfo {
-    /// Derive only the Treasury transparent address and external pubkey.
-    ///
-    /// The account private key is dropped before this returns. Callers must
-    /// not retain spending-key material across the funding wait.
     pub fn derive<P: Parameters>(network: &P, seed: &[u8; 32]) -> Self {
         let (address, pubkey) = {
             let privkey = treasury_account_key(network, seed);
@@ -46,11 +38,6 @@ impl TreasuryFundingInfo {
     }
 }
 
-/// Key material the anchor transaction actually uses.
-///
-/// The only transparent private key here is the external index-0 child. The
-/// Treasury account private key is dropped as soon as that child is derived.
-/// Sapling is not derived.
 pub struct AnchorMaterial {
     pub treasury_signing_key: secp256k1::SecretKey,
     pub treasury_orchard_fvk: orchard::keys::FullViewingKey,
@@ -64,10 +51,6 @@ impl Drop for AnchorMaterial {
 }
 
 impl AnchorMaterial {
-    /// Derive the Treasury signing key and both Orchard full viewing keys.
-    ///
-    /// Each Orchard spending key exists only long enough to produce its full
-    /// viewing key.
     pub fn derive<P: Parameters>(network: &P, seed: &[u8; 32]) -> Self {
         let treasury_signing_key = {
             let account = treasury_account_key(network, seed);
