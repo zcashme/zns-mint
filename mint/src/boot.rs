@@ -53,7 +53,7 @@ fn sealing_key() -> Result<SealingKey, TeeError> {
     }
     #[cfg(not(feature = "non-tee"))]
     {
-        derive_sealing_key(SealedTo::Measurement)
+        derive_sealing_key(SealedTo::for_this_launch()?)
     }
 }
 
