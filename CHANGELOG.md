@@ -1,6 +1,6 @@
 # Changelog
 
-## A request needs a controller with an Orchard receiver (#751)
+## A request needs a controller with an Orchard receiver (#752)
 
 2026-12-13
 
