@@ -65,6 +65,9 @@ pub enum MigrateError {
     #[error("migration offer is for a different manifest")]
     ManifestHash,
 
+    #[error("sign: {0}")]
+    Sign(String),
+
     #[error("upgrade: {0}")]
     Upgrade(#[from] zns_canon::upgrade::UpgradeError),
 }

@@ -103,8 +103,28 @@ pub fn verify_zcashme_asset(
     Ok(digest)
 }
 
+pub fn verify_zcashme_named_asset(
+    asset: &[u8],
+    name: &str,
+    release: &ZcashmeRelease<'_>,
+    tag: &str,
+) -> Result<[u8; 32], UpgradeError> {
+    let digest = sha256(asset);
+    verify_zcashme(&digest, Some(name), release, tag)?;
+    Ok(digest)
+}
+
 pub fn verify_zcashme_digest(
     sha256: &[u8; 32],
+    release: &ZcashmeRelease<'_>,
+    tag: &str,
+) -> Result<(), UpgradeError> {
+    verify_zcashme(sha256, None, release, tag)
+}
+
+fn verify_zcashme(
+    sha256: &[u8; 32],
+    name: Option<&str>,
     release: &ZcashmeRelease<'_>,
     tag: &str,
 ) -> Result<(), UpgradeError> {
@@ -115,7 +135,7 @@ pub fn verify_zcashme_digest(
     let bundles = bundles(release.bundle)?;
     let mut last_error = None;
     for bundle in &bundles {
-        match authorize_bundle(verifier, sha256, bundle, release, tag) {
+        match authorize_bundle(verifier, sha256, name, bundle, release, tag) {
             Ok(()) => return Ok(()),
             Err(err) => last_error = Some(err),
         }
@@ -282,6 +302,7 @@ fn workflow_identity(repository: &str, workflow: &str, tag: &str) -> String {
 fn authorize_bundle(
     verifier: &Verifier,
     sha256: &[u8; 32],
+    name: Option<&str>,
     bundle: &Bundle,
     release: &ZcashmeRelease<'_>,
     tag: &str,
@@ -290,8 +311,29 @@ fn authorize_bundle(
         .verify(Sha256Hash::new(*sha256), bundle, &policy())
         .map_err(attest)?;
     require_checked(&result)?;
-    require_slsa(bundle)?;
+    let statement = require_slsa(bundle)?;
+    if let Some(name) = name {
+        require_subject(&statement, sha256, name)?;
+    }
     require_zcashme(&result, release.repository, release.workflow, tag)
+}
+
+fn require_subject(
+    statement: &Statement,
+    sha256: &[u8; 32],
+    name: &str,
+) -> Result<(), UpgradeError> {
+    let digest = Sha256Hash::new(*sha256);
+    if statement
+        .subject
+        .iter()
+        .any(|subject| subject.name == name && subject.digest.sha256 == Some(digest))
+    {
+        return Ok(());
+    }
+    Err(UpgradeError::Attestation(format!(
+        "no attested subject named {name} has this digest"
+    )))
 }
 
 fn require_checked(result: &VerificationResult) -> Result<(), UpgradeError> {
@@ -308,7 +350,7 @@ fn require_checked(result: &VerificationResult) -> Result<(), UpgradeError> {
     ))
 }
 
-fn require_slsa(bundle: &Bundle) -> Result<(), UpgradeError> {
+fn require_slsa(bundle: &Bundle) -> Result<Statement, UpgradeError> {
     let SignatureContent::DsseEnvelope(envelope) = &bundle.content else {
         return Err(UpgradeError::Attestation(
             "bundle is not a SLSA provenance statement".into(),
@@ -317,7 +359,7 @@ fn require_slsa(bundle: &Bundle) -> Result<(), UpgradeError> {
     let statement: Statement =
         serde_json::from_slice(envelope.payload.as_bytes()).map_err(attest)?;
     if statement.type_ == IN_TOTO_STATEMENT_V1 && statement.predicate_type == SLSA_PROVENANCE_V1 {
-        return Ok(());
+        return Ok(statement);
     }
     Err(UpgradeError::Attestation(format!(
         "expected SLSA provenance {SLSA_PROVENANCE_V1}, found {}",

@@ -4,7 +4,8 @@ use std::time::Duration;
 use crate::error::MigrateError;
 
 pub const USAGE: &str = "\
-zns-migrate — move a sealed ZNS seed to the next measured guest
+zns-migrate — move a sealed ZNS seed to the next measured guest, or sign a
+release's ID block with the seed's ID key
 
 USAGE:
     zns-migrate source --upgrade-document <BYTES> \\
@@ -13,6 +14,14 @@ USAGE:
     zns-migrate target --upgrade-document <BYTES> \\
                        --attestation-bundle <BUNDLE> --transport-dir <DIR> \\
                        --output-capsule <PATH> --timeout-secs <N>
+    zns-migrate sign --input-capsule <PATH> --measurement <FILE> \\
+                     --attestation-bundle <BUNDLE> --tag <vX.Y.Z> --out-dir <DIR>
+
+Sign reads one release's zns-<network>-snp-measurement.txt, requires the
+zns-deployment release workflow to have attested it under that name for that
+tag, unseals the capsule with the key of its own launch, and writes
+id-block.bin and id-auth.bin, the ID block for that measurement and guest
+policy 0x30000 signed with the seed's ID key. It will not overwrite them.
 
 Source and target may start in either order. Target waits until source marks
 the transport directory, then publishes an attested offer before source
@@ -70,10 +79,20 @@ pub struct Args {
     pub timeout: Duration,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignArgs {
+    pub input_capsule: PathBuf,
+    pub measurement: PathBuf,
+    pub attestation_bundle: PathBuf,
+    pub tag: String,
+    pub out_dir: PathBuf,
+}
+
 #[derive(Debug)]
 pub enum Command {
     Help,
     Run(Args),
+    Sign(SignArgs),
 }
 
 pub fn parse<I, S>(args: I) -> Result<Command, MigrateError>
@@ -84,13 +103,14 @@ where
     let mut args = args.into_iter().map(|arg| arg.as_ref().to_string());
     let _program = args.next();
     let role = match args.next().as_deref() {
-        None => return Err(MigrateError::usage("missing role: source or target")),
+        None => return Err(MigrateError::usage("missing role: source, target or sign")),
         Some("-h" | "--help") => return Ok(Command::Help),
         Some("source") => Role::Source,
         Some("target") => Role::Target,
+        Some("sign") => return parse_sign(args),
         Some(other) => {
             return Err(MigrateError::usage(format!(
-                "unknown role {other}; expected source or target"
+                "unknown role {other}; expected source, target or sign"
             )));
         }
     };
@@ -183,6 +203,40 @@ where
         input_capsule: input_capsule.map(PathBuf::from),
         output_capsule: output_capsule.map(PathBuf::from),
         timeout,
+    }))
+}
+
+fn parse_sign(mut args: impl Iterator<Item = String>) -> Result<Command, MigrateError> {
+    let mut input_capsule = None;
+    let mut measurement = None;
+    let mut attestation_bundle = None;
+    let mut tag = None;
+    let mut out_dir = None;
+    while let Some(arg) = args.next() {
+        let slot = match arg.as_str() {
+            "-h" | "--help" => return Ok(Command::Help),
+            "--input-capsule" => &mut input_capsule,
+            "--measurement" => &mut measurement,
+            "--attestation-bundle" => &mut attestation_bundle,
+            "--tag" => &mut tag,
+            "--out-dir" => &mut out_dir,
+            other => {
+                return Err(MigrateError::usage(format!(
+                    "unknown argument {other} for sign"
+                )));
+            }
+        };
+        set_once(slot, &arg, value(&arg, &mut args)?)?;
+    }
+    let required = |slot: Option<String>, flag: &str| {
+        slot.ok_or_else(|| MigrateError::usage(format!("{flag} is required")))
+    };
+    Ok(Command::Sign(SignArgs {
+        input_capsule: PathBuf::from(required(input_capsule, "--input-capsule")?),
+        measurement: PathBuf::from(required(measurement, "--measurement")?),
+        attestation_bundle: PathBuf::from(required(attestation_bundle, "--attestation-bundle")?),
+        tag: required(tag, "--tag")?,
+        out_dir: PathBuf::from(required(out_dir, "--out-dir")?),
     }))
 }
 
