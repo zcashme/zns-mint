@@ -12,10 +12,7 @@ use incrementalmerkletree::{Marking, Retention};
 use orchard::note::Nullifier as OrchardNullifier;
 use orchard::tree::MerkleHashOrchard;
 use orchard::NOTE_COMMITMENT_TREE_DEPTH as ORCHARD_NOTE_COMMITMENT_TREE_DEPTH;
-use sapling::{
-    Node, Nullifier as SaplingNullifier,
-    NOTE_COMMITMENT_TREE_DEPTH as SAPLING_NOTE_COMMITMENT_TREE_DEPTH,
-};
+use sapling::{Node, NOTE_COMMITMENT_TREE_DEPTH as SAPLING_NOTE_COMMITMENT_TREE_DEPTH};
 use shardtree::error::ShardTreeError;
 use shardtree::store::memory::MemoryShardStore;
 use shardtree::ShardTree;
@@ -27,7 +24,7 @@ use zcash_client_backend::data_api::{
     ORCHARD_SHARD_HEIGHT, SAPLING_SHARD_HEIGHT,
 };
 use zcash_client_backend::scanning::ScanningKeys;
-use zcash_client_backend::wallet::{NoteId, OutputRef, WalletIronwoodOutput, WalletSaplingOutput};
+use zcash_client_backend::wallet::{NoteId, OutputRef, WalletIronwoodOutput};
 use zcash_keys::keys::UnifiedFullViewingKey;
 use zcash_primitives::block::BlockHash;
 use zcash_primitives::transaction::{Transaction, TxId};
@@ -68,15 +65,12 @@ pub struct Wallet<P: Parameters> {
 
     trusted_transactions: BTreeSet<TxId>,
 
-    sapling_notes: BTreeMap<NoteId, WalletSaplingOutput<AccountId>>,
     ironwood_notes: BTreeMap<NoteId, WalletIronwoodOutput<AccountId>>,
 
     memos: BTreeMap<NoteId, Memo>,
 
-    sapling_note_spends: BTreeMap<NoteId, TxId>,
     ironwood_note_spends: BTreeMap<NoteId, TxId>,
 
-    sapling_nullifiers: BTreeMap<SaplingNullifier, NoteId>,
     ironwood_nullifiers: BTreeMap<OrchardNullifier, NoteId>,
 
     sent_outputs: BTreeMap<TxId, Vec<SentTransactionOutput<AccountId>>>,
@@ -122,12 +116,9 @@ impl<P: Parameters> Wallet<P> {
             transaction_statuses: BTreeMap::new(),
             transaction_indices: BTreeMap::new(),
             trusted_transactions: BTreeSet::new(),
-            sapling_notes: BTreeMap::new(),
             ironwood_notes: BTreeMap::new(),
             memos: BTreeMap::new(),
-            sapling_note_spends: BTreeMap::new(),
             ironwood_note_spends: BTreeMap::new(),
-            sapling_nullifiers: BTreeMap::new(),
             ironwood_nullifiers: BTreeMap::new(),
             sent_outputs: BTreeMap::new(),
             locks: BTreeMap::new(),

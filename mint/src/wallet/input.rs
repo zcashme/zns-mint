@@ -4,7 +4,6 @@ use std::num::NonZeroU32;
 
 use orchard::note::Note as OrchardNote;
 use orchard::ValuePool;
-use sapling::Note as SaplingNote;
 use shardtree::store::ShardStore;
 use transparent::address::TransparentAddress;
 use transparent::bundle::OutPoint;
@@ -29,16 +28,6 @@ use super::read::WalletError;
 use super::Wallet;
 
 impl<P: Parameters> Wallet<P> {
-    pub(super) fn sapling_note_is_spent(
-        &self,
-        note_id: &NoteId,
-        target_height: TargetHeight,
-    ) -> bool {
-        self.sapling_note_spends
-            .get(note_id)
-            .is_some_and(|txid| self.spend_confirms_or_blocks(txid, target_height))
-    }
-
     pub(super) fn ironwood_note_is_spent(
         &self,
         note_id: &NoteId,
@@ -154,23 +143,6 @@ impl<P: Parameters> Wallet<P> {
         }
     }
 
-    pub(crate) fn sapling_received_note(
-        &self,
-        note_id: NoteId,
-    ) -> Option<ReceivedNote<NoteId, SaplingNote>> {
-        let output = self.sapling_notes.get(&note_id)?;
-        Some(ReceivedNote::from_parts(
-            note_id,
-            *note_id.txid(),
-            note_id.output_index(),
-            output.note().clone(),
-            output.recipient_key_scope()?,
-            output.note_commitment_tree_position(),
-            self.mined_height(note_id.txid()),
-            None,
-        ))
-    }
-
     pub(crate) fn ironwood_received_note(
         &self,
         note_id: NoteId,
@@ -186,50 +158,6 @@ impl<P: Parameters> Wallet<P> {
             self.mined_height(note_id.txid()),
             None,
         ))
-    }
-
-    fn eligible_sapling(
-        &self,
-        account: AccountId,
-        target_height: TargetHeight,
-        confirmations_policy: Option<ConfirmationsPolicy>,
-        exclude: &[NoteId],
-        lock_filter: LockFilter<'_>,
-    ) -> Vec<ReceivedNote<NoteId, SaplingNote>> {
-        let mut notes: Vec<_> = self
-            .sapling_notes
-            .iter()
-            .filter(|(note_id, output)| {
-                *output.account_id() == account
-                    && !exclude.contains(note_id)
-                    && output.recipient_key_scope().is_some()
-                    && !self.sapling_note_is_spent(note_id, target_height)
-                    && self.lock_admits(&OutputRef::from(**note_id), target_height, lock_filter)
-                    && confirmations_policy.is_none_or(|policy| {
-                        self.confirmations_satisfied(
-                            note_id.txid(),
-                            output.is_change()
-                                || output.recipient_key_scope() == Some(Scope::Internal),
-                            target_height,
-                            policy,
-                        )
-                    })
-            })
-            .filter_map(|(note_id, _)| self.sapling_received_note(*note_id))
-            .collect();
-        notes.sort_by(|a, b| {
-            self.lock_tier_order(
-                a.internal_note_id(),
-                b.internal_note_id(),
-                target_height,
-                lock_filter,
-            )
-            .then(
-                a.note_commitment_tree_position()
-                    .cmp(&b.note_commitment_tree_position()),
-            )
-        });
-        notes
     }
 
     fn eligible_ironwood(
@@ -287,30 +215,6 @@ impl<P: Parameters> Wallet<P> {
     ) -> bool {
         for pool in sources {
             match pool {
-                ShieldedPool::Sapling => {
-                    let eligible: BTreeSet<_> = self
-                        .eligible_sapling(
-                            account,
-                            target_height,
-                            Some(confirmations_policy),
-                            exclude,
-                            lock_filter,
-                        )
-                        .into_iter()
-                        .map(|note| *note.internal_note_id())
-                        .collect();
-                    let leftover = self.sapling_notes.iter().any(|(note_id, output)| {
-                        *output.account_id() == account
-                            && !exclude.contains(note_id)
-                            && output.recipient_key_scope().is_some()
-                            && output.note().value().inner() > u64::from(MARGINAL_FEE)
-                            && !self.sapling_note_is_spent(note_id, target_height)
-                            && !eligible.contains(note_id)
-                    });
-                    if leftover {
-                        return false;
-                    }
-                }
                 ShieldedPool::Ironwood => {
                     let eligible: BTreeSet<_> = self
                         .eligible_ironwood(
@@ -335,7 +239,7 @@ impl<P: Parameters> Wallet<P> {
                         return false;
                     }
                 }
-                ShieldedPool::Orchard => {}
+                ShieldedPool::Sapling | ShieldedPool::Orchard => {}
             }
         }
         true
@@ -400,14 +304,6 @@ impl<P: Parameters> Wallet<P> {
         account_balance: Zatoshis,
     ) -> Option<PoolMeta> {
         let values: Vec<Zatoshis> = match pool {
-            ShieldedPool::Sapling => self
-                .eligible_sapling(account, target_height, None, exclude, lock_filter)
-                .into_iter()
-                .map(|note| {
-                    note.note_value()
-                        .expect("Sapling note values are within valid ZEC bounds by consensus")
-                })
-                .collect(),
             ShieldedPool::Ironwood => self
                 .eligible_ironwood(account, target_height, None, exclude, lock_filter)
                 .into_iter()
@@ -416,7 +312,7 @@ impl<P: Parameters> Wallet<P> {
                         .expect("Ironwood note values are within valid ZEC bounds by consensus")
                 })
                 .collect(),
-            ShieldedPool::Orchard => return None,
+            ShieldedPool::Sapling | ShieldedPool::Orchard => return None,
         };
 
         let mut count = 0usize;
@@ -438,13 +334,6 @@ impl<P: Parameters> Wallet<P> {
         exclude: &[NoteId],
         lock_filter: LockFilter<'_>,
     ) -> Zatoshis {
-        let sapling = self
-            .eligible_sapling(account, target_height, None, exclude, lock_filter)
-            .into_iter()
-            .map(|note| {
-                note.note_value()
-                    .expect("Sapling note values are within valid ZEC bounds by consensus")
-            });
         let ironwood = self
             .eligible_ironwood(account, target_height, None, exclude, lock_filter)
             .into_iter()
@@ -452,7 +341,7 @@ impl<P: Parameters> Wallet<P> {
                 note.note_value()
                     .expect("Ironwood note values are within valid ZEC bounds by consensus")
             });
-        sapling.chain(ironwood).fold(Zatoshis::ZERO, |acc, value| {
+        ironwood.fold(Zatoshis::ZERO, |acc, value| {
             (acc + value).expect("balance cannot overflow MAX_MONEY")
         })
     }
@@ -476,17 +365,6 @@ impl<P: Parameters> InputSource for Wallet<P> {
         };
         let note_id = NoteId::new(*txid, protocol, index);
         match protocol {
-            ShieldedPool::Sapling => {
-                if self.sapling_note_is_spent(&note_id, target_height)
-                    || !self.lock_admits(&OutputRef::from(note_id), target_height, lock_filter)
-                    || self.mined_height(txid).is_none()
-                {
-                    return Ok(None);
-                }
-                Ok(self
-                    .sapling_received_note(note_id)
-                    .map(|note| note.map_note(Note::Sapling)))
-            }
             ShieldedPool::Ironwood => {
                 if self.ironwood_note_is_spent(&note_id, target_height)
                     || !self.lock_admits(&OutputRef::from(note_id), target_height, lock_filter)
@@ -501,7 +379,7 @@ impl<P: Parameters> InputSource for Wallet<P> {
                     })
                 }))
             }
-            ShieldedPool::Orchard => Ok(None),
+            ShieldedPool::Sapling | ShieldedPool::Orchard => Ok(None),
         }
     }
 
@@ -545,39 +423,11 @@ impl<P: Parameters> InputSource for Wallet<P> {
             return Err(WalletError::UnspendableFunds);
         }
 
-        let mut sapling = Vec::new();
         let mut ironwood = Vec::new();
         let mut accumulated = Zatoshis::ZERO;
 
         for pool in sources {
             match pool {
-                ShieldedPool::Sapling => {
-                    for note in self.eligible_sapling(
-                        account,
-                        target_height,
-                        Some(confirmations_policy),
-                        exclude,
-                        lock_filter,
-                    ) {
-                        let take = match target_value {
-                            TargetValue::AtLeast(target) => accumulated < target,
-                            TargetValue::AllFunds(_) => true,
-                        };
-                        let value = note
-                            .note_value()
-                            .expect("Sapling note values are within valid ZEC bounds by consensus");
-                        if value <= MARGINAL_FEE {
-                            continue;
-                        }
-                        accumulated = (accumulated + value).expect(
-                            "selection cannot overflow MAX_MONEY; mirrors upstream Balance::total",
-                        );
-                        if !take {
-                            break;
-                        }
-                        sapling.push(note);
-                    }
-                }
                 ShieldedPool::Ironwood => {
                     for note in self.eligible_ironwood(
                         account,
@@ -605,11 +455,11 @@ impl<P: Parameters> InputSource for Wallet<P> {
                         ironwood.push(note);
                     }
                 }
-                ShieldedPool::Orchard => {}
+                ShieldedPool::Sapling | ShieldedPool::Orchard => {}
             }
         }
 
-        Ok(ReceivedNotes::new(sapling, Vec::new(), ironwood))
+        Ok(ReceivedNotes::new(Vec::new(), Vec::new(), ironwood))
     }
 
     fn select_unspent_notes(
@@ -624,17 +474,9 @@ impl<P: Parameters> InputSource for Wallet<P> {
             return Err(WalletError::AccountUnknown(account));
         }
 
-        let mut sapling = Vec::new();
         let mut ironwood = Vec::new();
         for pool in sources {
             match pool {
-                ShieldedPool::Sapling => sapling.extend(self.eligible_sapling(
-                    account,
-                    target_height,
-                    None,
-                    exclude,
-                    lock_filter,
-                )),
                 ShieldedPool::Ironwood => ironwood.extend(self.eligible_ironwood(
                     account,
                     target_height,
@@ -642,10 +484,10 @@ impl<P: Parameters> InputSource for Wallet<P> {
                     exclude,
                     lock_filter,
                 )),
-                ShieldedPool::Orchard => {}
+                ShieldedPool::Sapling | ShieldedPool::Orchard => {}
             }
         }
-        Ok(ReceivedNotes::new(sapling, Vec::new(), ironwood))
+        Ok(ReceivedNotes::new(Vec::new(), Vec::new(), ironwood))
     }
 
     fn get_change_receivers(
@@ -676,15 +518,6 @@ impl<P: Parameters> InputSource for Wallet<P> {
         let account_balance =
             self.shielded_unspent_total(account, target_height, exclude, lock_filter);
 
-        let sapling_meta = self.pool_meta(
-            account,
-            ShieldedPool::Sapling,
-            selector,
-            target_height,
-            exclude,
-            lock_filter,
-            account_balance,
-        );
         let ironwood_meta = self.pool_meta(
             account,
             ShieldedPool::Ironwood,
@@ -695,7 +528,7 @@ impl<P: Parameters> InputSource for Wallet<P> {
             account_balance,
         );
         Ok(AccountMeta::new(
-            sapling_meta,
+            None,
             None,
             ironwood_meta,
             self.get_change_receivers(account)?,

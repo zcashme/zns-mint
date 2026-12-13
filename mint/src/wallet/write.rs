@@ -37,20 +37,15 @@ use super::{TreeError, Wallet};
 impl<P: Parameters> Wallet<P> {
     fn output_account(&self, output: &OutputRef) -> Option<AccountId> {
         match output.pool() {
-            PoolType::Shielded(ShieldedPool::Sapling) => {
-                let index = u16::try_from(output.output_index()).ok()?;
-                self.sapling_notes
-                    .get(&NoteId::new(*output.txid(), ShieldedPool::Sapling, index))
-                    .map(|note| *note.account_id())
-            }
             PoolType::Shielded(ShieldedPool::Ironwood) => {
                 let index = u16::try_from(output.output_index()).ok()?;
                 self.ironwood_notes
                     .get(&NoteId::new(*output.txid(), ShieldedPool::Ironwood, index))
                     .map(|note| *note.account_id())
             }
-            PoolType::TRANSPARENT => None,
-            PoolType::Shielded(ShieldedPool::Orchard) => None,
+            PoolType::TRANSPARENT
+            | PoolType::Shielded(ShieldedPool::Sapling)
+            | PoolType::Shielded(ShieldedPool::Orchard) => None,
         }
     }
 
@@ -138,12 +133,8 @@ impl<P: Parameters> Wallet<P> {
             })
             .collect();
 
-        self.sapling_notes
-            .retain(|note_id, _| !orphaned.contains(note_id.txid()));
         self.ironwood_notes
             .retain(|note_id, _| !orphaned.contains(note_id.txid()));
-        self.sapling_nullifiers
-            .retain(|_, note_id| !orphaned.contains(note_id.txid()));
         self.ironwood_nullifiers
             .retain(|_, note_id| !orphaned.contains(note_id.txid()));
         self.memos
@@ -158,9 +149,6 @@ impl<P: Parameters> Wallet<P> {
             .filter(|txid| !self.transactions.contains_key(*txid))
             .copied()
             .collect();
-        self.sapling_note_spends.retain(|note_id, spend_txid| {
-            self.sapling_notes.contains_key(note_id) && !scanned_only_spends.contains(spend_txid)
-        });
         self.ironwood_note_spends.retain(|note_id, spend_txid| {
             self.ironwood_notes.contains_key(note_id) && !scanned_only_spends.contains(spend_txid)
         });
@@ -450,18 +438,6 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
             }
         }
 
-        for output in received_tx.sapling_outputs() {
-            if let Ok(memo) = Memo::from_bytes(output.memo().as_slice()) {
-                self.memos.insert(
-                    NoteId::new(
-                        txid,
-                        ShieldedPool::Sapling,
-                        u16::try_from(output.index()).expect("Sapling output index fits in u16"),
-                    ),
-                    memo,
-                );
-            }
-        }
         for output in received_tx.ironwood_outputs() {
             if let Ok(memo) = Memo::from_bytes(output.memo().as_slice()) {
                 self.memos.insert(
@@ -530,14 +506,6 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
                 }
             }
 
-            if let Some(bundle) = tx.sapling_bundle() {
-                for spend in bundle.shielded_spends() {
-                    if let Some(note_id) = self.sapling_nullifiers.get(spend.nullifier()) {
-                        self.sapling_note_spends.insert(*note_id, txid);
-                        self.locks.remove(&OutputRef::from(*note_id));
-                    }
-                }
-            }
             if let Some(bundle) = tx.ironwood_bundle() {
                 for action in bundle.actions() {
                     if let Some(note_id) = self.ironwood_nullifiers.get(action.nullifier()) {
@@ -798,17 +766,6 @@ impl<P: Parameters> Wallet<P> {
                     .insert(txid, TransactionStatus::Mined(height));
                 self.transaction_indices.insert(txid, wtx.block_index());
 
-                for output in wtx.sapling_outputs() {
-                    let note_id = NoteId::new(
-                        txid,
-                        ShieldedPool::Sapling,
-                        u16::try_from(output.index()).expect("Sapling output index fits in u16"),
-                    );
-                    self.sapling_notes.insert(note_id, output.clone());
-                    if let Some(nf) = output.nf() {
-                        self.sapling_nullifiers.insert(*nf, note_id);
-                    }
-                }
                 for output in wtx.ironwood_outputs() {
                     let note_id = NoteId::new(
                         txid,
@@ -824,11 +781,6 @@ impl<P: Parameters> Wallet<P> {
 
             for wtx in block.transactions() {
                 let txid = wtx.txid();
-                for spend in wtx.sapling_spends() {
-                    if let Some(note_id) = self.sapling_nullifiers.get(spend.nf()) {
-                        self.sapling_note_spends.insert(*note_id, txid);
-                    }
-                }
                 for spend in wtx.ironwood_spends() {
                     if let Some(note_id) = self.ironwood_nullifiers.get(spend.nf()) {
                         self.ironwood_note_spends.insert(*note_id, txid);

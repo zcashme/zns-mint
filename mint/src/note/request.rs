@@ -220,11 +220,6 @@ fn treasury_payments(
     decrypted: &DecryptedTransaction<Transaction, AccountId>,
 ) -> Vec<(Zatoshis, MemoBytes)> {
     let mut payments = Vec::new();
-    for output in decrypted.sapling_outputs() {
-        if output.transfer_type() == TransferType::Incoming {
-            payments.push((output.note_value(), output.memo().clone()));
-        }
-    }
     for output in decrypted.ironwood_outputs() {
         if output.transfer_type() == TransferType::Incoming {
             let (note, _pool) = output.note();

@@ -3,7 +3,7 @@ use std::convert::Infallible;
 use std::num::NonZeroU32;
 
 use orchard::note::{Note as OrchardNote, Nullifier as OrchardNullifier};
-use sapling::{Note as SaplingNote, Nullifier as SaplingNullifier};
+use sapling::Nullifier as SaplingNullifier;
 use secrecy::SecretVec;
 use shardtree::error::ShardTreeError;
 use shardtree::store::ShardStore;
@@ -327,23 +327,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
             .map(|id| (*id, AccountBalance::ZERO))
             .collect::<HashMap<AccountId, AccountBalance>>();
 
-        for (note_id, output) in &self.sapling_notes {
-            if self.sapling_note_is_spent(note_id, target_height) {
-                continue;
-            }
-            let value = Zatoshis::try_from(output.note().value().inner())
-                .expect("Sapling note values are within valid ZEC bounds by consensus");
-            self.add_note_to_balance(
-                &mut account_balances,
-                *output.account_id(),
-                note_id,
-                output.is_change() || output.recipient_key_scope() == Some(Scope::Internal),
-                value,
-                ShieldedPool::Sapling,
-                target_height,
-                confirmations_policy,
-            )?;
-        }
         for (note_id, output) in &self.ironwood_notes {
             if self.ironwood_note_is_spent(note_id, target_height) {
                 continue;
@@ -462,26 +445,9 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
 
     fn get_sapling_nullifiers(
         &self,
-        query: NullifierQuery,
+        _query: NullifierQuery,
     ) -> Result<Vec<(Self::AccountId, SaplingNullifier)>, Self::Error> {
-        Ok(self
-            .sapling_nullifiers
-            .iter()
-            .filter_map(|(nf, note_id)| {
-                let note = self.sapling_notes.get(note_id)?;
-                match query {
-                    NullifierQuery::All => Some((*note.account_id(), *nf)),
-                    NullifierQuery::Unspent => {
-                        let confirmed = self
-                            .sapling_note_spends
-                            .get(note_id)
-                            .and_then(|txid| self.transaction_statuses.get(txid))
-                            .is_some_and(|s| matches!(s, TransactionStatus::Mined(_)));
-                        (!confirmed).then_some((*note.account_id(), *nf))
-                    }
-                }
-            })
-            .collect())
+        Ok(Vec::new())
     }
 
     fn get_orchard_nullifiers(
@@ -596,19 +562,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
             }
         };
         let mut outputs = Vec::new();
-        for (note_id, output) in &self.sapling_notes {
-            if note_id.txid() != &txid {
-                continue;
-            }
-            let value = Zatoshis::try_from(output.note().value().inner())
-                .expect("Sapling note values are within valid ZEC bounds by consensus");
-            outputs.push(ReceivedTransactionOutput::from_parts(
-                PoolType::Shielded(ShieldedPool::Sapling),
-                usize::from(note_id.output_index()),
-                value,
-                remaining(output.is_change(), output.recipient_key_scope()),
-            ));
-        }
         for (note_id, output) in &self.ironwood_notes {
             if note_id.txid() != &txid {
                 continue;
@@ -627,26 +580,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
 }
 
 impl<P: consensus::Parameters> Wallet<P> {
-    pub fn unspent_sapling_notes(
-        &self,
-        account: AccountId,
-        tip: TargetHeight,
-    ) -> Vec<ReceivedNote<NoteId, SaplingNote>> {
-        self.sapling_notes
-            .iter()
-            .filter(move |(_, output)| *output.account_id() == account)
-            .filter(|(note_id, _)| {
-                !self.sapling_note_is_spent(note_id, tip)
-                    && self.lock_admits(
-                        &OutputRef::from(**note_id),
-                        tip,
-                        LockFilter::Policy(&LockedInputPolicy::default()),
-                    )
-            })
-            .filter_map(|(note_id, _)| self.sapling_received_note(*note_id))
-            .collect()
-    }
-
     pub fn unspent_ironwood_notes(
         &self,
         account: AccountId,
