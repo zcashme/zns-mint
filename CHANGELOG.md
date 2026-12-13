@@ -1,5 +1,21 @@
 # Changelog
 
+## A request needs a controller with an Orchard receiver (#752)
+
+2026-12-13
+
+A request or an OTP response is read only if its controller address has
+an Orchard receiver. A Sapling receiver beside it is still accepted, and
+the name shows it. A Sapling-only controller is refused, so the mint
+never pays a controller in Sapling: an OTP relay spends Ironwood only and
+pays the controller's Orchard receiver. From NU8, ZIP 219 lets the mint
+fund a Sapling payment only from Sapling notes it already holds.
+
+- A refused request is an unrecognized payment, and the payment is kept:
+  its only address is the Sapling-only controller.
+- A Name Note is read as before. A name whose recorded controller is
+  Sapling-only gets no OTP relay; no live name has one.
+
 ## treasury: the published address has no Sapling receiver (#750)
 
 2026-12-13
