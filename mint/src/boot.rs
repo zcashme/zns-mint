@@ -287,6 +287,7 @@ impl Boot {
         );
         fs::write(IDENTITY_DOC_FILE, &doc).expect("FATAL: failed to write identity doc to disk");
         tracing::info!(
+            mode = mode.label(),
             doc_hash = %Params::new().hash_length(32).hash(&doc).to_hex(),
             "boot: identity doc written to zns_mint_identity.json"
         );

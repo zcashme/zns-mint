@@ -1,5 +1,14 @@
 # Changelog
 
+## The identity document's log line says its mode (#757)
+
+2026-12-13
+
+Boot's "identity doc written" line carries a `mode` field, `hardware` or
+`dev`, so a log reader can tell a dev document from an attested one again;
+#715 had given both builds the same line. `Mode::label` names the mode for
+both the log and the document, whose bytes are unchanged.
+
 ## The seed is sealed only under its own ID key (#755)
 
 2026-12-13

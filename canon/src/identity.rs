@@ -11,19 +11,28 @@ pub enum Mode<'a> {
     Dev,
 }
 
+impl Mode<'_> {
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::Hardware { .. } => "hardware",
+            Mode::Dev => "dev",
+        }
+    }
+}
+
 pub fn document(
     network: NetworkType,
     treasury_ua: &str,
     registry_ufvk: &str,
     mode: Mode<'_>,
 ) -> Vec<u8> {
-    let (mode, report) = match mode {
-        Mode::Hardware { report } => ("hardware", Some(hex::encode(report))),
-        Mode::Dev => ("dev", None),
+    let report = match mode {
+        Mode::Hardware { report } => Some(hex::encode(report)),
+        Mode::Dev => None,
     };
     serde_json::to_vec_pretty(&serde_json::json!({
         "network": crate::network_label(network),
-        "mode": mode,
+        "mode": mode.label(),
         "treasury_ua": treasury_ua,
         "registry_ufvk": registry_ufvk,
         "report": report,
