@@ -23,12 +23,12 @@ use zcash_protocol::consensus::{BlockHeight, Parameters as _};
 use zns_canon::attestation;
 use zns_canon::capsule::{hash as capsule_hash, parse_capsule, read_capsule_file, unseal_seed};
 use zns_canon::identity::Mode;
-#[cfg(not(feature = "non-tee"))]
-use zns_canon::sealing::derive_sealing_key;
 #[cfg(feature = "non-tee")]
 use zns_canon::sealing::dev_sealing_key;
 #[cfg(not(feature = "non-tee"))]
 use zns_canon::sealing::get_attestation;
+#[cfg(not(feature = "non-tee"))]
+use zns_canon::sealing::{derive_sealing_key, SealedTo};
 use zns_canon::sealing::{SealingKey, TeeError};
 use zns_canon::{custody, identity};
 
@@ -53,7 +53,7 @@ fn sealing_key() -> Result<SealingKey, TeeError> {
     }
     #[cfg(not(feature = "non-tee"))]
     {
-        derive_sealing_key()
+        derive_sealing_key(SealedTo::Measurement)
     }
 }
 

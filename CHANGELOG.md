@@ -1,5 +1,22 @@
 # Changelog
 
+## canon: the sealing key can be bound to the launch's ID key (#743)
+
+2026-12-13
+
+`sealing::derive_sealing_key` takes a `SealedTo`. `SealedTo::Measurement` is
+the request every caller made before, byte for byte, and keygen, zns-migrate
+and the mint's boot pass it, so no capsule changes. `SealedTo::IdKey` mixes in
+the guest policy and the TCB version, not the measurement, so every image
+launched with an ID block signed by the same ID key derives the same key on the
+same chip. The firmware always mixes in that ID key. Before it derives, it reads
+the guest's own report and refuses a launch without an ID block, where every
+image would derive the same key, or with an author key. The TCB is
+`sealing_tcb()`, the level both hosts ran on 2026-12-13 (bootloader 9, TEE 0,
+SNP 28, microcode 21), encoded by the `sev` crate for the generation the report
+names, so a firmware update does not change the key. Nothing derives an
+`IdKey` key yet.
+
 ## canon: the seed's ID key signs SEV-SNP ID blocks (#741)
 
 2026-12-12
