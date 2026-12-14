@@ -30,6 +30,8 @@ pub async fn claim(stack: &mut Stack, name: &str) -> Result<VerifiedNameNote> {
             let (g_d, pk_d) = registry_commitment_keys()?;
             assert_eq!(txid.g_d, g_d);
             assert_eq!(txid.pk_d, pk_d);
+            let owner = stack.user.ua.clone();
+            check_confirmation(stack, &txid, &owner, &pay_txid).await?;
             return Ok(txid);
         }
         if Instant::now() >= deadline {
@@ -105,6 +107,7 @@ async fn transition(
             let (g_d, pk_d) = registry_commitment_keys()?;
             assert_eq!(txid.g_d, g_d);
             assert_eq!(txid.pk_d, pk_d);
+            check_confirmation(stack, &txid, &controller, &echo_txid).await?;
             return Ok(txid);
         }
         if Instant::now() >= deadline {
@@ -259,35 +262,71 @@ pub(crate) async fn read_otp(stack: &mut Stack, challenge_txid: &str, ua: &str) 
         .with_context(|| format!("no OTP memo for {ua} in challenge {challenge_txid}"))
 }
 
-fn otp_from_view(view: &serde_json::Value, ua: &str) -> Option<String> {
-    let outputs = view.get("outputs")?.as_array()?;
-    for output in outputs {
-        if output.get("address").and_then(|a| a.as_str()) != Some(ua) {
-            continue;
+async fn check_confirmation(
+    stack: &mut Stack,
+    note: &VerifiedNameNote,
+    ua: &str,
+    payment: &str,
+) -> Result<()> {
+    let quote = format!("TxID: {payment}");
+    let deadline = Instant::now() + SETTLE_TIMEOUT;
+    let mut synced_to = note.height;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        stack.user.zallet.wait_until_synced(synced_to, left).await?;
+        let view = stack
+            .user
+            .zallet
+            .call("z_viewtransaction", json!([note.txid]))
+            .await;
+        if let Ok(view) = &view {
+            if memos_to(view, ua).iter().any(|memo| memo.contains(&quote)) {
+                eprintln!("confirmation for {} quotes {payment}", note.name);
+                return Ok(());
+            }
         }
-        let Some(text) = output
-            .get("memoStr")
-            .and_then(|m| m.as_str())
-            .map(str::to_string)
-            .or_else(|| {
-                output
-                    .get("memo")
-                    .and_then(|m| m.as_str())
-                    .and_then(|hex_memo| hex::decode(hex_memo).ok())
-                    .and_then(|bytes| String::from_utf8(bytes).ok())
-            })
-        else {
-            continue;
-        };
+        if Instant::now() >= deadline {
+            bail!(
+                "Name Note {} carries no confirmation to {ua} quoting {payment}: {view:?}",
+                note.txid
+            );
+        }
+        stack.zebra.generate_blocks(1).await?;
+        synced_to += 1;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+fn memos_to(view: &serde_json::Value, ua: &str) -> Vec<String> {
+    view.get("outputs")
+        .and_then(|outputs| outputs.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|output| output.get("address").and_then(|a| a.as_str()) == Some(ua))
+        .filter_map(|output| {
+            output
+                .get("memoStr")
+                .and_then(|m| m.as_str())
+                .map(str::to_string)
+                .or_else(|| {
+                    output
+                        .get("memo")
+                        .and_then(|m| m.as_str())
+                        .and_then(|hex_memo| hex::decode(hex_memo).ok())
+                        .and_then(|bytes| String::from_utf8(bytes).ok())
+                })
+        })
+        .collect()
+}
+
+fn otp_from_view(view: &serde_json::Value, ua: &str) -> Option<String> {
+    memos_to(view, ua).into_iter().find_map(|text| {
         let parts: Vec<&str> = text.split(':').collect();
-        if parts.len() == 6
+        (parts.len() == 6
             && parts[0] == "ZNS"
             && parts[1] == "otp"
             && parts[2].len() == 6
-            && parts[2].bytes().all(|b| b.is_ascii_digit())
-        {
-            return Some(parts[2].to_string());
-        }
-    }
-    None
+            && parts[2].bytes().all(|b| b.is_ascii_digit()))
+        .then(|| parts[2].to_string())
+    })
 }
