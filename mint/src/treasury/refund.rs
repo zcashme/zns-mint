@@ -190,6 +190,7 @@ impl RefundQueue {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn auction_not_started(
         &mut self,
         txid: TxId,
@@ -197,9 +198,18 @@ impl RefundQueue {
         name: &Name,
         height: BlockHeight,
         paid: Zatoshis,
+        start: BlockHeight,
         starts: Timestamp,
     ) {
         let n = name.as_str();
+        let digits = u32::from(start).to_string();
+        let block = digits
+            .as_bytes()
+            .rchunks(3)
+            .rev()
+            .map(|group| std::str::from_utf8(group).expect("digits are ASCII"))
+            .collect::<Vec<_>>()
+            .join(",");
         self.refuse(
             txid,
             recipient,
@@ -208,7 +218,7 @@ impl RefundQueue {
             paid,
             "purchase",
             format!(
-                "Your purchase of {n}.zec didn't go through because the auction doesn't start until {}.",
+                "Your purchase of {n}.zec didn't go through because the auction starts at block {block}, around {}.",
                 utc(starts),
             ),
         );

@@ -460,6 +460,7 @@ async fn main() {
                                                 &name,
                                                 next_height,
                                                 paid,
+                                                start,
                                                 trigger_mtp
                                                     + time::Duration::try_from(wait).expect(
                                                         "a listed auction starts within 99 years",
