@@ -272,6 +272,28 @@ impl RefundQueue {
         );
     }
 
+    pub fn already_bought(
+        &mut self,
+        txid: TxId,
+        recipient: &UnifiedAddress,
+        name: &Name,
+        height: BlockHeight,
+        paid: Zatoshis,
+    ) {
+        let n = name.as_str();
+        self.refuse(
+            txid,
+            recipient,
+            name,
+            height,
+            paid,
+            "purchase",
+            format!(
+                "Your purchase of {n}.zec didn't go through because another buyer has already bought {n}.zec."
+            ),
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn refuse(
         &mut self,

@@ -534,6 +534,14 @@ async fn main() {
                                     until + lag,
                                 );
                             }
+                            Err(MarketRefusal::Sold) => {
+                                tracing::info!(
+                                    %txid,
+                                    name = %name.as_str(),
+                                    "buy returned: the name is already bought"
+                                );
+                                refunds.already_bought(txid, &bob, &name, next_height, paid);
+                            }
                             Err(MarketRefusal::AlreadyOpen) => tracing::info!(
                                 %txid,
                                 name = %name.as_str(),
