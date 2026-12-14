@@ -56,7 +56,7 @@ pub struct Listing {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuyTerms {
-    pub alice: UnifiedAddress,
+    pub seller: UnifiedAddress,
     pub pay_to: TransparentAddress,
     pub price: Zatoshis,
     pub dutch: bool,

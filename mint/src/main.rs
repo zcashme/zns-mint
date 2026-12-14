@@ -412,8 +412,8 @@ async fn main() {
                         challenges.paid_by(&request, txid);
                         challenges.open(request, txid, controller, trigger_mtp);
                     }
-                    MintInbound::Request(Request::Buy { name, ua: bob }) => {
-                        if keys.registry.receives(&bob) {
+                    MintInbound::Request(Request::Buy { name, ua: buyer }) => {
+                        if keys.registry.receives(&buyer) {
                             tracing::info!(
                                 %txid,
                                 name = %name.as_str(),
@@ -440,7 +440,7 @@ async fn main() {
                             );
                             continue;
                         }
-                        let opened = match market.allows_buy(&name, &bob) {
+                        let opened = match market.allows_buy(&name, &buyer) {
                             Err(refusal) => Err(refusal),
                             Ok(()) => {
                                 let terms =
@@ -459,7 +459,7 @@ async fn main() {
                                             );
                                             refunds.auction_not_started(
                                                 txid,
-                                                &bob,
+                                                &buyer,
                                                 &name,
                                                 next_height,
                                                 paid,
@@ -491,7 +491,7 @@ async fn main() {
                                     };
                                 market.open_buy(
                                     &name,
-                                    &bob,
+                                    &buyer,
                                     txid,
                                     terms,
                                     OtpCode::generate(),
@@ -515,7 +515,7 @@ async fn main() {
                                 );
                                 refunds.reserved_by_another_buyer(
                                     txid,
-                                    &bob,
+                                    &buyer,
                                     &name,
                                     next_height,
                                     paid,
@@ -530,7 +530,7 @@ async fn main() {
                                 );
                                 refunds.reserved_by_you(
                                     txid,
-                                    &bob,
+                                    &buyer,
                                     &name,
                                     next_height,
                                     paid,
@@ -543,7 +543,7 @@ async fn main() {
                                     name = %name.as_str(),
                                     "buy returned: the name is already bought"
                                 );
-                                refunds.already_bought(txid, &bob, &name, next_height, paid);
+                                refunds.already_bought(txid, &buyer, &name, next_height, paid);
                             }
                             Err(MarketRefusal::AlreadyOpen) => tracing::info!(
                                 %txid,
