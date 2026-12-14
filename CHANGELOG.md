@@ -1,6 +1,6 @@
 # Changelog
 
-## A claim, buy or answer naming a Registry address is refused and its payment kept (#771)
+## A claim, buy or answer naming a Registry address is refused and its payment kept (#771, #773)
 
 2026-12-14
 
