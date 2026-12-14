@@ -1,5 +1,12 @@
 # Changelog
 
+## A Dutch auction can't start more than 99 years ahead (#780)
+
+2026-12-14
+
+A Dutch listing whose start block is more than 99 years away, the same
+horizon as an expiry, is refused and its fee kept.
+
 ## A refused claim's refund says why (#777)
 
 2026-12-14
