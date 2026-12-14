@@ -4,7 +4,7 @@ use tracing_subscriber::EnvFilter;
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
 use zcash_keys::address::UnifiedAddress;
-use zcash_protocol::consensus::{pow_target_spacing, BranchId};
+use zcash_protocol::consensus::{target_time_between, BranchId};
 use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::note::assemble::{self, Confirmation};
@@ -449,19 +449,21 @@ async fn main() {
                                                 name = %name.as_str(),
                                                 "buy returned: the auction has not started"
                                             );
-                                            let spacing = time::Duration::try_from(
-                                                pow_target_spacing(&NETWORK, next_height),
-                                            )
-                                            .expect("a block spacing is a few seconds");
-                                            let blocks = u32::from(start) - u32::from(next_height)
-                                                + MTP_LAG_BLOCKS;
+                                            let wait = target_time_between(
+                                                &NETWORK,
+                                                next_height.saturating_sub(MTP_LAG_BLOCKS),
+                                                start,
+                                            );
                                             refunds.auction_not_started(
                                                 txid,
                                                 &bob,
                                                 &name,
                                                 next_height,
                                                 paid,
-                                                trigger_mtp + spacing * blocks,
+                                                trigger_mtp
+                                                    + time::Duration::try_from(wait).expect(
+                                                        "a listed auction starts within 99 years",
+                                                    ),
                                             );
                                             continue;
                                         }
