@@ -368,6 +368,9 @@ async fn main() {
                                 Err(ListRefusal::Ended) => {
                                     Some("list fee kept: the auction has ended")
                                 }
+                                Err(ListRefusal::TooFarAhead) => {
+                                    Some("list fee kept: the auction starts too far ahead")
+                                }
                                 Ok(()) if listing.ua != *record.ua() => {
                                     Some("list fee kept: lister is not the owner")
                                 }
