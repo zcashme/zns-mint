@@ -191,18 +191,3 @@ pub(crate) fn encode_zec(price: Zatoshis) -> String {
     let digits = format!("{frac:08}");
     format!("{whole}.{}", digits.trim_end_matches('0'))
 }
-
-#[cfg(test)]
-mod probe {
-    use super::*;
-    #[test]
-    fn probe_horizon() {
-        let height = BlockHeight::from_u32(3_600_000);
-        let zec = |z| Zatoshis::from_u64(z).unwrap();
-        let ask = |start: u32| Ask::Dutch(AuctionTerms { start_price: zec(2), min_price: zec(1), start: start.into(), end: (start + 10).into() });
-        let max = 99 * 31_557_600 / 25;
-        for (label, start) in [("+100 blocks", 3_600_100), ("exactly 99y", 3_600_000 + max), ("99y + 1 block", 3_600_000 + max + 1), ("4 billion", 4_000_000_000)] {
-            println!("{label:>14}: {:?}", listable(&ask(start), height));
-        }
-    }
-}
