@@ -248,6 +248,30 @@ impl RefundQueue {
         );
     }
 
+    pub fn reserved_by_you(
+        &mut self,
+        txid: TxId,
+        recipient: &UnifiedAddress,
+        name: &Name,
+        height: BlockHeight,
+        paid: Zatoshis,
+        until: Timestamp,
+    ) {
+        let n = name.as_str();
+        self.refuse(
+            txid,
+            recipient,
+            name,
+            height,
+            paid,
+            "purchase",
+            format!(
+                "Your purchase of {n}.zec didn't go through because you already reserved the name until {}.",
+                utc(until),
+            ),
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn refuse(
         &mut self,

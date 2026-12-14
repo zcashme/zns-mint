@@ -437,7 +437,7 @@ async fn main() {
                             );
                             continue;
                         }
-                        let opened = match market.allows_buy(&name) {
+                        let opened = match market.allows_buy(&name, &bob) {
                             Err(refusal) => Err(refusal),
                             Ok(()) => {
                                 let terms =
@@ -496,6 +496,12 @@ async fn main() {
                                 )
                             }
                         };
+                        let lag = time::Duration::try_from(target_time_between(
+                            &NETWORK,
+                            next_height.saturating_sub(MTP_LAG_BLOCKS),
+                            next_height,
+                        ))
+                        .expect("the MTP lag is a few minutes");
                         match opened {
                             Ok(_) => challenges.remove(&name),
                             Err(MarketRefusal::Held { until }) => {
@@ -504,20 +510,28 @@ async fn main() {
                                     name = %name.as_str(),
                                     "buy returned: the name is held"
                                 );
-                                let lag = target_time_between(
-                                    &NETWORK,
-                                    next_height.saturating_sub(MTP_LAG_BLOCKS),
-                                    next_height,
-                                );
                                 refunds.reserved_by_another_buyer(
                                     txid,
                                     &bob,
                                     &name,
                                     next_height,
                                     paid,
-                                    until
-                                        + time::Duration::try_from(lag)
-                                            .expect("the MTP lag is a few minutes"),
+                                    until + lag,
+                                );
+                            }
+                            Err(MarketRefusal::HeldByYou { until }) => {
+                                tracing::info!(
+                                    %txid,
+                                    name = %name.as_str(),
+                                    "buy returned: the buyer already holds the name"
+                                );
+                                refunds.reserved_by_you(
+                                    txid,
+                                    &bob,
+                                    &name,
+                                    next_height,
+                                    paid,
+                                    until + lag,
                                 );
                             }
                             Err(MarketRefusal::AlreadyOpen) => tracing::info!(

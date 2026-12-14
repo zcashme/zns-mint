@@ -107,6 +107,7 @@ struct Sale {
 pub enum MarketRefusal {
     AlreadyOpen,
     Held { until: Timestamp },
+    HeldByYou { until: Timestamp },
     PaymentTaken,
 }
 
@@ -232,8 +233,11 @@ impl Market {
         !self.sales.iter().any(|sale| sale.name == *name)
     }
 
-    pub fn allows_buy(&self, name: &Name) -> Result<(), MarketRefusal> {
+    pub fn allows_buy(&self, name: &Name, bob: &UnifiedAddress) -> Result<(), MarketRefusal> {
         match self.sales.iter().find(|sale| sale.name == *name) {
+            Some(sale) if sale.dutch && sale.bob == *bob => {
+                Err(MarketRefusal::HeldByYou { until: sale.until })
+            }
             Some(sale) if sale.dutch => Err(MarketRefusal::Held { until: sale.until }),
             Some(_) => Err(MarketRefusal::AlreadyOpen),
             None => Ok(()),
@@ -249,7 +253,7 @@ impl Market {
         code: OtpCode,
         mtp: Timestamp,
     ) -> Result<BuyOtp, MarketRefusal> {
-        self.allows_buy(name)?;
+        self.allows_buy(name, bob)?;
         if self.same_payment(terms.pay_to, terms.price, &code) {
             return Err(MarketRefusal::PaymentTaken);
         }
