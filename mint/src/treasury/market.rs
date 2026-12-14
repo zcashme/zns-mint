@@ -236,9 +236,7 @@ impl Market {
 
     pub fn allows_buy(&self, name: &Name, bob: &UnifiedAddress) -> Result<(), MarketRefusal> {
         match self.sales.iter().find(|sale| sale.name == *name) {
-            Some(sale)
-                if sale.dutch && sale.bob != *bob && matches!(sale.phase, Phase::Paid { .. }) =>
-            {
+            Some(sale) if sale.dutch && matches!(sale.phase, Phase::Paid { .. }) => {
                 Err(MarketRefusal::Sold)
             }
             Some(sale) if sale.dutch && sale.bob == *bob => {

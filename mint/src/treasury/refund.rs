@@ -289,7 +289,7 @@ impl RefundQueue {
             paid,
             "purchase",
             format!(
-                "Your purchase of {n}.zec didn't go through because another buyer has already bought {n}.zec."
+                "Your purchase of {n}.zec didn't go through because {n}.zec has already been bought."
             ),
         );
     }
