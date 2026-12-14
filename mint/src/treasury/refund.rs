@@ -7,7 +7,7 @@ use crate::note::Name;
 
 pub const CHALLENGE_FEE: Zatoshis = Zatoshis::const_from_u64(100_000);
 
-fn refund_output(paid: Zatoshis) -> Option<Zatoshis> {
+pub fn refund_output(paid: Zatoshis) -> Option<Zatoshis> {
     (paid - CHALLENGE_FEE).filter(|output| *output > Zatoshis::ZERO)
 }
 

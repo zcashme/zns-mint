@@ -11,19 +11,190 @@ use time::OffsetDateTime;
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::{SentTransaction, WalletWrite as _};
 use zcash_client_backend::wallet::{NoteId, ReceivedNote};
+use zcash_keys::address::UnifiedAddress;
 use zcash_primitives::transaction::builder::{self, BuildConfig, Builder, BundlePadding};
 use zcash_primitives::transaction::fees::transparent::InputSize;
 use zcash_primitives::transaction::fees::zip317::{FeeError, FeeRule};
 use zcash_primitives::transaction::fees::FeeRule as _;
-use zcash_primitives::transaction::Transaction;
+use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_proofs::prover::LocalTxProver;
 use zcash_protocol::consensus::BlockHeight;
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 
-use super::NameNote;
+use super::{Expiry, Name, NameNote, Term};
+use crate::registry::listing::{encode_zec, Ask, Listing};
 use crate::wallet::{TreeError, Wallet};
-use crate::{treasury, MintKeys, Network, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
+use crate::{treasury, MintKeys, Network, EXPLORER, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Confirmation {
+    to: UnifiedAddress,
+    value: Zatoshis,
+    memo: MemoBytes,
+}
+
+impl Confirmation {
+    pub fn claimed(note: &NameNote, payment: TxId, paid: Zatoshis) -> Self {
+        let name = note.name().as_str();
+        Self::new(
+            note.ua(),
+            Zatoshis::ZERO,
+            note.name(),
+            format!(
+                "Thanks for claiming {name}.zec! Your name is registered {}.\n\n\
+                 Your claim TxID: {payment}\n\
+                 You paid: {} ZEC",
+                registered(note),
+                encode_zec(paid),
+            ),
+        )
+    }
+
+    pub fn updated(
+        note: &NameNote,
+        controller: &UnifiedAddress,
+        term: Term,
+        payment: TxId,
+        paid: Zatoshis,
+        value: Zatoshis,
+    ) -> Self {
+        let name = note.name().as_str();
+        let address = note.ua().encode(&NETWORK);
+        let short = format!("{}…{}", &address[..6], &address[address.len() - 4..]);
+        let registered = registered(note);
+        let paid = encode_zec(paid);
+        let head = match (note.ua() != controller, term != Term::Existing) {
+            (_, false) => format!(
+                "Thanks for updating your address; {name}.zec now points to {short} \
+                 and is registered {registered}.\n\n\
+                 Your update TxID: {payment}"
+            ),
+            (false, true) => format!(
+                "Thanks for renewing your name; {name}.zec is registered {registered}.\n\n\
+                 Your renewal TxID: {payment}\n\
+                 You paid: {paid} ZEC"
+            ),
+            (true, true) => format!(
+                "Thanks for updating your address and renewing your name; {name}.zec now \
+                 points to {short} and is registered {registered}.\n\n\
+                 Your update TxID: {payment}\n\
+                 You paid: {paid} ZEC"
+            ),
+        };
+        Self::new(controller, value, note.name(), head)
+    }
+
+    pub fn released(
+        note: &NameNote,
+        controller: &UnifiedAddress,
+        payment: TxId,
+        value: Zatoshis,
+    ) -> Self {
+        let name = note.name().as_str();
+        Self::new(
+            controller,
+            value,
+            note.name(),
+            format!("Thanks for releasing {name}.zec.\n\nYour release TxID: {payment}"),
+        )
+    }
+
+    pub fn listed(
+        listing: &Listing,
+        controller: &UnifiedAddress,
+        payment: TxId,
+        value: Zatoshis,
+    ) -> Self {
+        let name = listing.name.as_str();
+        let price = match &listing.ask {
+            Ask::Flat(price) => format!(" at {} ZEC", encode_zec(*price)),
+            Ask::Dutch(terms) => format!(
+                ", starting at {} ZEC and falling to {} ZEC",
+                encode_zec(terms.start_price),
+                encode_zec(terms.min_price),
+            ),
+        };
+        Self::new(
+            controller,
+            value,
+            &listing.name,
+            format!(
+                "Thanks for listing {name}.zec! Your name is for sale{price}.\n\n\
+                 Your listing TxID: {payment}"
+            ),
+        )
+    }
+
+    pub fn delisted(
+        note: &NameNote,
+        controller: &UnifiedAddress,
+        payment: TxId,
+        value: Zatoshis,
+    ) -> Self {
+        let name = note.name().as_str();
+        Self::new(
+            controller,
+            value,
+            note.name(),
+            format!(
+                "Thanks for delisting {name}.zec! Your name is no longer for sale.\n\n\
+                 Your delisting TxID: {payment}"
+            ),
+        )
+    }
+
+    pub fn sold(note: &NameNote, request: TxId, price: Zatoshis) -> Self {
+        let name = note.name().as_str();
+        Self::new(
+            note.ua(),
+            Zatoshis::ZERO,
+            note.name(),
+            format!(
+                "Thanks for buying {name}.zec! Your name is registered {}.\n\n\
+                 Your purchase TxID: {request}\n\
+                 You paid: {} ZEC",
+                registered(note),
+                encode_zec(price),
+            ),
+        )
+    }
+
+    pub fn expired(note: &NameNote) -> Self {
+        let name = note.name().as_str();
+        Self::new(
+            note.ua(),
+            Zatoshis::ZERO,
+            note.name(),
+            format!("{name}.zec has expired and is open for anyone to claim."),
+        )
+    }
+
+    fn new(to: &UnifiedAddress, value: Zatoshis, name: &Name, head: String) -> Self {
+        let text = format!(
+            "{head}\n\n{EXPLORER}?name={}\n\n\
+             ZNS never asks for payment or codes in a memo you didn't request.",
+            name.as_str(),
+        );
+        Self {
+            to: to.clone(),
+            value,
+            memo: MemoBytes::from_bytes(text.as_bytes())
+                .expect("a confirmation stays under 512 bytes because a name is at most 63 bytes"),
+        }
+    }
+}
+
+fn registered(note: &NameNote) -> String {
+    match note.expires_at() {
+        Some(Expiry::At(at)) => {
+            let date = OffsetDateTime::from(at);
+            let month = date.month().to_string();
+            format!("until {} {} {}", date.day(), &month[..3], date.year())
+        }
+        _ => "forever".to_string(),
+    }
+}
 
 #[derive(Debug, Error)]
 pub enum PrepareError {
@@ -43,11 +214,13 @@ pub enum PrepareError {
     Builder(#[source] builder::Error<FeeError>),
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn prepare(
     wallet: &mut Wallet<Network>,
     keys: &MintKeys,
     sapling_prover: &LocalTxProver,
     note: NameNote,
+    confirmation: &Confirmation,
     authority_nf: Nullifier,
     tip: BlockHeight,
     target_height: BlockHeight,
@@ -63,7 +236,7 @@ pub fn prepare(
 
     let excluded = [*authority.internal_note_id()];
     let fixed_spends = 1;
-    let fixed_outputs = if note.action().is_claim() { 3 } else { 2 };
+    let fixed_outputs = if note.action().is_claim() { 4 } else { 3 };
 
     let mut candidates =
         wallet.unspent_ironwood_notes(TREASURY_ACCOUNT, TargetHeight::from(target_height));
@@ -75,7 +248,9 @@ pub fn prepare(
     let transaction_fee = loop {
         let action_count = (fixed_spends + fee_notes.len()).max(fixed_outputs).max(2);
         let f = fee(&fee_rule, target_height, action_count)?;
-        if fee_funding >= f {
+        let needed = (f + confirmation.value)
+            .expect("a fee and a refund are each far below the money supply");
+        if fee_funding >= needed {
             break f;
         }
         let Some(candidate) = candidates.get(fee_notes.len()) else {
@@ -86,7 +261,8 @@ pub fn prepare(
         fee_notes.push((*candidate.note(), witness_at(wallet, candidate, tip)?));
     };
 
-    let treasury_change = (fee_funding - transaction_fee).expect("fee funding covers the fee");
+    let treasury_change = (fee_funding - transaction_fee - confirmation.value)
+        .expect("fee funding covers the fee and the refund because the loop stopped there");
 
     let anchor = wallet
         .ironwood_anchor(tip)
@@ -142,6 +318,17 @@ pub fn prepare(
             )
             .map_err(PrepareError::Builder)?;
     }
+
+    builder
+        .add_ironwood_output::<FeeError>(
+            Some(treasury_fvk.to_ovk(Scope::External)),
+            *confirmation.to.orchard().expect(
+                "every request address has an Orchard receiver, and no live name lacks one",
+            ),
+            confirmation.value,
+            confirmation.memo.clone(),
+        )
+        .map_err(PrepareError::Builder)?;
 
     if treasury_change > Zatoshis::ZERO {
         builder

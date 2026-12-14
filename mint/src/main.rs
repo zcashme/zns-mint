@@ -7,8 +7,9 @@ use zcash_keys::address::UnifiedAddress;
 use zcash_protocol::consensus::BranchId;
 use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
+use zns_mint::note::assemble::{self, Confirmation};
 use zns_mint::note::request::{self, MintInbound, Request};
-use zns_mint::note::{assemble, Action, Term};
+use zns_mint::note::{Action, Term};
 use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
@@ -483,6 +484,7 @@ async fn main() {
                                 market.open_buy(
                                     &name,
                                     &bob,
+                                    txid,
                                     terms,
                                     OtpCode::generate(),
                                     trigger_mtp,
@@ -592,7 +594,23 @@ async fn main() {
                             refund(controller, paid);
                             continue;
                         };
-                        if !name_notes.admit(next_height, note) {
+                        let value = treasury::refund_output(rest).unwrap_or(Zatoshis::ZERO);
+                        let confirmation = match &sent.request {
+                            Request::Update { term, .. } => {
+                                Confirmation::updated(&note, controller, *term, txid, paid, value)
+                            }
+                            Request::Release { .. } => {
+                                Confirmation::released(&note, controller, txid, value)
+                            }
+                            Request::List(listing) => {
+                                Confirmation::listed(listing, controller, txid, value)
+                            }
+                            Request::Delist { .. } => {
+                                Confirmation::delisted(&note, controller, txid, value)
+                            }
+                            Request::Claim { .. } | Request::Buy { .. } => continue,
+                        };
+                        if !name_notes.admit(next_height, note, confirmation) {
                             tracing::debug!(
                                 %txid,
                                 name = %name.as_str(),
@@ -611,9 +629,6 @@ async fn main() {
                         }
                         challenges.remove(name);
                         answered.push(sent.request.clone());
-                        if rest > Zatoshis::ZERO {
-                            refund(controller, rest);
-                        }
                     }
                     MintInbound::Unrecognized => {
                         tracing::info!(
@@ -729,7 +744,8 @@ async fn main() {
                         );
                         continue;
                     };
-                    if name_notes.admit(note_height, claim_note) {
+                    let confirmation = Confirmation::claimed(&claim_note, txid, paid);
+                    if name_notes.admit(note_height, claim_note, confirmation) {
                         challenges.remove(name);
                     } else {
                         refunds.admit(txid, ua, name, note_height, paid);
@@ -830,9 +846,9 @@ async fn main() {
             }
         }
 
-        for note in market.poll(&registry, tip) {
+        for (note, confirmation) in market.poll(&registry, tip) {
             let name = note.name().clone();
-            if name_notes.admit(tip, note) {
+            if name_notes.admit(tip, note, confirmation) {
                 challenges.remove(&name);
             }
         }
@@ -844,12 +860,13 @@ async fn main() {
                 continue;
             }
             tracing::info!(name = %name.as_str(), "lifecycle release authorized");
-            if name_notes.admit(tip, release_note) {
+            let confirmation = Confirmation::expired(&release_note);
+            if name_notes.admit(tip, release_note, confirmation) {
                 challenges.remove(&name);
             }
         }
 
-        for note in name_notes.authorized_notes() {
+        for (note, confirmation) in name_notes.authorized_notes() {
             let authority_nf = if note.action().is_claim() {
                 if !registry.is_available(note.name()) {
                     tracing::debug!(
@@ -900,6 +917,7 @@ async fn main() {
                 &keys,
                 &sapling_prover,
                 note.clone(),
+                &confirmation,
                 authority_nf,
                 tip,
                 target_height,

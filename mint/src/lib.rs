@@ -46,6 +46,11 @@ pub const NETWORK: Network = LocalNetwork {
     nu7: None,
 };
 
+#[cfg(not(any(feature = "testnet", feature = "regtest")))]
+pub const EXPLORER: &str = "https://www.zcashnames.com/explorer";
+#[cfg(any(feature = "testnet", feature = "regtest"))]
+pub const EXPLORER: &str = "https://testnet.zcashnames.com/explorer";
+
 pub const TREASURY_ACCOUNT: AccountId = AccountId::const_from_u32(0);
 pub const REGISTRY_ACCOUNT: AccountId = AccountId::const_from_u32(1);
 

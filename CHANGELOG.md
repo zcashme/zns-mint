@@ -1,5 +1,15 @@
 # Changelog
 
+## Every Name Note's transaction carries a confirmation (#774)
+
+2026-12-14
+
+Each Name Note's transaction sends the person it concerns a memo saying
+what happened, quoting the TxID of their payment as proof. For an
+update, release, list or delist, the returned answer payment rides in
+that same output. A sale quotes the buy request, since the payment to
+the seller is transparent.
+
 ## A claim, update or buy to a Registry address is refused and its payment kept (#771, #773)
 
 2026-12-14
