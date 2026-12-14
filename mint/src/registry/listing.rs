@@ -1,9 +1,10 @@
 use transparent::address::TransparentAddress;
 use zcash_keys::address::{Address, UnifiedAddress};
-use zcash_protocol::consensus::{BlockHeight, Parameters};
+use zcash_protocol::consensus::{target_time_between, BlockHeight, Parameters};
 use zcash_protocol::value::Zatoshis;
 
-use crate::note::{Action, Expiry, Name, NameCommitment};
+use crate::note::{Action, Expiry, Name, NameCommitment, JULIAN_YEAR, MAX_TERM_YEARS};
+use crate::NETWORK;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuctionTerms {
@@ -74,6 +75,7 @@ pub enum BuyRefusal {
 pub enum ListRefusal {
     BadTerms,
     Ended,
+    TooFarAhead,
 }
 
 pub fn listable(ask: &Ask, height: BlockHeight) -> Result<(), ListRefusal> {
@@ -85,6 +87,11 @@ pub fn listable(ask: &Ask, height: BlockHeight) -> Result<(), ListRefusal> {
     }
     if height > terms.end {
         return Err(ListRefusal::Ended);
+    }
+    if target_time_between(&NETWORK, height, terms.start).as_secs()
+        > MAX_TERM_YEARS * JULIAN_YEAR.unsigned_abs()
+    {
+        return Err(ListRefusal::TooFarAhead);
     }
     Ok(())
 }
