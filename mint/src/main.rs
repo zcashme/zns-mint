@@ -503,13 +503,20 @@ async fn main() {
                                     name = %name.as_str(),
                                     "buy returned: the name is held"
                                 );
+                                let lag = target_time_between(
+                                    &NETWORK,
+                                    next_height.saturating_sub(MTP_LAG_BLOCKS),
+                                    next_height,
+                                );
                                 refunds.reserved_by_another_buyer(
                                     txid,
                                     &bob,
                                     &name,
                                     next_height,
                                     paid,
-                                    until,
+                                    until
+                                        + time::Duration::try_from(lag)
+                                            .expect("the MTP lag is a few minutes"),
                                 );
                             }
                             Err(MarketRefusal::AlreadyOpen) => tracing::info!(

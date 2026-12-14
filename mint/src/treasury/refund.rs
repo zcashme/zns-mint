@@ -283,7 +283,10 @@ impl RefundQueue {
 }
 
 fn utc(at: Timestamp) -> String {
-    let at = OffsetDateTime::from(at);
+    let minute = (at.as_seconds() + 59).div_euclid(60) * 60;
+    let at = OffsetDateTime::from(
+        Timestamp::from_seconds(minute).expect("a time rounded up to its minute stays in range"),
+    );
     let month = at.month().to_string();
     format!(
         "{} {} {} {:02}:{:02} UTC",
