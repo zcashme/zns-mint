@@ -670,6 +670,15 @@ async fn main() {
                     term,
                     code,
                 } => {
+                    if keys.registry.receives(ua) {
+                        tracing::info!(
+                            %txid,
+                            name = %name.as_str(),
+                            paid = paid.into_u64(),
+                            "claim to a Registry address; payment kept"
+                        );
+                        continue;
+                    }
                     let protected = protected_names.borrow().is_protected(name, mtp_now);
                     if protected && code.is_none() {
                         refunds.admit(txid, ua, name, note_height, paid);
