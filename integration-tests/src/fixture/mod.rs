@@ -38,8 +38,8 @@ mod treasury;
 mod user;
 mod verify;
 
+pub(crate) use phases::{check_memo, read_otp, wait_for_challenge};
 pub use phases::{claim, release, update};
-pub(crate) use phases::{read_otp, wait_for_challenge};
 pub use stack::Stack;
 pub(crate) use treasury::{treasury_payouts_to, Payout};
 pub use user::User;

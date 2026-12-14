@@ -5,7 +5,7 @@ use hmac::{KeyInit, Mac};
 
 use crate::fixture::log::{self, field_u32, name_notes_sent, strip_ansi, tail};
 use crate::fixture::{
-    read_otp, treasury_payouts_to, verified_name_notes, wait_for_challenge,
+    check_memo, read_otp, treasury_payouts_to, verified_name_notes, wait_for_challenge,
     wait_for_verified_name_note, Payout, Stack, VerifiedNameNote, PAYMENT_ZATS,
 };
 
@@ -107,6 +107,9 @@ async fn refunds(stack: &mut Stack) -> Result<()> {
     {
         bail!("refund {refund_txid} left height {refund_height}");
     }
+    check_memo(stack, &refund_txid, refund_height, &ua, &txid)
+        .await
+        .context("refund memo")?;
     eprintln!("refund: rebroadcast {txid} at {replayed} refunded once as {refund_txid}");
     Ok(())
 }
