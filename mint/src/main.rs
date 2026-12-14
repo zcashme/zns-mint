@@ -706,7 +706,7 @@ async fn main() {
                     }
                     let protected = protected_names.borrow().is_protected(name, mtp_now);
                     if protected && code.is_none() {
-                        refunds.admit(txid, ua, name, note_height, paid);
+                        refunds.needs_access_code(txid, ua, name, note_height, paid);
                         continue;
                     }
                     let Some(price) = Oracle::quote_at(rate, name, *term) else {
@@ -718,9 +718,16 @@ async fn main() {
                         );
                         continue;
                     };
-                    if paid < price || !registry.is_available(name) || name_notes.note_pending(name)
-                    {
-                        refunds.admit(txid, ua, name, note_height, paid);
+                    if !registry.is_available(name) {
+                        refunds.already_registered(txid, ua, name, note_height, paid);
+                        continue;
+                    }
+                    if name_notes.note_pending(name) {
+                        refunds.claim_came_first(txid, ua, name, note_height, paid);
+                        continue;
+                    }
+                    if paid < price {
+                        refunds.claim_underpaid(txid, ua, name, note_height, paid, price);
                         continue;
                     }
                     if protected && !access_code_key.accepts(name, code.as_ref()) {

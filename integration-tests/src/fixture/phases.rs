@@ -31,7 +31,7 @@ pub async fn claim(stack: &mut Stack, name: &str) -> Result<VerifiedNameNote> {
             assert_eq!(txid.g_d, g_d);
             assert_eq!(txid.pk_d, pk_d);
             let owner = stack.user.ua.clone();
-            check_confirmation(stack, &txid, &owner, &pay_txid).await?;
+            check_memo(stack, &txid.txid, txid.height, &owner, &pay_txid).await?;
             return Ok(txid);
         }
         if Instant::now() >= deadline {
@@ -107,7 +107,7 @@ async fn transition(
             let (g_d, pk_d) = registry_commitment_keys()?;
             assert_eq!(txid.g_d, g_d);
             assert_eq!(txid.pk_d, pk_d);
-            check_confirmation(stack, &txid, &controller, &echo_txid).await?;
+            check_memo(stack, &txid.txid, txid.height, &controller, &echo_txid).await?;
             return Ok(txid);
         }
         if Instant::now() >= deadline {
@@ -262,34 +262,32 @@ pub(crate) async fn read_otp(stack: &mut Stack, challenge_txid: &str, ua: &str) 
         .with_context(|| format!("no OTP memo for {ua} in challenge {challenge_txid}"))
 }
 
-async fn check_confirmation(
+pub(crate) async fn check_memo(
     stack: &mut Stack,
-    note: &VerifiedNameNote,
+    txid: &str,
+    height: u32,
     ua: &str,
     payment: &str,
 ) -> Result<()> {
     let quote = format!("TxID: {payment}");
     let deadline = Instant::now() + SETTLE_TIMEOUT;
-    let mut synced_to = note.height;
+    let mut synced_to = height;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         stack.user.zallet.wait_until_synced(synced_to, left).await?;
         let view = stack
             .user
             .zallet
-            .call("z_viewtransaction", json!([note.txid]))
+            .call("z_viewtransaction", json!([txid]))
             .await;
         if let Ok(view) = &view {
             if memos_to(view, ua).iter().any(|memo| memo.contains(&quote)) {
-                eprintln!("confirmation for {} quotes {payment}", note.name);
+                eprintln!("{txid} tells {ua} about {payment}");
                 return Ok(());
             }
         }
         if Instant::now() >= deadline {
-            bail!(
-                "Name Note {} carries no confirmation to {ua} quoting {payment}: {view:?}",
-                note.txid
-            );
+            bail!("{txid} carries no memo to {ua} quoting {payment}: {view:?}");
         }
         stack.zebra.generate_blocks(1).await?;
         synced_to += 1;
