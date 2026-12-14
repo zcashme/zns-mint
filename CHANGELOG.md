@@ -1,13 +1,15 @@
 # Changelog
 
-## A refused claim's refund says why (#777)
+## A refused claim's or buy's refund says why (#777, #778)
 
 2026-12-14
 
 A refund for a refused claim now carries a memo saying why: the name is
 protected and needs an access code, is already registered, already has a
-claim pending, or was paid below its price. It quotes the claim TxID as
-proof, like a confirmation.
+claim pending, or was paid below its price. A refused buy's refund says
+the auction hasn't started or another buyer reserved the name, with the
+time in UTC, instead of `ZNS:wait` or `ZNS:held`. Each quotes the
+payment's TxID as proof, like a confirmation.
 
 ## Every Name Note's transaction carries a confirmation (#774)
 
