@@ -4,7 +4,7 @@ use tracing_subscriber::EnvFilter;
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
 use zcash_keys::address::UnifiedAddress;
-use zcash_protocol::consensus::BranchId;
+use zcash_protocol::consensus::{pow_target_spacing, BranchId};
 use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::note::assemble::{self, Confirmation};
@@ -15,7 +15,7 @@ use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
 use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue};
 use zns_mint::wallet::CONFIRMATIONS;
-use zns_mint::zcash::mtp::MtpTracker;
+use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
 use zns_mint::{metrics, sync, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
@@ -449,17 +449,19 @@ async fn main() {
                                                 name = %name.as_str(),
                                                 "buy returned: the auction has not started"
                                             );
-                                            refunds.admit_with_note(
+                                            let spacing = time::Duration::try_from(
+                                                pow_target_spacing(&NETWORK, next_height),
+                                            )
+                                            .expect("a block spacing is a few seconds");
+                                            let blocks = u32::from(start) - u32::from(next_height)
+                                                + MTP_LAG_BLOCKS;
+                                            refunds.auction_not_started(
                                                 txid,
                                                 &bob,
                                                 &name,
                                                 next_height,
                                                 paid,
-                                                Some(format!(
-                                                    "ZNS:wait:{}:{}",
-                                                    name.as_str(),
-                                                    u32::from(start)
-                                                )),
+                                                trigger_mtp + spacing * blocks,
                                             );
                                             continue;
                                         }
@@ -499,17 +501,13 @@ async fn main() {
                                     name = %name.as_str(),
                                     "buy returned: the name is held"
                                 );
-                                refunds.admit_with_note(
+                                refunds.reserved_by_another_buyer(
                                     txid,
                                     &bob,
                                     &name,
                                     next_height,
                                     paid,
-                                    Some(format!(
-                                        "ZNS:held:{}:{}",
-                                        name.as_str(),
-                                        until.as_seconds()
-                                    )),
+                                    until,
                                 );
                             }
                             Err(MarketRefusal::AlreadyOpen) => tracing::info!(

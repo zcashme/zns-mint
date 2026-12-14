@@ -1,3 +1,4 @@
+use time::{OffsetDateTime, Timestamp};
 use zcash_keys::address::UnifiedAddress;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::BlockHeight;
@@ -62,7 +63,7 @@ impl RefundQueue {
         self.admit_with_note(txid, recipient, name, height, refundable, None);
     }
 
-    pub fn admit_with_note(
+    fn admit_with_note(
         &mut self,
         txid: TxId,
         recipient: &UnifiedAddress,
@@ -107,12 +108,13 @@ impl RefundQueue {
         paid: Zatoshis,
     ) {
         let n = name.as_str();
-        self.refuse_claim(
+        self.refuse(
             txid,
             recipient,
             name,
             height,
             paid,
+            "claim",
             format!(
                 "Your claim for {n}.zec didn't go through because {n}.zec is protected and needs an access code."
             ),
@@ -128,12 +130,13 @@ impl RefundQueue {
         paid: Zatoshis,
     ) {
         let n = name.as_str();
-        self.refuse_claim(
+        self.refuse(
             txid,
             recipient,
             name,
             height,
             paid,
+            "claim",
             format!(
                 "Your claim for {n}.zec didn't go through because {n}.zec is already registered."
             ),
@@ -149,12 +152,13 @@ impl RefundQueue {
         paid: Zatoshis,
     ) {
         let n = name.as_str();
-        self.refuse_claim(
+        self.refuse(
             txid,
             recipient,
             name,
             height,
             paid,
+            "claim",
             format!(
                 "Your claim for {n}.zec didn't go through because another claim for {n}.zec came first."
             ),
@@ -171,12 +175,13 @@ impl RefundQueue {
         price: Zatoshis,
     ) {
         let n = name.as_str();
-        self.refuse_claim(
+        self.refuse(
             txid,
             recipient,
             name,
             height,
             paid,
+            "claim",
             format!(
                 "Your claim for {n}.zec didn't go through because {n}.zec costs {} ZEC and you paid {} ZEC.",
                 encode_zec(price),
@@ -185,18 +190,68 @@ impl RefundQueue {
         );
     }
 
-    fn refuse_claim(
+    pub fn auction_not_started(
         &mut self,
         txid: TxId,
         recipient: &UnifiedAddress,
         name: &Name,
         height: BlockHeight,
         paid: Zatoshis,
+        starts: Timestamp,
+    ) {
+        let n = name.as_str();
+        self.refuse(
+            txid,
+            recipient,
+            name,
+            height,
+            paid,
+            "purchase",
+            format!(
+                "Your purchase of {n}.zec didn't go through because the auction doesn't start until {}.",
+                utc(starts),
+            ),
+        );
+    }
+
+    pub fn reserved_by_another_buyer(
+        &mut self,
+        txid: TxId,
+        recipient: &UnifiedAddress,
+        name: &Name,
+        height: BlockHeight,
+        paid: Zatoshis,
+        until: Timestamp,
+    ) {
+        let n = name.as_str();
+        self.refuse(
+            txid,
+            recipient,
+            name,
+            height,
+            paid,
+            "purchase",
+            format!(
+                "Your purchase of {n}.zec didn't go through because another buyer reserved the name until {}.",
+                utc(until),
+            ),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn refuse(
+        &mut self,
+        txid: TxId,
+        recipient: &UnifiedAddress,
+        name: &Name,
+        height: BlockHeight,
+        paid: Zatoshis,
+        what: &str,
         head: String,
     ) {
         let memo = format!(
             "{head}\n\n\
-             Your claim TxID: {txid}\n\n\
+             Your {what} TxID: {txid}\n\n\
              {EXPLORER}?name={}\n\n\
              ZNS never asks for payment or codes in a memo you didn't request.",
             name.as_str(),
@@ -225,4 +280,17 @@ impl RefundQueue {
     pub fn truncate_to(&mut self, ancestor: BlockHeight) {
         self.refunds_due.retain(|refund| refund.height <= ancestor);
     }
+}
+
+fn utc(at: Timestamp) -> String {
+    let at = OffsetDateTime::from(at);
+    let month = at.month().to_string();
+    format!(
+        "{} {} {} {:02}:{:02} UTC",
+        at.day(),
+        &month[..3],
+        at.year(),
+        at.hour(),
+        at.minute(),
+    )
 }
