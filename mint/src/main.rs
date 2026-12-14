@@ -150,6 +150,7 @@ async fn main() {
                         || !market.allows_transition(name)
                         || name_notes.note_pending(name)
                         || paid < treasury::CHALLENGE_FEE
+                        || matches!(&request, Request::Update { ua, .. } if keys.registry.receives(ua))
                     {
                         return None;
                     }
@@ -529,15 +530,6 @@ async fn main() {
                         requests.record(txid, request, paid, next_height);
                     }
                     MintInbound::Response { name, ua, memo } => {
-                        if keys.registry.receives(&ua) {
-                            tracing::info!(
-                                %txid,
-                                name = %name.as_str(),
-                                paid = paid.into_u64(),
-                                "answer from a Registry address; payment kept"
-                            );
-                            continue;
-                        }
                         let mut refund = |to: &UnifiedAddress, amount| {
                             refunds.admit(txid, to, &name, next_height, amount)
                         };
@@ -746,6 +738,17 @@ async fn main() {
                 Request::Update { .. } | Request::Release { .. } => {
                     if answered.iter().any(|done| done == &request) {
                         continue;
+                    }
+                    if let Request::Update { ua, .. } = &request {
+                        if keys.registry.receives(ua) {
+                            tracing::info!(
+                                %txid,
+                                name = %request.name().as_str(),
+                                paid = paid.into_u64(),
+                                "update to a Registry address; payment kept"
+                            );
+                            continue;
+                        }
                     }
                     if !market.allows_transition(request.name()) {
                         tracing::info!(
