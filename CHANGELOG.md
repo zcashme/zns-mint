@@ -1,5 +1,18 @@
 # Changelog
 
+## A claim to a Registry address is refused and its payment kept (#771)
+
+2026-12-14
+
+A claim whose address the Registry receives at is refused before any other
+check, and its payment is kept: a refund would go to that same address.
+`RegistryKeys::receives` checks the address's Orchard receiver against the
+Registry's external and internal incoming viewing keys. The Registry's
+viewing key is public, so anyone could derive such an address; a name that
+points at one strands every payment sent to it, and a later Registry output
+in the claim transaction would leave the Registry with no replacement
+anchor. Updates, releases and the market are unchanged.
+
 ## zns-migrate checks each attestation report once (#763)
 
 2026-12-13
