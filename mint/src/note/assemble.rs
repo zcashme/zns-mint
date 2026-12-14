@@ -214,11 +214,13 @@ pub enum PrepareError {
     Builder(#[source] builder::Error<FeeError>),
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn prepare(
     wallet: &mut Wallet<Network>,
     keys: &MintKeys,
     sapling_prover: &LocalTxProver,
     note: NameNote,
+    confirmation: &Confirmation,
     authority_nf: Nullifier,
     tip: BlockHeight,
     target_height: BlockHeight,
@@ -234,7 +236,7 @@ pub fn prepare(
 
     let excluded = [*authority.internal_note_id()];
     let fixed_spends = 1;
-    let fixed_outputs = if note.action().is_claim() { 3 } else { 2 };
+    let fixed_outputs = if note.action().is_claim() { 4 } else { 3 };
 
     let mut candidates =
         wallet.unspent_ironwood_notes(TREASURY_ACCOUNT, TargetHeight::from(target_height));
@@ -246,7 +248,9 @@ pub fn prepare(
     let transaction_fee = loop {
         let action_count = (fixed_spends + fee_notes.len()).max(fixed_outputs).max(2);
         let f = fee(&fee_rule, target_height, action_count)?;
-        if fee_funding >= f {
+        let needed = (f + confirmation.value)
+            .expect("a fee and a refund are each far below the money supply");
+        if fee_funding >= needed {
             break f;
         }
         let Some(candidate) = candidates.get(fee_notes.len()) else {
@@ -257,7 +261,8 @@ pub fn prepare(
         fee_notes.push((*candidate.note(), witness_at(wallet, candidate, tip)?));
     };
 
-    let treasury_change = (fee_funding - transaction_fee).expect("fee funding covers the fee");
+    let treasury_change = (fee_funding - transaction_fee - confirmation.value)
+        .expect("fee funding covers the fee and the refund because the loop stopped there");
 
     let anchor = wallet
         .ironwood_anchor(tip)
@@ -313,6 +318,17 @@ pub fn prepare(
             )
             .map_err(PrepareError::Builder)?;
     }
+
+    builder
+        .add_ironwood_output::<FeeError>(
+            Some(treasury_fvk.to_ovk(Scope::External)),
+            *confirmation.to.orchard().expect(
+                "every request address has an Orchard receiver, and no live name lacks one",
+            ),
+            confirmation.value,
+            confirmation.memo.clone(),
+        )
+        .map_err(PrepareError::Builder)?;
 
     if treasury_change > Zatoshis::ZERO {
         builder

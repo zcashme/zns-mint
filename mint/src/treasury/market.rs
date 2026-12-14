@@ -4,11 +4,13 @@ use time::{Duration, Timestamp};
 use transparent::address::TransparentAddress;
 use zcash_keys::address::UnifiedAddress;
 use zcash_primitives::block::Block;
+use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 
 use super::{OtpCode, D_OTP};
+use crate::note::assemble::Confirmation;
 use crate::note::{Expiry, Name, NameCommitment, NameNote};
 use crate::registry::listing::{encode_zec, BuyTerms};
 use crate::registry::Registry;
@@ -97,6 +99,8 @@ struct Sale {
     dutch: bool,
     until: Timestamp,
     phase: Phase,
+    request: TxId,
+    price: Zatoshis,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,11 +216,15 @@ impl Market {
         });
     }
 
-    pub fn poll(&self, registry: &Registry, tip: BlockHeight) -> Vec<NameNote> {
+    pub fn poll(&self, registry: &Registry, tip: BlockHeight) -> Vec<(NameNote, Confirmation)> {
         self.sales
             .iter()
             .filter(|sale| matches!(sale.phase, Phase::Paid { height } if height < tip))
-            .filter_map(|sale| registry.sale_transfer(&sale.name, &sale.bob, sale.term, sale.held))
+            .filter_map(|sale| {
+                let note = registry.sale_transfer(&sale.name, &sale.bob, sale.term, sale.held)?;
+                let confirmation = Confirmation::sold(&note, sale.request, sale.price);
+                Some((note, confirmation))
+            })
             .collect()
     }
 
@@ -236,6 +244,7 @@ impl Market {
         &mut self,
         name: &Name,
         bob: &UnifiedAddress,
+        request: TxId,
         terms: BuyTerms,
         code: OtpCode,
         mtp: Timestamp,
@@ -259,6 +268,8 @@ impl Market {
                 price: terms.price,
                 relayed: false,
             },
+            request,
+            price: terms.price,
         });
         Ok(BuyOtp {
             code,

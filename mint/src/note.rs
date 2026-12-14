@@ -19,6 +19,7 @@ pub mod request;
 use crate::registry::listing::{decode_terms, encode_terms, Listing};
 use crate::registry::Registry;
 use crate::{RegistryKeys, NETWORK};
+use assemble::Confirmation;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Name(String);
@@ -578,20 +579,26 @@ pub enum NameNoteState {
 
 #[derive(Clone, Debug, Default)]
 pub struct NameNoteQueue {
-    orders: Vec<(NameNote, BlockHeight, NameNoteState)>,
+    orders: Vec<(NameNote, BlockHeight, NameNoteState, Confirmation)>,
 }
 
 impl NameNoteQueue {
-    pub fn admit(&mut self, origin: BlockHeight, note: NameNote) -> bool {
+    pub fn admit(
+        &mut self,
+        origin: BlockHeight,
+        note: NameNote,
+        confirmation: Confirmation,
+    ) -> bool {
         if self.note_pending(note.name()) {
             return false;
         }
-        self.orders.push((note, origin, NameNoteState::Authorized));
+        self.orders
+            .push((note, origin, NameNoteState::Authorized, confirmation));
         true
     }
 
     pub fn mark_seen(&mut self, registry: &Registry) {
-        for (note, origin, state) in &mut self.orders {
+        for (note, origin, state, _) in &mut self.orders {
             if registry
                 .record_history(note.name())
                 .iter()
@@ -603,7 +610,7 @@ impl NameNoteQueue {
     }
 
     pub fn drop_predecessor_spent(&mut self, registry: &Registry) {
-        self.orders.retain(|(note, origin, state)| {
+        self.orders.retain(|(note, origin, state, _)| {
             if *state == NameNoteState::Seen
                 || note.action().is_claim()
                 || registry
@@ -620,8 +627,8 @@ impl NameNoteQueue {
     }
 
     pub fn rewind_to(&mut self, ancestor: BlockHeight) {
-        self.orders.retain(|(_, origin, _)| *origin <= ancestor);
-        for (_, _, state) in &mut self.orders {
+        self.orders.retain(|(_, origin, _, _)| *origin <= ancestor);
+        for (_, _, state, _) in &mut self.orders {
             if *state == NameNoteState::Seen {
                 *state = NameNoteState::Authorized;
             }
@@ -632,7 +639,7 @@ impl NameNoteQueue {
         let state = self
             .orders
             .iter_mut()
-            .find_map(|(note, _, state)| {
+            .find_map(|(note, _, state, _)| {
                 (*state == NameNoteState::Authorized && note.name() == name).then_some(state)
             })
             .expect("FATAL: no authorized order owns this name");
@@ -640,7 +647,7 @@ impl NameNoteQueue {
     }
 
     pub fn expire_sent(&mut self, tip: BlockHeight) {
-        for (_, _, state) in &mut self.orders {
+        for (_, _, state, _) in &mut self.orders {
             if let NameNoteState::Sent { expiry } = *state {
                 if tip >= expiry {
                     *state = NameNoteState::Authorized;
@@ -652,29 +659,29 @@ impl NameNoteQueue {
     pub fn note_pending(&self, name: &Name) -> bool {
         self.orders
             .iter()
-            .any(|(note, _, state)| *state != NameNoteState::Seen && note.name() == name)
+            .any(|(note, _, state, _)| *state != NameNoteState::Seen && note.name() == name)
     }
 
-    pub fn authorized_notes(&self) -> Vec<NameNote> {
+    pub fn authorized_notes(&self) -> Vec<(NameNote, Confirmation)> {
         self.orders
             .iter()
-            .filter(|(_, _, state)| *state == NameNoteState::Authorized)
-            .map(|(note, _, _)| note.clone())
+            .filter(|(_, _, state, _)| *state == NameNoteState::Authorized)
+            .map(|(note, _, _, confirmation)| (note.clone(), confirmation.clone()))
             .collect()
     }
 
     pub fn authorized_names(&self) -> impl Iterator<Item = &Name> {
         self.orders
             .iter()
-            .filter(|(_, _, state)| *state != NameNoteState::Seen)
-            .map(|(note, _, _)| note.name())
+            .filter(|(_, _, state, _)| *state != NameNoteState::Seen)
+            .map(|(note, _, _, _)| note.name())
     }
 
     pub fn drop_note(&mut self, name: &Name) {
         let index = self
             .orders
             .iter()
-            .position(|(note, _, state)| *state != NameNoteState::Seen && note.name() == name)
+            .position(|(note, _, state, _)| *state != NameNoteState::Seen && note.name() == name)
             .expect("FATAL: no unresolved order owns this name");
         self.orders.remove(index);
     }
