@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use transparent::address::TransparentAddress;
 use zcash_keys::address::{Address, UnifiedAddress};
 use zcash_protocol::consensus::{target_time_between, BlockHeight, Parameters};
@@ -90,8 +88,8 @@ pub fn listable(ask: &Ask, height: BlockHeight) -> Result<(), ListRefusal> {
     if height > terms.end {
         return Err(ListRefusal::Ended);
     }
-    if target_time_between(&NETWORK, height, terms.start)
-        > Duration::from_secs(MAX_TERM_YEARS * JULIAN_YEAR.unsigned_abs())
+    if target_time_between(&NETWORK, height, terms.start).as_secs()
+        > MAX_TERM_YEARS * JULIAN_YEAR.unsigned_abs()
     {
         return Err(ListRefusal::TooFarAhead);
     }
