@@ -1,19 +1,22 @@
 # Changelog
 
-## A claim, update or buy to a Registry address is refused and its payment kept (#771)
+## A claim, update or buy to a Registry address is refused and its payment kept (#771, #773)
 
 2026-12-14
 
 A claim, an update's new address or a buyer's address that the Registry
 receives at is refused, and its payment is kept: a refund would go to
-that same address. An update is refused before its OTP challenge is
-sent. `RegistryKeys::receives` checks the address's Orchard receiver with
+that same address. An update is refused before its OTP challenge opens,
+whether the mint first sees it in the mempool or in a block, so no
+challenge is relayed for an update that cannot land.
+`RegistryKeys::receives` checks the address's Orchard receiver with
 orchard's `FullViewingKey::scope_for_address` and its Sapling receiver
-with sapling-crypto's `DiversifiableFullViewingKey::decrypt_diversifier`,
-both scopes each. The Registry's viewing key is public, so anyone could
-derive such an address; a name that points at one strands every payment
-sent to it, and a later Registry output in a claim transaction would
-leave the Registry with no replacement anchor.
+with sapling-crypto's
+`DiversifiableFullViewingKey::decrypt_diversifier`, both scopes each.
+The Registry's viewing key is public, so anyone could derive such an
+address; a name that points at one strands every payment sent to it, and
+a later Registry output in a claim transaction would leave the Registry
+with no replacement anchor.
 
 ## zns-migrate checks each attestation report once (#763)
 

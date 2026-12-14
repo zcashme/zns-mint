@@ -150,6 +150,7 @@ async fn main() {
                         || !market.allows_transition(name)
                         || name_notes.note_pending(name)
                         || paid < treasury::CHALLENGE_FEE
+                        || matches!(&request, Request::Update { ua, .. } if keys.registry.receives(ua))
                     {
                         return None;
                     }
