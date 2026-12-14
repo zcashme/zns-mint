@@ -4,38 +4,11 @@
 
 2026-12-14
 
-Every Name Note's transaction now carries one confirmation: a Treasury
-output to the person the note concerns, with a human-readable memo. It
-is sealed with the Treasury's outgoing key, so the public Registry
-viewing key can't read it, and it lands only with its Name Note: a
-rebuild spends the same authority, so only one can be mined, and a reorg
-drops both. `Confirmation` in `mint/src/note/assemble.rs` holds the
-address, value and memo, with one constructor per kind of Name Note, and
-every Name Note order carries one.
-
-- A claim confirms to the claim's address, quoting the claim TxID and
-  the amount paid.
-- An update confirms to the controller who answered the OTP: an address
-  change quotes the answer TxID, a renewal also says what was paid, and
-  both together say both.
-- A release, list or delist confirms to the controller, quoting the
-  answer TxID.
-- A sale confirms to the buyer, quoting the buy request TxID: the
-  buyer's payment to the seller is transparent, so its TxID would prove
-  nothing. A `Sale` keeps the request TxID and the price.
-- An expiry tells the old owner the name is open for anyone to claim.
-
-The TxID is the proof the memo came from the mint: only the mint and the
-payer know which shielded payment made the request. Each memo ends with
-the name's explorer link, `www.zcashnames.com` on mainnet and
-`testnet.zcashnames.com` on testnet and regtest, and a line saying ZNS
-never asks for payment or codes in a memo the reader didn't request.
-
-The answer payment an update, release, list or delist gets back on
-success is now the confirmation's value instead of a refund of its own,
-so the money and the message arrive together and only once the Name Note
-lands. `prepare` funds the fee plus that value. A refused request is
-refunded as before.
+Each Name Note's transaction sends the person it concerns a memo saying
+what happened, quoting the TxID of their payment as proof. For an
+update, release, list or delist, the returned answer payment rides in
+that same output. A sale quotes the buy request, since the payment to
+the seller is transparent.
 
 ## A claim, update or buy to a Registry address is refused and its payment kept (#771, #773)
 
