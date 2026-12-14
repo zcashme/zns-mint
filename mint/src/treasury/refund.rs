@@ -4,6 +4,8 @@ use zcash_protocol::consensus::BlockHeight;
 use zcash_protocol::value::Zatoshis;
 
 use crate::note::Name;
+use crate::registry::listing::encode_zec;
+use crate::EXPLORER;
 
 pub const CHALLENGE_FEE: Zatoshis = Zatoshis::const_from_u64(100_000);
 
@@ -94,6 +96,112 @@ impl RefundQueue {
             height,
             note,
         });
+    }
+
+    pub fn needs_access_code(
+        &mut self,
+        txid: TxId,
+        recipient: &UnifiedAddress,
+        name: &Name,
+        height: BlockHeight,
+        paid: Zatoshis,
+    ) {
+        let n = name.as_str();
+        self.refuse_claim(
+            txid,
+            recipient,
+            name,
+            height,
+            paid,
+            format!(
+                "Your claim for {n}.zec didn't go through because {n}.zec is protected and needs an access code."
+            ),
+        );
+    }
+
+    pub fn already_registered(
+        &mut self,
+        txid: TxId,
+        recipient: &UnifiedAddress,
+        name: &Name,
+        height: BlockHeight,
+        paid: Zatoshis,
+    ) {
+        let n = name.as_str();
+        self.refuse_claim(
+            txid,
+            recipient,
+            name,
+            height,
+            paid,
+            format!(
+                "Your claim for {n}.zec didn't go through because {n}.zec is already registered."
+            ),
+        );
+    }
+
+    pub fn claim_came_first(
+        &mut self,
+        txid: TxId,
+        recipient: &UnifiedAddress,
+        name: &Name,
+        height: BlockHeight,
+        paid: Zatoshis,
+    ) {
+        let n = name.as_str();
+        self.refuse_claim(
+            txid,
+            recipient,
+            name,
+            height,
+            paid,
+            format!(
+                "Your claim for {n}.zec didn't go through because another claim for {n}.zec came first."
+            ),
+        );
+    }
+
+    pub fn claim_underpaid(
+        &mut self,
+        txid: TxId,
+        recipient: &UnifiedAddress,
+        name: &Name,
+        height: BlockHeight,
+        paid: Zatoshis,
+        price: Zatoshis,
+    ) {
+        let n = name.as_str();
+        self.refuse_claim(
+            txid,
+            recipient,
+            name,
+            height,
+            paid,
+            format!(
+                "Your claim for {n}.zec didn't go through because {n}.zec costs {} ZEC and you paid {} ZEC.",
+                encode_zec(price),
+                encode_zec(paid),
+            ),
+        );
+    }
+
+    fn refuse_claim(
+        &mut self,
+        txid: TxId,
+        recipient: &UnifiedAddress,
+        name: &Name,
+        height: BlockHeight,
+        paid: Zatoshis,
+        head: String,
+    ) {
+        let memo = format!(
+            "{head}\n\n\
+             Your claim TxID: {txid}\n\n\
+             {EXPLORER}?name={}\n\n\
+             ZNS never asks for payment or codes in a memo you didn't request.",
+            name.as_str(),
+        );
+        self.admit_with_note(txid, recipient, name, height, paid, Some(memo));
     }
 
     pub fn due(&self, tip: BlockHeight) -> Vec<RefundRequest> {
