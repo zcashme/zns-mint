@@ -170,7 +170,7 @@ impl Registry {
             return Err(BuyRefusal::ReleaseDue);
         }
         Ok(BuyTerms {
-            alice: listing.ua.clone(),
+            seller: listing.ua.clone(),
             pay_to: listing.pay_to,
             price,
             dutch,
@@ -270,7 +270,7 @@ impl Registry {
     pub fn sale_transfer(
         &self,
         name: &Name,
-        bob: &UnifiedAddress,
+        buyer: &UnifiedAddress,
         expires_at: Expiry,
         held: NameCommitment,
     ) -> Option<NameNote> {
@@ -280,7 +280,7 @@ impl Registry {
         }
         Some(NameNote::Sale {
             name: name.clone(),
-            ua: bob.clone(),
+            ua: buyer.clone(),
             expires_at,
             prev: record.commitment,
         })

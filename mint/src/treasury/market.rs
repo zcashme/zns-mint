@@ -92,8 +92,8 @@ enum Phase {
 #[derive(Clone)]
 struct Sale {
     name: Name,
-    bob: UnifiedAddress,
-    alice: UnifiedAddress,
+    buyer: UnifiedAddress,
+    seller: UnifiedAddress,
     held: NameCommitment,
     term: Expiry,
     dutch: bool,
@@ -107,6 +107,8 @@ struct Sale {
 pub enum MarketRefusal {
     AlreadyOpen,
     Held { until: Timestamp },
+    HeldByYou { until: Timestamp },
+    Sold,
     PaymentTaken,
 }
 
@@ -132,7 +134,7 @@ impl Market {
                 } => Some(BuyOtp {
                     code: code.clone(),
                     name: sale.name.clone(),
-                    ua: sale.bob.clone(),
+                    ua: sale.buyer.clone(),
                     dutch: sale.dutch.then_some((*price, sale.until)),
                 }),
                 _ => None,
@@ -189,8 +191,8 @@ impl Market {
             if mtp >= sale.until {
                 continue;
             }
-            let still_alice = holder(&sale.name).is_some_and(|ua| ua == sale.alice);
-            if !still_alice {
+            let still_seller = holder(&sale.name).is_some_and(|ua| ua == sale.seller);
+            if !still_seller {
                 continue;
             }
             if !payments.iter().any(|(addr, value)| {
@@ -211,7 +213,7 @@ impl Market {
 
     pub fn reconcile(&mut self, registry: &Registry) {
         self.sales.retain(|sale| match registry.record(&sale.name) {
-            Some(record) => *record.ua() == sale.alice && record.commitment == sale.held,
+            Some(record) => *record.ua() == sale.seller && record.commitment == sale.held,
             None => false,
         });
     }
@@ -221,7 +223,7 @@ impl Market {
             .iter()
             .filter(|sale| matches!(sale.phase, Phase::Paid { height } if height < tip))
             .filter_map(|sale| {
-                let note = registry.sale_transfer(&sale.name, &sale.bob, sale.term, sale.held)?;
+                let note = registry.sale_transfer(&sale.name, &sale.buyer, sale.term, sale.held)?;
                 let confirmation = Confirmation::sold(&note, sale.request, sale.price);
                 Some((note, confirmation))
             })
@@ -232,8 +234,14 @@ impl Market {
         !self.sales.iter().any(|sale| sale.name == *name)
     }
 
-    pub fn allows_buy(&self, name: &Name) -> Result<(), MarketRefusal> {
+    pub fn allows_buy(&self, name: &Name, buyer: &UnifiedAddress) -> Result<(), MarketRefusal> {
         match self.sales.iter().find(|sale| sale.name == *name) {
+            Some(sale) if sale.dutch && matches!(sale.phase, Phase::Paid { .. }) => {
+                Err(MarketRefusal::Sold)
+            }
+            Some(sale) if sale.dutch && sale.buyer == *buyer => {
+                Err(MarketRefusal::HeldByYou { until: sale.until })
+            }
             Some(sale) if sale.dutch => Err(MarketRefusal::Held { until: sale.until }),
             Some(_) => Err(MarketRefusal::AlreadyOpen),
             None => Ok(()),
@@ -243,21 +251,21 @@ impl Market {
     pub fn open_buy(
         &mut self,
         name: &Name,
-        bob: &UnifiedAddress,
+        buyer: &UnifiedAddress,
         request: TxId,
         terms: BuyTerms,
         code: OtpCode,
         mtp: Timestamp,
     ) -> Result<BuyOtp, MarketRefusal> {
-        self.allows_buy(name)?;
+        self.allows_buy(name, buyer)?;
         if self.same_payment(terms.pay_to, terms.price, &code) {
             return Err(MarketRefusal::PaymentTaken);
         }
         let until = mtp + Duration::seconds(if terms.dutch { D_DUTCH } else { D_OTP });
         self.sales.push(Sale {
             name: name.clone(),
-            bob: bob.clone(),
-            alice: terms.alice,
+            buyer: buyer.clone(),
+            seller: terms.seller,
             held: terms.held,
             term: terms.term,
             dutch: terms.dutch,
@@ -274,7 +282,7 @@ impl Market {
         Ok(BuyOtp {
             code,
             name: name.clone(),
-            ua: bob.clone(),
+            ua: buyer.clone(),
             dutch: terms.dutch.then_some((terms.price, until)),
         })
     }

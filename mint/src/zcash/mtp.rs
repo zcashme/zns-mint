@@ -5,6 +5,8 @@ use time::Timestamp;
 use zcash_protocol::consensus::BlockHeight;
 
 const MTP_WINDOW: usize = 11;
+
+pub const MTP_LAG_BLOCKS: u32 = MTP_WINDOW as u32 / 2;
 const MAX_TIME_SINCE_MEDIAN: i64 = 90 * 60;
 
 #[derive(Clone, Debug, Default)]

@@ -4,7 +4,7 @@ use tracing_subscriber::EnvFilter;
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
 use zcash_keys::address::UnifiedAddress;
-use zcash_protocol::consensus::BranchId;
+use zcash_protocol::consensus::{target_time_between, BranchId};
 use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::note::assemble::{self, Confirmation};
@@ -15,7 +15,7 @@ use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
 use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue};
 use zns_mint::wallet::CONFIRMATIONS;
-use zns_mint::zcash::mtp::MtpTracker;
+use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
 use zns_mint::{metrics, sync, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
@@ -412,8 +412,8 @@ async fn main() {
                         challenges.paid_by(&request, txid);
                         challenges.open(request, txid, controller, trigger_mtp);
                     }
-                    MintInbound::Request(Request::Buy { name, ua: bob }) => {
-                        if keys.registry.receives(&bob) {
+                    MintInbound::Request(Request::Buy { name, ua: buyer }) => {
+                        if keys.registry.receives(&buyer) {
                             tracing::info!(
                                 %txid,
                                 name = %name.as_str(),
@@ -440,7 +440,7 @@ async fn main() {
                             );
                             continue;
                         }
-                        let opened = match market.allows_buy(&name) {
+                        let opened = match market.allows_buy(&name, &buyer) {
                             Err(refusal) => Err(refusal),
                             Ok(()) => {
                                 let terms =
@@ -452,17 +452,22 @@ async fn main() {
                                                 name = %name.as_str(),
                                                 "buy returned: the auction has not started"
                                             );
-                                            refunds.admit_with_note(
+                                            let wait = target_time_between(
+                                                &NETWORK,
+                                                next_height.saturating_sub(MTP_LAG_BLOCKS),
+                                                start,
+                                            );
+                                            refunds.auction_not_started(
                                                 txid,
-                                                &bob,
+                                                &buyer,
                                                 &name,
                                                 next_height,
                                                 paid,
-                                                Some(format!(
-                                                    "ZNS:wait:{}:{}",
-                                                    name.as_str(),
-                                                    u32::from(start)
-                                                )),
+                                                start,
+                                                trigger_mtp
+                                                    + time::Duration::try_from(wait).expect(
+                                                        "a listed auction starts within 99 years",
+                                                    ),
                                             );
                                             continue;
                                         }
@@ -486,7 +491,7 @@ async fn main() {
                                     };
                                 market.open_buy(
                                     &name,
-                                    &bob,
+                                    &buyer,
                                     txid,
                                     terms,
                                     OtpCode::generate(),
@@ -494,6 +499,12 @@ async fn main() {
                                 )
                             }
                         };
+                        let lag = time::Duration::try_from(target_time_between(
+                            &NETWORK,
+                            next_height.saturating_sub(MTP_LAG_BLOCKS),
+                            next_height,
+                        ))
+                        .expect("the MTP lag is a few minutes");
                         match opened {
                             Ok(_) => challenges.remove(&name),
                             Err(MarketRefusal::Held { until }) => {
@@ -502,18 +513,37 @@ async fn main() {
                                     name = %name.as_str(),
                                     "buy returned: the name is held"
                                 );
-                                refunds.admit_with_note(
+                                refunds.reserved_by_another_buyer(
                                     txid,
-                                    &bob,
+                                    &buyer,
                                     &name,
                                     next_height,
                                     paid,
-                                    Some(format!(
-                                        "ZNS:held:{}:{}",
-                                        name.as_str(),
-                                        until.as_seconds()
-                                    )),
+                                    until + lag,
                                 );
+                            }
+                            Err(MarketRefusal::HeldByYou { until }) => {
+                                tracing::info!(
+                                    %txid,
+                                    name = %name.as_str(),
+                                    "buy returned: the buyer already holds the name"
+                                );
+                                refunds.reserved_by_you(
+                                    txid,
+                                    &buyer,
+                                    &name,
+                                    next_height,
+                                    paid,
+                                    until + lag,
+                                );
+                            }
+                            Err(MarketRefusal::Sold) => {
+                                tracing::info!(
+                                    %txid,
+                                    name = %name.as_str(),
+                                    "buy returned: the name is already bought"
+                                );
+                                refunds.already_bought(txid, &buyer, &name, next_height, paid);
                             }
                             Err(MarketRefusal::AlreadyOpen) => tracing::info!(
                                 %txid,
