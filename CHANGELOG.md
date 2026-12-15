@@ -1,6 +1,6 @@
 # Changelog
 
-## The mint follows NU8 (#761)
+## The mint follows NU8 (#783)
 
 2026-12-15
 
