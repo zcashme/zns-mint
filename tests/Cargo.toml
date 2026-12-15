@@ -2,7 +2,7 @@
 name = "zns-vectors"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.91"
 publish = false
 description = "zns-canon and the mint checked against real outside data"
 # The tests sit beside lib.rs, not in a tests/ subfolder.
