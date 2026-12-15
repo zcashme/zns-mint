@@ -11,19 +11,22 @@ use shardtree::store::ShardStore;
 use shardtree::ShardTree;
 use transparent::address::TransparentAddress;
 use transparent::bundle::OutPoint;
+use zcash_address::unified::PqP2shReceiver;
 use zcash_client_backend::data_api::chain::ChainState;
 use zcash_client_backend::data_api::error::RewindError;
 use zcash_client_backend::data_api::locking::{LockError, LockOwner, OutputLockStore};
 use zcash_client_backend::data_api::scanning::ScanPriority;
 use zcash_client_backend::data_api::{
-    AccountBirthday, AccountPurpose, BlockMetadata, DecryptedTransaction, ScannedBlock,
-    ScannedBundles, SentTransaction, SentTransactionOutput, TransactionStatus,
-    TransactionsInvolvingAddress, WalletWrite,
+    AccountBirthday, AccountPurpose, BlockMetadata, DecryptedTransaction, PutBlocksError,
+    ScannedBlock, ScannedBundles, SentTransaction, SentTransactionOutput, TransactionExpiry,
+    TransactionStatus, TransactionsInvolvingAddress, WalletWrite,
 };
+use zcash_client_backend::scanning::ScanError;
 use zcash_client_backend::wallet::{
     NoteId, OutputRef, Recipient, TransparentAddressMetadata, WalletTransparentOutput,
 };
-use zcash_keys::address::UnifiedAddress;
+use zcash_keys::address::{TransparentReceiver, UnifiedAddress};
+use zcash_keys::keys::transparent::pq::PqKeyIndex;
 use zcash_keys::keys::{UnifiedAddressRequest, UnifiedFullViewingKey, UnifiedSpendingKey};
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::{BlockHeight, Parameters};
@@ -288,14 +291,20 @@ where
     H: Hashable + PartialEq + Clone,
 {
     if tree.store().get_checkpoint(&height)?.is_none() {
-        if tree.store().max_checkpoint_id()?.as_ref() >= Some(&height) {
-            return Err(WalletError::ChainDiscontinuity(height));
-        }
         let added = tree
             .checkpoint(height)
             .map_err(WalletError::CommitmentTree)?;
         if !added {
-            return Err(WalletError::ChainDiscontinuity(height));
+            let prev_height = tree
+                .store()
+                .max_checkpoint_id()?
+                .expect("a tree refuses a checkpoint only at or below its newest one");
+            return Err(WalletError::ChainDiscontinuity(
+                ScanError::BlockHeightDiscontinuity {
+                    prev_height,
+                    new_height: height,
+                },
+            ));
         }
     }
     Ok(())
@@ -304,6 +313,7 @@ where
 fn append_block_commitments<H, Nf, const DEPTH: u8, const SHARD_HEIGHT: u8>(
     tree: &mut ShardTree<MemoryShardStore<H, BlockHeight>, DEPTH, SHARD_HEIGHT>,
     bundles: &ScannedBundles<H, Nf>,
+    pool: ShieldedPool,
     height: BlockHeight,
 ) -> Result<(), WalletError>
 where
@@ -319,8 +329,17 @@ where
         .final_tree_size()
         .checked_sub(1)
         .map(|size| Position::from(u64::from(size)));
-    if tree.max_leaf_position(None)? != expected {
-        return Err(WalletError::ChainDiscontinuity(height));
+    let last = tree.max_leaf_position(None)?;
+    if last != expected {
+        let computed = last.map_or(0, |position| u64::from(position) + 1);
+        return Err(WalletError::ChainDiscontinuity(
+            ScanError::TreeSizeMismatch {
+                protocol: pool,
+                at_height: height,
+                given: bundles.final_tree_size(),
+                computed: u32::try_from(computed).unwrap_or(u32::MAX),
+            },
+        ));
     }
 
     ensure_block_checkpoint(tree, height)
@@ -407,8 +426,12 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
         &mut self,
         from_state: &ChainState,
         blocks: Vec<ScannedBlock<AccountId>>,
-    ) -> Result<(), WalletError> {
+    ) -> Result<(), PutBlocksError<WalletError>> {
         self.put_blocks_after(&super::block_metadata(from_state), blocks)
+            .map_err(|error| match error {
+                WalletError::ChainDiscontinuity(scan) => PutBlocksError::Continuity(scan),
+                error => PutBlocksError::Wallet(error),
+            })
     }
 
     fn put_received_transparent_utxo(
@@ -539,7 +562,15 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
         let height = chain_state.block_height();
         match self.blocks.get(&height) {
             Some(metadata) if metadata.block_hash() == chain_state.block_hash() => {}
-            Some(_) => return Err(WalletError::ChainDiscontinuity(height)),
+            Some(metadata) => {
+                return Err(WalletError::ChainDiscontinuity(
+                    ScanError::BlockHashMismatch {
+                        at_height: height,
+                        stored: metadata.block_hash(),
+                        scanned: chain_state.block_hash(),
+                    },
+                ))
+            }
             None => {}
         }
 
@@ -647,6 +678,7 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
         &mut self,
         _account_id: AccountId,
         n: usize,
+        _expiry: TransactionExpiry,
     ) -> Result<Vec<(TransparentAddress, TransparentAddressMetadata)>, WalletError> {
         if n == 0 {
             return Ok(Vec::new());
@@ -658,6 +690,7 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
         &mut self,
         _account_id: AccountId,
         n: usize,
+        _expiry: TransactionExpiry,
     ) -> Result<Vec<(TransparentAddress, TransparentAddressMetadata)>, WalletError> {
         if n == 0 {
             return Ok(Vec::new());
@@ -676,7 +709,7 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
 
     fn schedule_next_check(
         &mut self,
-        _address: &TransparentAddress,
+        _address: &TransparentReceiver,
         _offset_seconds: u32,
     ) -> Result<Option<SystemTime>, WalletError> {
         Ok(None)
@@ -684,9 +717,22 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
 
     fn mark_transparent_addresses_exposed(
         &mut self,
-        exposures: &[(TransparentAddress, BlockHeight)],
+        exposures: &[(TransparentReceiver, BlockHeight)],
     ) -> Result<(), WalletError> {
         if exposures.is_empty() {
+            Ok(())
+        } else {
+            Err(WalletError::FixedAccountsOnly)
+        }
+    }
+
+    fn store_pq_p2sh_receivers(
+        &mut self,
+        _account_id: AccountId,
+        _start: PqKeyIndex,
+        receivers: &[PqP2shReceiver],
+    ) -> Result<(), WalletError> {
+        if receivers.is_empty() {
             Ok(())
         } else {
             Err(WalletError::FixedAccountsOnly)
@@ -712,26 +758,48 @@ impl<P: Parameters> Wallet<P> {
             return Ok(());
         };
 
+        let discontinuity = |prev_height, new_height| {
+            WalletError::ChainDiscontinuity(ScanError::BlockHeightDiscontinuity {
+                prev_height,
+                new_height,
+            })
+        };
+        let hash_mismatch = |at_height, stored, scanned| {
+            WalletError::ChainDiscontinuity(ScanError::BlockHashMismatch {
+                at_height,
+                stored,
+                scanned,
+            })
+        };
         if from_tip.block_height() + 1 != first.height() {
-            return Err(WalletError::ChainDiscontinuity(first.height()));
+            return Err(discontinuity(from_tip.block_height(), first.height()));
         }
         for pair in blocks.windows(2) {
             if pair[0].height() + 1 != pair[1].height() {
-                return Err(WalletError::ChainDiscontinuity(pair[1].height()));
+                return Err(discontinuity(pair[0].height(), pair[1].height()));
             }
         }
         match self.blocks.last_key_value() {
             Some((&applied_tip, metadata)) if applied_tip == from_tip.block_height() => {
                 if metadata.block_hash() != from_tip.block_hash() {
-                    return Err(WalletError::ChainDiscontinuity(applied_tip));
+                    return Err(hash_mismatch(
+                        applied_tip,
+                        metadata.block_hash(),
+                        from_tip.block_hash(),
+                    ));
                 }
             }
-            Some((&applied_tip, _)) => return Err(WalletError::ChainDiscontinuity(applied_tip)),
+            Some((&applied_tip, _)) => return Err(discontinuity(applied_tip, first.height())),
             None => {
-                if from_tip.block_height() != self.seed.block_height()
-                    || from_tip.block_hash() != self.seed.block_hash()
-                {
-                    return Err(WalletError::ChainDiscontinuity(from_tip.block_height()));
+                if from_tip.block_height() != self.seed.block_height() {
+                    return Err(discontinuity(self.seed.block_height(), first.height()));
+                }
+                if from_tip.block_hash() != self.seed.block_hash() {
+                    return Err(hash_mismatch(
+                        self.seed.block_height(),
+                        self.seed.block_hash(),
+                        from_tip.block_hash(),
+                    ));
                 }
             }
         }
@@ -749,9 +817,24 @@ impl<P: Parameters> Wallet<P> {
         let mut ironwood_tree = clone_shard_tree(&self.ironwood_tree)?;
         for block in &blocks {
             let height = block.height();
-            append_block_commitments(&mut sapling_tree, block.sapling(), height)?;
-            append_block_commitments(&mut orchard_tree, block.orchard(), height)?;
-            append_block_commitments(&mut ironwood_tree, block.ironwood(), height)?;
+            append_block_commitments(
+                &mut sapling_tree,
+                block.sapling(),
+                ShieldedPool::Sapling,
+                height,
+            )?;
+            append_block_commitments(
+                &mut orchard_tree,
+                block.orchard(),
+                ShieldedPool::Orchard,
+                height,
+            )?;
+            append_block_commitments(
+                &mut ironwood_tree,
+                block.ironwood(),
+                ShieldedPool::Ironwood,
+                height,
+            )?;
         }
         self.sapling_tree = sapling_tree;
         self.orchard_tree = orchard_tree;

@@ -2,7 +2,7 @@
 name = "zns-mint"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.91"
 publish = false
 
 [features]
@@ -68,23 +68,23 @@ zebra-indexer-proto = "3.1"
 # payments from users. Registry (account 1) is name-notes-only (Orchard). Both
 # accounts derive all enabled pools via `from_seed`; the Registry's Sapling and
 # Transparent components are unused (its address is not published).
-zcash_keys = { version = "0.17", default-features = false, features = ["orchard", "sapling", "transparent-inputs"] }
-zcash_protocol = { version = "0.11", default-features = false }
+zcash_keys = { version = "0.18", default-features = false, features = ["orchard", "sapling", "transparent-inputs"] }
+zcash_protocol = { version = "0.12", default-features = false }
 
 # Address parsing for OTP relay (extracting Orchard receiver from UA string).
 # Already a transitive dep via zcash_keys; listed direct for importability.
-zcash_address = "0.14"
+zcash_address = "0.15"
 
 # Transparent key types (Treasury accepts transparent payments from users).
 # The workspace crate is `zcash_transparent`, published as `transparent`.
-transparent = { package = "zcash_transparent", version = "0.11", default-features = false }
+transparent = { package = "zcash_transparent", version = "0.13", default-features = false }
 zip32 = "0.3"
 
 # Block parsing
-zcash_primitives = { version = "0.31", default-features = false, features = ["unsafe-zns", "non-standard-fees"] }
-sapling = { package = "sapling-crypto", version = "0.9", default-features = false, features = ["multicore"] }
+zcash_primitives = { version = "0.32", default-features = false, features = ["unsafe-zns", "non-standard-fees"] }
+sapling = { package = "sapling-crypto", version = "0.10", default-features = false, features = ["multicore"] }
 # Sapling parameter loading: size and BLAKE2b-512 checks, then parsing.
-zcash_proofs = "0.31"
+zcash_proofs = "0.32"
 
 # ZIP-321 payment requests for upstream proposal construction
 # (`propose_transfer` consumes a `zip321::TransactionRequest`).
@@ -98,7 +98,7 @@ zcash_client_backend = { version = "0.25", default-features = false, features = 
 # is built from an rseed derived from its record. The fork lives at
 # https://github.com/zcashme/orchard and is unified with the librustzcash
 # graph via the [patch.crates-io] git tag.
-orchard = { version = "0.16.0", default-features = false, features = ["unsafe-zns", "circuit", "multicore"] }
+orchard = { version = "0.17", default-features = false, features = ["unsafe-zns", "circuit", "multicore"] }
 shardtree = "0.8"
 metrics = "0.24.6"
 metrics-exporter-prometheus = { version = "0.18.3", default-features = false }

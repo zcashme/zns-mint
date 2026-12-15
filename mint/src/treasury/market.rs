@@ -68,7 +68,7 @@ pub fn transparent_payments(block: &Block) -> Vec<(TransparentAddress, Zatoshis)
         .iter()
         .filter_map(|tx| tx.transparent_bundle())
         .flat_map(|bundle| {
-            bundle.vout.iter().filter_map(|out| {
+            bundle.vout().iter().filter_map(|out| {
                 let addr = out.recipient_address()?;
                 Some((addr, out.value()))
             })

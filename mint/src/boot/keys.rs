@@ -1,6 +1,6 @@
 use std::marker::PhantomData;
 
-use orchard::keys::{FullViewingKey, SpendAuthorizingKey};
+use orchard::keys::{FullViewingKey, SpendAuthorizingKey, SpendingKey};
 use secrecy::{ExposeSecret, Secret};
 use zcash_client_backend::data_api::wallet::SpendingKeys;
 use zcash_keys::address::UnifiedAddress;
@@ -32,6 +32,7 @@ impl MintAccount for Registry {
 
 pub struct AccountKeys<A: MintAccount> {
     spending: UnifiedSpendingKey,
+    orchard: SpendingKey,
     marker: PhantomData<fn() -> A>,
 }
 
@@ -42,8 +43,10 @@ impl<A: MintAccount> AccountKeys<A> {
     fn derive(seed: &Secret<[u8; 32]>) -> Self {
         let usk = UnifiedSpendingKey::from_seed(&NETWORK, seed.expose_secret(), A::ACCOUNT_ID)
             .expect("FATAL: key derivation");
+        let orchard = usk.orchard().expect("FATAL: key derivation").clone();
         Self {
             spending: usk,
+            orchard,
             marker: PhantomData,
         }
     }
@@ -53,11 +56,11 @@ impl<A: MintAccount> AccountKeys<A> {
     }
 
     pub(crate) fn orchard_ask(&self) -> SpendAuthorizingKey {
-        self.spending.orchard().into()
+        (&self.orchard).into()
     }
 
     pub(crate) fn orchard_fvk(&self) -> FullViewingKey {
-        self.spending.orchard().into()
+        (&self.orchard).into()
     }
 }
 

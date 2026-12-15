@@ -1,4 +1,6 @@
-use transparent::keys::{IncomingViewingKey, NonHardenedChildIndex, TransparentKeyScope};
+use zcash_keys::keys::transparent::{
+    AccountPrivKey, IncomingViewingKey, NonHardenedChildIndex, TransparentKeyScope,
+};
 use zcash_protocol::consensus::{NetworkConstants, Parameters};
 
 use crate::{REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
@@ -69,11 +71,8 @@ impl AnchorMaterial {
     }
 }
 
-fn treasury_account_key<P: Parameters>(
-    network: &P,
-    seed: &[u8; 32],
-) -> transparent::keys::AccountPrivKey {
-    transparent::keys::AccountPrivKey::from_seed(
+fn treasury_account_key<P: Parameters>(network: &P, seed: &[u8; 32]) -> AccountPrivKey {
+    AccountPrivKey::from_seed(
         network,
         seed,
         AccountId::try_from(TREASURY_ACCOUNT).expect("FATAL: Treasury account id"),

@@ -2,7 +2,7 @@
 name = "zns-integration-tests"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.91"
 license = "MIT"
 publish = false
 description = "Cross-stack harness for ZNS: zebra, zallet, mint"
@@ -21,18 +21,18 @@ tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 
 # Same ZNS Ironwood graph as zns-mint (patched orchard + zcash_primitives).
-orchard = { version = "0.16", default-features = false, features = ["unsafe-zns", "circuit", "multicore"] }
-transparent = { package = "zcash_transparent", version = "0.11", default-features = false, features = ["transparent-inputs"] }
+orchard = { version = "0.17", default-features = false, features = ["unsafe-zns", "circuit", "multicore"] }
+transparent = { package = "zcash_transparent", version = "0.13", default-features = false, features = ["transparent-inputs"] }
 # `decrypt_transaction`: what the Treasury paid out, recovered with its own keys.
 zcash_client_backend = { version = "0.25", default-features = false, features = ["orchard"] }
-zcash_keys = { version = "0.17", default-features = false, features = ["orchard", "sapling", "transparent-inputs"] }
-zcash_primitives = { version = "0.31", default-features = false, features = ["std", "circuits", "multicore", "transparent-inputs", "unsafe-zns"] }
-zcash_protocol = { version = "0.11", default-features = false, features = ["local-consensus"] }
-zcash_script = "0.6"
+zcash_keys = { version = "0.18", default-features = false, features = ["orchard", "sapling", "transparent-inputs"] }
+zcash_primitives = { version = "0.32", default-features = false, features = ["std", "circuits", "multicore", "transparent-inputs", "unsafe-zns"] }
+zcash_protocol = { version = "0.12", default-features = false, features = ["local-consensus"] }
+zcash_script = "0.7"
 zip32 = "0.3"
 # `decrypt` is zns-verify's standard Ironwood trial decryption. Ceremony/claim
 # still need orchard for proving.
-zns-verify = { version = "0.3", features = ["decrypt"] }
+zns-verify = { version = "0.4", features = ["decrypt"] }
 # Orchard's diversify hash, for the Registry address's g_d.
 group = "0.14"
 pasta_curves = "0.6"
@@ -42,8 +42,19 @@ zns-canon = { path = "../canon", features = ["non-tee"] }
 zns-mint = { path = "../mint", features = ["regtest"] }
 
 [patch.crates-io]
-orchard = { git = "https://github.com/zcashme/orchard.git", tag = "zns-orchard-v0.16.0.2" }
-zcash_primitives = { git = "https://github.com/zcashme/zns-zcash_primitives.git", tag = "zns-zcash_primitives-v0.31.0.2" }
+orchard = { git = "https://github.com/zcashme/orchard.git", tag = "zns-orchard-v0.17.0" }
+zcash_primitives = { git = "https://github.com/zcashme/zns-zcash_primitives.git", tag = "zns-zcash_primitives-v0.32.0" }
+zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "99b07e291458c3c94e836471d707838632e8d620" }
+zcash_client_backend = { git = "https://github.com/zcash/librustzcash", rev = "99b07e291458c3c94e836471d707838632e8d620" }
+zcash_encoding = { git = "https://github.com/zcash/librustzcash", rev = "99b07e291458c3c94e836471d707838632e8d620" }
+zcash_keys = { git = "https://github.com/zcash/librustzcash", rev = "99b07e291458c3c94e836471d707838632e8d620" }
+zcash_proofs = { git = "https://github.com/zcash/librustzcash", rev = "99b07e291458c3c94e836471d707838632e8d620" }
+zcash_protocol = { git = "https://github.com/zcash/librustzcash", rev = "99b07e291458c3c94e836471d707838632e8d620" }
+zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "99b07e291458c3c94e836471d707838632e8d620" }
+zip321 = { git = "https://github.com/zcash/librustzcash", rev = "99b07e291458c3c94e836471d707838632e8d620" }
+
+[patch."https://github.com/zcash/librustzcash"]
+zcash_primitives = { git = "https://github.com/zcashme/zns-zcash_primitives.git", tag = "zns-zcash_primitives-v0.32.0" }
 
 [features]
 # The tests that need zebrad and zallet. Daily turns this on; PR CI does not,

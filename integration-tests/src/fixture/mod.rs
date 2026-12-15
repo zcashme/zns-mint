@@ -8,11 +8,12 @@ use rand::rngs::SysRng;
 use serde::Deserialize;
 use serde_json::json;
 use transparent::builder::{
-    SpendInfo, TransparentBuilder, TransparentInputInfo, TransparentSigningSet,
+    NoPqKeys, SpendInfo, TransparentBuilder, TransparentInputInfo, TransparentSigningSet,
 };
 use transparent::bundle::OutPoint;
-use transparent::keys::{IncomingViewingKey, NonHardenedChildIndex};
+use transparent::sighash::SignableTransparentInput;
 use zcash_keys::encoding::encode_transparent_address_p;
+use zcash_keys::keys::transparent::{IncomingViewingKey, NonHardenedChildIndex};
 use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_primitives::transaction::builder::cached_orchard_proving_key;
 use zcash_primitives::transaction::components::orchard::bundle_version_for_branch;
@@ -20,7 +21,7 @@ use zcash_primitives::transaction::fees::transparent::InputSize;
 use zcash_primitives::transaction::fees::zip317::FeeRule as Zip317;
 use zcash_primitives::transaction::fees::FeeRule as _;
 use zcash_primitives::transaction::sighash::{PrecomputedSighashData, SignableInput};
-use zcash_primitives::transaction::{self, Transaction, TransactionData};
+use zcash_primitives::transaction::{self, Transaction, TransactionData, TxId};
 use zcash_protocol::consensus::{BlockHeight, BranchId, Parameters};
 use zcash_protocol::local_consensus::LocalNetwork;
 use zcash_protocol::value::{ZatBalance, Zatoshis};
@@ -74,7 +75,10 @@ pub(crate) fn account_usk(
 pub(crate) fn treasury_ua() -> Result<String> {
     let network = regtest_network();
     let usk = account_usk(&network, &DEV_SEED, 0)?;
-    let fvk = orchard::keys::FullViewingKey::from(usk.orchard());
+    let fvk = orchard::keys::FullViewingKey::from(
+        usk.orchard()
+            .ok_or_else(|| anyhow!("Treasury USK has no Orchard key"))?,
+    );
     zcash_keys::address::UnifiedAddress::from_receivers(
         Some(fvk.address_at(0u32, orchard::keys::Scope::External)),
         None,
@@ -93,6 +97,7 @@ pub fn treasury_taddr(
     let usk = account_usk(network, seed, 0)?;
     let (addr, child) = usk
         .transparent()
+        .ok_or_else(|| anyhow!("Treasury USK has no transparent key"))?
         .to_account_pubkey()
         .derive_external_ivk()
         .map_err(|e| anyhow!("external IVK: {e}"))?
@@ -111,7 +116,7 @@ struct AddressUtxo {
 
 pub(crate) struct Coin {
     pub outpoint: OutPoint,
-    pub coin: transparent::bundle::TxOut,
+    pub coin: transparent::bundle::TxOut<Zatoshis>,
 }
 
 pub(crate) async fn collect_treasury_utxos(zebra: &Zebrad, taddr: &str) -> Result<Vec<Coin>> {
@@ -132,12 +137,9 @@ pub(crate) async fn collect_treasury_utxos(zebra: &Zebrad, taddr: &str) -> Resul
             .ok_or_else(|| anyhow!("txid length"))?;
         txid.reverse();
         let outpoint = OutPoint::new(txid, utxo.output_index);
-        if outpoint.txid().to_string() != utxo.txid {
-            bail!(
-                "txid round-trip mismatch: {} vs {}",
-                outpoint.txid(),
-                utxo.txid
-            );
+        let round_trip = TxId::from_bytes(*outpoint.hash());
+        if round_trip.to_string() != utxo.txid {
+            bail!("txid round-trip mismatch: {} vs {}", round_trip, utxo.txid);
         }
         coins.push(Coin {
             outpoint,
@@ -262,7 +264,9 @@ pub(crate) fn assemble_v6_transparent_ironwood<P: Parameters>(
     network: &P,
     target: BlockHeight,
     expiry: BlockHeight,
-    transparent: Option<transparent::bundle::Bundle<transparent::builder::Unauthorized>>,
+    transparent: Option<
+        transparent::bundle::Bundle<transparent::builder::Unauthorized<Zatoshis>, Zatoshis>,
+    >,
     ironwood: UnprovenIronwood,
     signing: &TransparentSigningSet,
 ) -> Result<Transaction> {
@@ -277,18 +281,22 @@ pub(crate) fn assemble_v6_transparent_ironwood<P: Parameters>(
         None,
         Some(ironwood.clone()),
     );
-    let sighash = PrecomputedSighashData::new_zip244(unauthed)
+    let sighash = PrecomputedSighashData::new_zip244(unauthed, &())
         .unwrap_or_else(|_| unreachable!("v6 signs under ZIP 244"));
 
     let transparent = transparent
         .map(|b| {
-            b.apply_signatures(
-                |index| {
-                    *sighash
-                        .signature_hash(&SignableInput::Transparent(index))
-                        .as_ref()
+            b.try_apply_signatures(
+                |input| match input {
+                    SignableTransparentInput::Legacy(input) => Ok(*sighash
+                        .signature_hash(&SignableInput::Transparent(input))?
+                        .as_ref()),
+                    SignableTransparentInput::Pq(_) => {
+                        Err(anyhow!("the fixture spends no post-quantum coins"))
+                    }
                 },
                 signing,
+                &NoPqKeys,
             )
         })
         .transpose()?;
@@ -302,7 +310,7 @@ pub(crate) fn assemble_v6_transparent_ironwood<P: Parameters>(
         )?
         .prepare(
             UnwrapErr(SysRng),
-            *sighash.signature_hash(&SignableInput::Shielded).as_ref(),
+            *sighash.signature_hash(&SignableInput::Shielded)?.as_ref(),
         )
         .finalize()?;
 
@@ -377,7 +385,11 @@ pub(crate) fn build_ceremony_tx(
         BundleVersion::ironwood_v3().default_flags(),
         orchard::Anchor::empty_tree(),
     )?;
-    let registry_fvk = orchard::keys::FullViewingKey::from(registry_usk.orchard());
+    let registry_fvk = orchard::keys::FullViewingKey::from(
+        registry_usk
+            .orchard()
+            .ok_or_else(|| anyhow!("Registry USK has no Orchard key"))?,
+    );
     let registry_addr = registry_fvk.address_at(0u32, orchard::keys::Scope::External);
     let registry_ovk = registry_fvk.to_ovk(orchard::keys::Scope::External);
     for _ in 0..ANCHOR_POOL_SIZE {
@@ -388,7 +400,11 @@ pub(crate) fn build_ceremony_tx(
             [0; 512],
         )?;
     }
-    let treasury_fvk = orchard::keys::FullViewingKey::from(treasury_usk.orchard());
+    let treasury_fvk = orchard::keys::FullViewingKey::from(
+        treasury_usk
+            .orchard()
+            .ok_or_else(|| anyhow!("Treasury USK has no Orchard key"))?,
+    );
     let treasury_addr = treasury_fvk.address_at(0u32, orchard::keys::Scope::External);
     let treasury_ovk = treasury_fvk.to_ovk(orchard::keys::Scope::External);
     ironwood_builder.add_output(
@@ -431,6 +447,7 @@ pub async fn publish_ceremony(zebra: &Zebrad) -> Result<(u32, String)> {
 
     let sk = treasury_usk
         .transparent()
+        .ok_or_else(|| anyhow!("Treasury USK has no transparent key"))?
         .derive_external_secret_key(child)
         .map_err(|e| anyhow!("derive treasury secret key: {e}"))?;
 

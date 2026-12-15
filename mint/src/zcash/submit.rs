@@ -62,7 +62,7 @@ impl CanonicalBlockSource {
 
         match response.result() {
             Ok(returned_txid) => match TxId::from_hex(returned_txid) {
-                Some(txid) if txid == tx.txid() => Ok(SubmitOutcome::Accepted),
+                Ok(txid) if txid == tx.txid() => Ok(SubmitOutcome::Accepted),
                 _ => {
                     tracing::error!(
                         returned_txid,

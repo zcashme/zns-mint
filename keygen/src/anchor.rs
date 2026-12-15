@@ -7,7 +7,7 @@ use zcash_primitives::transaction::fees::FeeRule as _;
 use zcash_primitives::transaction::fees::transparent::InputView as _;
 use zcash_primitives::transaction::fees::zip317::FeeRule;
 use zcash_primitives::transaction::{
-    self, Authorization, TransactionData,
+    self, Authorization, TransactionData, TxVersion,
     sighash::{PrecomputedSighashData, SignableInput},
 };
 use zcash_protocol::consensus::{BlockHeight, BranchId, Parameters};
@@ -21,7 +21,7 @@ const DEFAULT_TX_EXPIRY_DELTA: u32 = 40;
 
 struct UnauthorizedTx;
 impl Authorization for UnauthorizedTx {
-    type TransparentAuth = transparent::builder::Unauthorized;
+    type TransparentAuth = transparent::builder::Unauthorized<Zatoshis>;
     type SaplingAuth = sapling::bundle::Authorized;
     type OrchardAuth =
         orchard::builder::InProgress<orchard::builder::Unproven, orchard::builder::Unauthorized>;
@@ -33,7 +33,7 @@ pub fn build_anchor_transaction<P: Parameters>(
     treasury_fvk: &orchard::keys::FullViewingKey,
     registry_fvk: &orchard::keys::FullViewingKey,
     target_height: BlockHeight,
-    inputs: &[TransparentInputInfo],
+    inputs: &[TransparentInputInfo<Zatoshis>],
 ) -> zcash_primitives::transaction::Transaction {
     let total_funded: u64 = inputs.iter().map(|i| i.coin().value().into_u64()).sum();
     tracing::info!(total_funded, inputs = inputs.len(), "building anchor tx");
@@ -46,7 +46,7 @@ pub fn build_anchor_transaction<P: Parameters>(
         .fee_required(
             network,
             target_height,
-            inputs.iter().map(|i| i.serialized_size()),
+            inputs.iter().map(|i| i.serialized_size(TxVersion::V6)),
             std::iter::empty::<usize>(),
             0,
             0,
@@ -124,13 +124,15 @@ pub fn build_anchor_transaction<P: Parameters>(
         Some(ironwood_bundle.clone()),
     );
 
-    let sighash = PrecomputedSighashData::new_zip244(unauthed_tx)
+    let sighash = PrecomputedSighashData::new_zip244(unauthed_tx, &())
         .unwrap_or_else(|_| panic!("FATAL: v6 sighash"));
 
     let authorized_transparent = transparent_bundle
         .map(|bundle| authorize_transparent(bundle, inputs, &sighash, treasury_sk));
 
-    let shielded_sighash = sighash.signature_hash(&SignableInput::Shielded);
+    let shielded_sighash = sighash
+        .signature_hash(&SignableInput::Shielded)
+        .expect("FATAL: shielded sighash");
 
     let pk = ProvingKey::build(OrchardCircuitVersion::PostNu6_3);
 
@@ -155,11 +157,11 @@ pub fn build_anchor_transaction<P: Parameters>(
 }
 
 fn authorize_transparent(
-    bundle: transparent::bundle::Bundle<transparent::builder::Unauthorized>,
-    inputs: &[TransparentInputInfo],
+    bundle: transparent::bundle::Bundle<transparent::builder::Unauthorized<Zatoshis>, Zatoshis>,
+    inputs: &[TransparentInputInfo<Zatoshis>],
     sighash: &PrecomputedSighashData<UnauthorizedTx>,
     treasury_sk: &mut secp256k1::SecretKey,
-) -> transparent::bundle::Bundle<transparent::bundle::Authorized> {
+) -> transparent::bundle::Bundle<transparent::bundle::Authorized, Zatoshis> {
     let signatures = {
         let signed: Result<
             Vec<secp256k1::ecdsa::Signature>,
@@ -177,7 +179,9 @@ fn authorize_transparent(
                     script,
                     info.coin().value(),
                 )?;
-                let digest = sighash.signature_hash(&SignableInput::Transparent(signable));
+                let digest = sighash
+                    .signature_hash(&SignableInput::Transparent(signable))
+                    .expect("FATAL: transparent sighash");
                 let msg = secp256k1::Message::from_digest(*digest.as_ref());
                 Ok(sign(msg, treasury_sk))
             })
@@ -190,6 +194,7 @@ fn authorize_transparent(
         .prepare_transparent_signatures(|input| {
             *sighash
                 .signature_hash(&SignableInput::Transparent(input))
+                .expect("FATAL: transparent sighash")
                 .as_ref()
         })
         .expect("FATAL: prepare transparent signatures")

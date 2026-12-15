@@ -132,7 +132,7 @@ fn attest(fingerprint: SeedFingerprint) -> zns_canon::attestation::Attestation {
 
 fn wait_for_funding(
     funding: &TreasuryFundingInfo,
-) -> Vec<transparent::builder::TransparentInputInfo> {
+) -> Vec<transparent::builder::TransparentInputInfo<Zatoshis>> {
     let taddr_encoded = Receiver::Transparent(*funding.address())
         .to_zcash_address(NETWORK.network_type())
         .encode();
@@ -145,7 +145,7 @@ fn wait_for_funding(
 
 fn build_anchor(
     sealed: &SealedCeremony,
-    inputs: &[transparent::builder::TransparentInputInfo],
+    inputs: &[transparent::builder::TransparentInputInfo<Zatoshis>],
 ) -> (String, String) {
     let capsule_bytes = capsule::read_capsule_file(CAPSULE_FILE)
         .unwrap_or_else(|error| panic!("FATAL: read capsule: {error}"));
@@ -339,7 +339,7 @@ fn finalize(
 
 fn poll_until_funded(
     funding: &TreasuryFundingInfo,
-) -> Vec<transparent::builder::TransparentInputInfo> {
+) -> Vec<transparent::builder::TransparentInputInfo<Zatoshis>> {
     let pubkey = funding.pubkey();
     loop {
         match check_funding(funding.address()) {
@@ -388,7 +388,7 @@ fn funding_utxos(
 fn utxo_to_input(
     u: &rpc::AddressUtxo,
     pubkey: secp256k1::PublicKey,
-) -> transparent::builder::TransparentInputInfo {
+) -> transparent::builder::TransparentInputInfo<Zatoshis> {
     let mut txid_bytes = hex::decode(&u.txid).expect("FATAL: txid hex");
     txid_bytes.reverse();
     let mut txid_arr = [0u8; 32];

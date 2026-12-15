@@ -2,9 +2,9 @@ use std::convert::Infallible;
 
 use orchard::note::Nullifier;
 use time::Timestamp;
-use transparent::keys::TransparentKeyScope;
 use zcash_client_backend::scanning::full::{decrypt_block, scan_block};
 use zcash_client_backend::scanning::SpendIdentifiers;
+use zcash_keys::keys::transparent::TransparentKeyScope;
 use zcash_primitives::block::Block;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::BlockHeight;

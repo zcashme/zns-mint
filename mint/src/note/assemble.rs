@@ -8,6 +8,7 @@ use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
 use thiserror::Error;
 use time::OffsetDateTime;
+use transparent::builder::NoPqKeys;
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::{SentTransaction, WalletWrite as _};
 use zcash_client_backend::wallet::{NoteId, ReceivedNote};
@@ -344,6 +345,7 @@ pub fn prepare(
     let built = builder
         .build(
             &Default::default(),
+            &NoPqKeys,
             &[],
             &[keys.treasury.orchard_ask(), keys.registry.orchard_ask()],
             UnwrapErr(SysRng),

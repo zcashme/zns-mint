@@ -26,7 +26,10 @@ pub struct VerifiedNameNote {
 
 fn registry_fvk() -> Result<orchard::keys::FullViewingKey> {
     let usk = account_usk(&regtest_network(), &DEV_SEED, 1)?;
-    Ok(orchard::keys::FullViewingKey::from(usk.orchard()))
+    Ok(orchard::keys::FullViewingKey::from(
+        usk.orchard()
+            .ok_or_else(|| anyhow::anyhow!("Registry USK has no Orchard key"))?,
+    ))
 }
 
 fn commitment_keys(address: &orchard::Address) -> ([u8; 32], [u8; 32]) {

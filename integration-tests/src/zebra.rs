@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
+use zcash_protocol::consensus::{NetworkUpgrade, Parameters as _};
 use zns_mint::NETWORK;
 
 use crate::binaries::zebrad_bin;
@@ -294,11 +295,11 @@ pub(crate) fn zebrad_toml(
     cache_dir: &str,
 ) -> String {
     let [nu5, nu6, nu6_1, nu6_2, nu6_3] = [
-        NETWORK.nu5,
-        NETWORK.nu6,
-        NETWORK.nu6_1,
-        NETWORK.nu6_2,
-        NETWORK.nu6_3,
+        NETWORK.activation_height(NetworkUpgrade::Nu5),
+        NETWORK.activation_height(NetworkUpgrade::Nu6),
+        NETWORK.activation_height(NetworkUpgrade::Nu6_1),
+        NETWORK.activation_height(NetworkUpgrade::Nu6_2),
+        NETWORK.activation_height(NetworkUpgrade::Nu6_3),
     ]
     .map(|height| {
         u32::from(height.expect("the regtest network sets every upgrade zebrad is told"))
