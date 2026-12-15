@@ -28,6 +28,7 @@ use zcash_client_backend::proposal::Proposal;
 use zcash_client_backend::util::SystemClock;
 use zcash_client_backend::wallet::{NoteId, OvkPolicy};
 use zcash_keys::address::{Address, UnifiedAddress};
+#[allow(deprecated)]
 use zcash_primitives::transaction::fees::zip317::{
     FeeError, FeeRule, GRACE_ACTIONS, MARGINAL_FEE, P2PKH_STANDARD_INPUT_SIZE,
     P2PKH_STANDARD_OUTPUT_SIZE,
@@ -100,6 +101,7 @@ pub enum BuildFailure<ProposalError, TransactionError> {
     Transaction(TransactionError),
 }
 
+#[allow(deprecated)]
 pub fn issue_refund(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
@@ -181,6 +183,7 @@ pub fn issue_refund(
     ))
 }
 
+#[allow(deprecated)]
 fn propose_vault_sweep(
     wallet: &mut Wallet<Network>,
     fee_rule: &FeeRule,
@@ -276,6 +279,7 @@ pub fn sweep_to_vault(
     ))
 }
 
+#[allow(deprecated)]
 fn challenge(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,

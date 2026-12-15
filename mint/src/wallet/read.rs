@@ -10,21 +10,23 @@ use shardtree::store::ShardStore;
 use thiserror::Error;
 use transparent::address::TransparentAddress;
 use transparent::bundle::OutPoint;
-use transparent::keys::TransparentKeyScope;
 use zcash_client_backend::data_api::error::FindAccountForAddressError;
 use zcash_client_backend::data_api::locking::{LockFilter, LockedInputPolicy};
 use zcash_client_backend::data_api::scanning::ScanRange;
 use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, TargetHeight};
 use zcash_client_backend::data_api::{
     defaults, Account as UpstreamAccount, AccountBalance, AccountPurpose, AccountSource,
-    AddressInfo, Balance, BlockMetadata, NullifierQuery, Progress, Ratio,
+    AddressInfo, Balance, BlockMetadata, NullifierQuery, PqReceiverRequest, Progress, Ratio,
     ReceivedTransactionOutput, SeedRelevance, TransactionDataRequest, TransactionStatus,
     TransparentBalances, WalletRead, WalletSummary, Zip32Derivation,
 };
+use zcash_client_backend::scanning::ScanError;
 use zcash_client_backend::wallet::{NoteId, OutputRef, ReceivedNote, TransparentAddressMetadata};
-use zcash_keys::address::{Address, UnifiedAddress};
+use zcash_keys::address::{Address, TransparentReceiver, UnifiedAddress};
+use zcash_keys::keys::transparent::TransparentKeyScope;
 use zcash_keys::keys::{UnifiedAddressRequest, UnifiedFullViewingKey, UnifiedIncomingViewingKey};
 use zcash_primitives::block::BlockHash;
+#[allow(deprecated)]
 use zcash_primitives::transaction::fees::zip317::MARGINAL_FEE;
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::{self, BlockHeight};
@@ -36,14 +38,14 @@ use zip32::{AccountId, Scope};
 use super::Wallet;
 use crate::{REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[derive(Clone, Debug, Error)]
 pub enum WalletError {
     #[error("operation is not supported by the fixed Treasury/Registry wallet")]
     FixedAccountsOnly,
     #[error("unknown account {}", u32::from(*.0))]
     AccountUnknown(AccountId),
-    #[error("chain discontinuity detected at or before height {0}")]
-    ChainDiscontinuity(BlockHeight),
+    #[error("chain discontinuity: {0}")]
+    ChainDiscontinuity(ScanError),
     #[error("no retained checkpoint at or below height {0}")]
     TruncationTargetUnavailable(BlockHeight),
     #[error("note commitment tree error: {0}")]
@@ -152,6 +154,7 @@ where
 
 impl<P: consensus::Parameters> Wallet<P> {
     #[allow(clippy::too_many_arguments)]
+    #[allow(deprecated)]
     pub(super) fn add_note_to_balance(
         &self,
         balances: &mut HashMap<AccountId, AccountBalance>,
@@ -490,7 +493,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     fn get_transparent_receiver_accounts(
         &self,
     ) -> Result<
-        HashMap<TransparentAddress, (Self::AccountId, Option<TransparentKeyScope>)>,
+        HashMap<TransparentReceiver, (Self::AccountId, Option<TransparentKeyScope>)>,
         Self::Error,
     > {
         Ok(HashMap::new())
@@ -501,7 +504,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         _account: Self::AccountId,
         _include_change: bool,
         _include_standalone: bool,
-    ) -> Result<HashMap<TransparentAddress, TransparentAddressMetadata>, Self::Error> {
+    ) -> Result<HashMap<TransparentReceiver, TransparentAddressMetadata>, Self::Error> {
         Ok(HashMap::new())
     }
 
@@ -526,8 +529,15 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     fn get_transparent_address_metadata(
         &self,
         _account: Self::AccountId,
-        _address: &TransparentAddress,
+        _address: &TransparentReceiver,
     ) -> Result<Option<TransparentAddressMetadata>, Self::Error> {
+        Ok(None)
+    }
+
+    fn pq_p2sh_receiver_request(
+        &self,
+        _account_id: Self::AccountId,
+    ) -> Result<Option<PqReceiverRequest<Self::AccountId>>, Self::Error> {
         Ok(None)
     }
 

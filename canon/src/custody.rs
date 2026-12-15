@@ -41,7 +41,7 @@ impl TryFrom<Raw> for Manifest {
             seed_fingerprint: SeedFingerprint::from_str(raw.seed_fingerprint.trim())
                 .map_err(|_| "invalid seed fingerprint")?,
             anchor_txid: TxId::from_hex(raw.anchor_txid.trim())
-                .ok_or("anchor txid is not 64 hex digits")?,
+                .map_err(|_| "anchor txid is not 64 hex digits")?,
             birthday: BlockHeight::from_u32(raw.birthday),
         })
     }

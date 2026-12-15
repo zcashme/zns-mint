@@ -125,7 +125,7 @@ async fn main() {
                 };
                 if tx
                     .transparent_bundle()
-                    .is_some_and(|bundle| !bundle.vin.is_empty())
+                    .is_some_and(|bundle| bundle.has_inputs())
                 {
                     continue;
                 }

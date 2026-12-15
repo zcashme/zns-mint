@@ -1,5 +1,29 @@
 # Changelog
 
+## The mint follows NU8 (#761)
+
+2026-12-15
+
+The mint builds on `zcash_protocol` 0.12, `zcash_primitives` 0.32 and
+`orchard` 0.17, the first releases that know NU8, which activates on
+Mainnet at block 3,685,000. From that height it signs with NU8's branch
+ID, `0x42E13092`, and it reads NU8 blocks: a V7 coinbase, V7
+transactions and post-quantum transparent inputs and outputs. Before, a
+block with a V7 coinbase failed to parse and the mint stopped following
+the chain.
+
+- `zns-orchard-v0.17.0` and `zns-zcash_primitives-v0.32.0` carry the
+  Name Note output onto the NU8 releases. `zcash_client_backend` has no
+  release for them yet, so it and the other librustzcash crates come from
+  commit `99b07e29`, the one `zcash_primitives` 0.32.0 was released from.
+- A mempool transaction that spends a post-quantum transparent input waits
+  for a block, as one spending a legacy transparent input does.
+- A chain discontinuity in the wallet now names what broke, as upstream's
+  `ScanError` does: the heights, the stored and scanned block hashes, or
+  the tree sizes.
+- Fees and the dust threshold are unchanged: 1,000 zatoshis per action,
+  and 5,000 for dust until #782.
+
 ## A Dutch auction can't start more than 99 years ahead (#780)
 
 2026-12-14

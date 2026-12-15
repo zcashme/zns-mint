@@ -5,7 +5,6 @@ use std::num::NonZeroU32;
 use orchard::note::Note as OrchardNote;
 use orchard::ValuePool;
 use shardtree::store::ShardStore;
-use transparent::address::TransparentAddress;
 use transparent::bundle::OutPoint;
 use zcash_client_backend::data_api::wallet::input_selection::LockFilter;
 use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, TargetHeight};
@@ -17,8 +16,10 @@ use zcash_client_backend::fees::StandardFeeRule;
 use zcash_client_backend::wallet::{
     Note, NoteId, OutputRef, ReceivedNote, WalletTransparentOutput,
 };
+use zcash_keys::address::TransparentReceiver;
+#[allow(deprecated)]
 use zcash_primitives::transaction::fees::zip317::MARGINAL_FEE;
-use zcash_primitives::transaction::TxId;
+use zcash_primitives::transaction::{TxId, TxVersion};
 use zcash_protocol::consensus::{BlockHeight, Parameters, H0};
 use zcash_protocol::value::Zatoshis;
 use zcash_protocol::ShieldedPool;
@@ -204,6 +205,7 @@ impl<P: Parameters> Wallet<P> {
         notes
     }
 
+    #[allow(deprecated)]
     fn everything_spendable(
         &self,
         account: AccountId,
@@ -396,6 +398,7 @@ impl<P: Parameters> InputSource for Wallet<P> {
         Ok(super::from_infallible(checkpoint).is_some())
     }
 
+    #[allow(deprecated)]
     fn select_spendable_notes(
         &self,
         account: Self::AccountId,
@@ -545,7 +548,7 @@ impl<P: Parameters> InputSource for Wallet<P> {
 
     fn get_spendable_transparent_outputs(
         &self,
-        _address: &TransparentAddress,
+        _address: &TransparentReceiver,
         _target_height: TargetHeight,
         _confirmations_policy: ConfirmationsPolicy,
         _output_filter: CoinbaseFilter,
@@ -558,9 +561,10 @@ impl<P: Parameters> InputSource for Wallet<P> {
         &self,
         _account: Self::AccountId,
         _target_height: TargetHeight,
+        _tx_version: TxVersion,
         _confirmations_policy: ConfirmationsPolicy,
         _output_filter: CoinbaseFilter,
-        _address_allow_list: Option<&[TransparentAddress]>,
+        _address_allow_list: Option<&[TransparentReceiver]>,
         _target_value: TargetValue,
         _max_inputs: usize,
         _fee_rule: &StandardFeeRule,

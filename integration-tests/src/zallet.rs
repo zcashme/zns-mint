@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use tempfile::TempDir;
-use zcash_protocol::consensus::BranchId;
+use zcash_protocol::consensus::{BranchId, NetworkUpgrade, Parameters as _};
 use zns_mint::NETWORK;
 
 use crate::binaries::zallet_bin;
@@ -411,11 +411,26 @@ fn zallet_toml(
     zallet_rpc_port: u16,
 ) -> String {
     let nuparams = [
-        (BranchId::Nu5, NETWORK.nu5),
-        (BranchId::Nu6, NETWORK.nu6),
-        (BranchId::Nu6_1, NETWORK.nu6_1),
-        (BranchId::Nu6_2, NETWORK.nu6_2),
-        (BranchId::Nu6_3, NETWORK.nu6_3),
+        (
+            BranchId::Nu5,
+            NETWORK.activation_height(NetworkUpgrade::Nu5),
+        ),
+        (
+            BranchId::Nu6,
+            NETWORK.activation_height(NetworkUpgrade::Nu6),
+        ),
+        (
+            BranchId::Nu6_1,
+            NETWORK.activation_height(NetworkUpgrade::Nu6_1),
+        ),
+        (
+            BranchId::Nu6_2,
+            NETWORK.activation_height(NetworkUpgrade::Nu6_2),
+        ),
+        (
+            BranchId::Nu6_3,
+            NETWORK.activation_height(NetworkUpgrade::Nu6_3),
+        ),
     ]
     .map(|(branch, height)| {
         let height = height.expect("the regtest network sets every upgrade zallet is told");
