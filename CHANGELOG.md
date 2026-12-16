@@ -4,31 +4,12 @@
 
 2026-12-16
 
-A request, an access code answer or a Name Note may now carry a unified
-address of Revision 0 (`u1…`) or Revision 2 (`zu1…` or `tu1…`), so
-wallets that hand out Revision 2 addresses after NU8 can claim and hold
-names. Before, a Revision 2 address was refused and its payment kept.
-
-The mint keeps each address as `zcash_address`'s unified container, which
-remembers the form it was decoded from, and writes it back with that
-container's own encoding: in a Name Note, an access code challenge, a buy
-quote and a confirmation. Before, it kept `zcash_keys`'s
-`UnifiedAddress`, which forgets that form, and re-encoded it its own way.
-
-- An address is accepted only if upstream's decoder reads it, upstream
-  would also produce it at the same revision, and it encodes back to the
-  text it came from, letter case aside. A Revision 0 address with a
-  post-quantum receiver, which a reader may accept but no wallet may
-  produce, is refused. Before, the mint took one and wrote it into a Name
-  Note as a Revision 2 address that boot then refused to read.
-- A controller still needs an Orchard receiver, for its access codes and
-  confirmations, so a post-quantum-only `tu1…` address can't hold a name.
-  An address with metadata is still refused.
-- An address is the same controller only in the same form: a `u1…` and a
-  `zu1…` for the same keys are different controllers.
-- An all-uppercase address is accepted and written in lowercase.
-- The resolver must read Revision 2 Name Notes before a mint with this
-  change goes live.
+Requests and Name Notes may carry a Revision 0 (`u1…`) or Revision 2
+(`zu1…`, `tu1…`) unified address, kept as `zcash_address`'s container and
+written back in the form it came in. A controller still needs an Orchard
+receiver, and a Revision 0 address with a post-quantum receiver is
+refused instead of being written as one boot can't read. The resolver must
+read Revision 2 Name Notes before this goes live.
 
 ## The mint follows NU8 (#783)
 
