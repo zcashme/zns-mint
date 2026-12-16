@@ -1,5 +1,6 @@
 use transparent::address::TransparentAddress;
-use zcash_keys::address::{Address, UnifiedAddress};
+use zcash_address::unified;
+use zcash_keys::address::Address;
 use zcash_protocol::consensus::{target_time_between, BlockHeight, Parameters};
 use zcash_protocol::value::Zatoshis;
 
@@ -49,14 +50,14 @@ impl Ask {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listing {
     pub name: Name,
-    pub ua: UnifiedAddress,
+    pub ua: unified::Address,
     pub pay_to: TransparentAddress,
     pub ask: Ask,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuyTerms {
-    pub seller: UnifiedAddress,
+    pub seller: unified::Address,
     pub pay_to: TransparentAddress,
     pub price: Zatoshis,
     pub dutch: bool,

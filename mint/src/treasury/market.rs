@@ -2,7 +2,7 @@ use std::str;
 
 use time::{Duration, Timestamp};
 use transparent::address::TransparentAddress;
-use zcash_keys::address::UnifiedAddress;
+use zcash_address::unified::{self, Encoding as _};
 use zcash_primitives::block::Block;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::{BlockHeight, Parameters};
@@ -19,7 +19,7 @@ use crate::registry::Registry;
 pub struct BuyOtp {
     pub code: OtpCode,
     pub name: Name,
-    pub ua: UnifiedAddress,
+    pub ua: unified::Address,
     pub dutch: Option<(Zatoshis, Timestamp)>,
 }
 
@@ -30,7 +30,7 @@ impl BuyOtp {
             format!(
                 "ZNS:dutch:{otp}:{}:{}:{}:{}",
                 self.name.as_str(),
-                self.ua.encode(network),
+                self.ua.encode(&network.network_type()),
                 encode_zec(price),
                 until.as_seconds(),
             )
@@ -38,7 +38,7 @@ impl BuyOtp {
             format!(
                 "ZNS:buyotp:{otp}:{}:{}",
                 self.name.as_str(),
-                self.ua.encode(network),
+                self.ua.encode(&network.network_type()),
             )
         };
         MemoBytes::from_bytes(text.as_bytes()).expect("a buy quote is shorter than its Name Note")
@@ -92,8 +92,8 @@ enum Phase {
 #[derive(Clone)]
 struct Sale {
     name: Name,
-    buyer: UnifiedAddress,
-    seller: UnifiedAddress,
+    buyer: unified::Address,
+    seller: unified::Address,
     held: NameCommitment,
     term: Expiry,
     dutch: bool,
@@ -173,7 +173,7 @@ impl Market {
 
     pub fn observe(
         &mut self,
-        holder: impl Fn(&Name) -> Option<UnifiedAddress>,
+        holder: impl Fn(&Name) -> Option<unified::Address>,
         payments: &[(TransparentAddress, Zatoshis)],
         mtp: Timestamp,
         height: BlockHeight,
@@ -234,7 +234,7 @@ impl Market {
         !self.sales.iter().any(|sale| sale.name == *name)
     }
 
-    pub fn allows_buy(&self, name: &Name, buyer: &UnifiedAddress) -> Result<(), MarketRefusal> {
+    pub fn allows_buy(&self, name: &Name, buyer: &unified::Address) -> Result<(), MarketRefusal> {
         match self.sales.iter().find(|sale| sale.name == *name) {
             Some(sale) if sale.dutch && matches!(sale.phase, Phase::Paid { .. }) => {
                 Err(MarketRefusal::Sold)
@@ -251,7 +251,7 @@ impl Market {
     pub fn open_buy(
         &mut self,
         name: &Name,
-        buyer: &UnifiedAddress,
+        buyer: &unified::Address,
         request: TxId,
         terms: BuyTerms,
         code: OtpCode,

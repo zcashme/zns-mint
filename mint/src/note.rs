@@ -7,7 +7,7 @@ use orchard::note::{ExtractedNoteCommitment, Nullifier};
 use orchard::note_encryption::IronwoodDomain;
 use orchard::value::NoteValue;
 use time::{Duration, Timestamp};
-use zcash_address::unified::{Address, Container as _, Encoding, Revision};
+use zcash_address::unified::{Address, Container as _, Encoding};
 use zcash_keys::address::UnifiedAddress;
 use zcash_primitives::block::Block;
 use zcash_primitives::transaction::TxId;
@@ -125,46 +125,52 @@ impl NameCommitment {
     }
 }
 
-pub(crate) fn decode_controller_ua<P: Parameters>(
-    network: &P,
-    ua_str: &str,
-) -> Option<UnifiedAddress> {
-    decode_record_ua(network, ua_str).filter(UnifiedAddress::has_orchard)
+pub(crate) fn decode_controller_ua<P: Parameters>(network: &P, ua_str: &str) -> Option<Address> {
+    decode_ua(network, ua_str, UnifiedAddress::has_orchard)
 }
 
-fn decode_record_ua<P: Parameters>(network: &P, ua_str: &str) -> Option<UnifiedAddress> {
-    let (net, revision, container) = Address::decode(ua_str).ok()?;
-    if net != network.network_type()
-        || revision != Revision::R0
-        || !container.metadata_items().is_empty()
-    {
+fn decode_record_ua<P: Parameters>(network: &P, ua_str: &str) -> Option<Address> {
+    decode_ua(network, ua_str, |ua| ua.has_orchard() || ua.has_sapling())
+}
+
+fn decode_ua<P: Parameters>(
+    network: &P,
+    ua_str: &str,
+    receives: impl Fn(&UnifiedAddress) -> bool,
+) -> Option<Address> {
+    let (net, revision, decoded) = Address::decode(ua_str).ok()?;
+    if net != network.network_type() || !decoded.metadata_items().is_empty() {
         return None;
     }
-    let ua = UnifiedAddress::try_from(container).ok()?;
-    (ua.unknown().is_empty() && (ua.has_orchard() || ua.has_sapling())).then_some(ua)
+    let container = Address::try_from_items(revision, decoded.items_as_parsed().to_vec()).ok()?;
+    if !container.encode(&net).eq_ignore_ascii_case(ua_str) {
+        return None;
+    }
+    let ua = UnifiedAddress::try_from(container.clone()).ok()?;
+    (ua.unknown().is_empty() && receives(&ua)).then_some(container)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NameNote {
     Claim {
         name: Name,
-        ua: UnifiedAddress,
+        ua: Address,
         expires_at: Expiry,
     },
     Update {
         name: Name,
-        ua: UnifiedAddress,
+        ua: Address,
         expires_at: Expiry,
         prev: NameCommitment,
     },
     Release {
         name: Name,
-        ua: UnifiedAddress,
+        ua: Address,
         prev: NameCommitment,
     },
     Sale {
         name: Name,
-        ua: UnifiedAddress,
+        ua: Address,
         expires_at: Expiry,
         prev: NameCommitment,
     },
@@ -175,7 +181,7 @@ pub enum NameNote {
     },
     Delist {
         name: Name,
-        ua: UnifiedAddress,
+        ua: Address,
         expires_at: Expiry,
         prev: NameCommitment,
     },
@@ -204,7 +210,7 @@ impl NameNote {
         }
     }
 
-    pub fn ua(&self) -> &UnifiedAddress {
+    pub fn ua(&self) -> &Address {
         match self {
             NameNote::Claim { ua, .. }
             | NameNote::Update { ua, .. }
@@ -268,7 +274,7 @@ impl NameNote {
             "{}:{}:{}:{}{}",
             self.action().as_str(),
             self.name().as_str(),
-            self.ua().encode(params),
+            self.ua().encode(&params.network_type()),
             String::from_utf8(expires_field).unwrap(),
             terms,
         )

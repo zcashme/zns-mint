@@ -1,10 +1,10 @@
 use futures_util::{stream, StreamExt};
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
+use zcash_address::unified::{self, Encoding as _};
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
-use zcash_keys::address::UnifiedAddress;
-use zcash_protocol::consensus::{target_time_between, BranchId};
+use zcash_protocol::consensus::{target_time_between, BranchId, Parameters as _};
 use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::note::assemble::{self, Confirmation};
@@ -565,7 +565,7 @@ async fn main() {
                         requests.record(txid, request, paid, next_height);
                     }
                     MintInbound::Response { name, ua, memo } => {
-                        let mut refund = |to: &UnifiedAddress, amount| {
+                        let mut refund = |to: &unified::Address, amount| {
                             refunds.admit(txid, to, &name, next_height, amount)
                         };
                         if !market.allows_transition(&name) {
@@ -768,7 +768,7 @@ async fn main() {
                             %txid,
                             name = %name.as_str(),
                             paid = paid.into_u64(),
-                            ua = %ua.encode(&NETWORK),
+                            ua = %ua.encode(&NETWORK.network_type()),
                             "access code refused; payment kept"
                         );
                         continue;

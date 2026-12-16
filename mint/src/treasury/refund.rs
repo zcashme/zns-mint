@@ -1,5 +1,5 @@
 use time::{OffsetDateTime, Timestamp};
-use zcash_keys::address::UnifiedAddress;
+use zcash_address::unified;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::BlockHeight;
 use zcash_protocol::value::Zatoshis;
@@ -17,7 +17,7 @@ pub fn refund_output(paid: Zatoshis) -> Option<Zatoshis> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RefundRequest {
     payment: TxId,
-    recipient: UnifiedAddress,
+    recipient: unified::Address,
     amount: Zatoshis,
     name: Name,
     height: BlockHeight,
@@ -29,7 +29,7 @@ impl RefundRequest {
         self.payment
     }
 
-    pub fn recipient(&self) -> &UnifiedAddress {
+    pub fn recipient(&self) -> &unified::Address {
         &self.recipient
     }
 
@@ -55,7 +55,7 @@ impl RefundQueue {
     pub fn admit(
         &mut self,
         txid: TxId,
-        recipient: &UnifiedAddress,
+        recipient: &unified::Address,
         name: &Name,
         height: BlockHeight,
         refundable: Zatoshis,
@@ -66,7 +66,7 @@ impl RefundQueue {
     fn admit_with_note(
         &mut self,
         txid: TxId,
-        recipient: &UnifiedAddress,
+        recipient: &unified::Address,
         name: &Name,
         height: BlockHeight,
         refundable: Zatoshis,
@@ -102,7 +102,7 @@ impl RefundQueue {
     pub fn needs_access_code(
         &mut self,
         txid: TxId,
-        recipient: &UnifiedAddress,
+        recipient: &unified::Address,
         name: &Name,
         height: BlockHeight,
         paid: Zatoshis,
@@ -124,7 +124,7 @@ impl RefundQueue {
     pub fn already_registered(
         &mut self,
         txid: TxId,
-        recipient: &UnifiedAddress,
+        recipient: &unified::Address,
         name: &Name,
         height: BlockHeight,
         paid: Zatoshis,
@@ -146,7 +146,7 @@ impl RefundQueue {
     pub fn claim_came_first(
         &mut self,
         txid: TxId,
-        recipient: &UnifiedAddress,
+        recipient: &unified::Address,
         name: &Name,
         height: BlockHeight,
         paid: Zatoshis,
@@ -168,7 +168,7 @@ impl RefundQueue {
     pub fn claim_underpaid(
         &mut self,
         txid: TxId,
-        recipient: &UnifiedAddress,
+        recipient: &unified::Address,
         name: &Name,
         height: BlockHeight,
         paid: Zatoshis,
@@ -194,7 +194,7 @@ impl RefundQueue {
     pub fn auction_not_started(
         &mut self,
         txid: TxId,
-        recipient: &UnifiedAddress,
+        recipient: &unified::Address,
         name: &Name,
         height: BlockHeight,
         paid: Zatoshis,
@@ -227,7 +227,7 @@ impl RefundQueue {
     pub fn reserved_by_another_buyer(
         &mut self,
         txid: TxId,
-        recipient: &UnifiedAddress,
+        recipient: &unified::Address,
         name: &Name,
         height: BlockHeight,
         paid: Zatoshis,
@@ -251,7 +251,7 @@ impl RefundQueue {
     pub fn reserved_by_you(
         &mut self,
         txid: TxId,
-        recipient: &UnifiedAddress,
+        recipient: &unified::Address,
         name: &Name,
         height: BlockHeight,
         paid: Zatoshis,
@@ -275,7 +275,7 @@ impl RefundQueue {
     pub fn already_bought(
         &mut self,
         txid: TxId,
-        recipient: &UnifiedAddress,
+        recipient: &unified::Address,
         name: &Name,
         height: BlockHeight,
         paid: Zatoshis,
@@ -298,7 +298,7 @@ impl RefundQueue {
     fn refuse(
         &mut self,
         txid: TxId,
-        recipient: &UnifiedAddress,
+        recipient: &unified::Address,
         name: &Name,
         height: BlockHeight,
         paid: Zatoshis,

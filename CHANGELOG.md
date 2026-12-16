@@ -1,5 +1,16 @@
 # Changelog
 
+## The mint accepts Revision 2 addresses and writes each address as given (#785)
+
+2026-12-16
+
+Requests and Name Notes may carry a Revision 0 (`u1…`) or Revision 2
+(`zu1…`, `tu1…`) unified address, kept as `zcash_address`'s container and
+written back in the form it came in. A controller still needs an Orchard
+receiver, and a Revision 0 address with a post-quantum receiver is
+refused instead of being written as one boot can't read. The resolver must
+read Revision 2 Name Notes before this goes live.
+
 ## The mint follows NU8 (#783)
 
 2026-12-15

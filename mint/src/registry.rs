@@ -13,7 +13,7 @@ use std::fmt;
 
 use orchard::note::Nullifier;
 use time::Timestamp;
-use zcash_keys::address::UnifiedAddress;
+use zcash_address::unified;
 use zcash_protocol::consensus::BlockHeight;
 
 use crate::note::request::Request;
@@ -36,7 +36,7 @@ impl NameRecord {
         self.note.action()
     }
 
-    pub fn ua(&self) -> &UnifiedAddress {
+    pub fn ua(&self) -> &unified::Address {
         self.note.ua()
     }
 
@@ -202,7 +202,7 @@ impl Registry {
     pub fn authorize_delist(
         &self,
         name: &Name,
-        ua: &UnifiedAddress,
+        ua: &unified::Address,
         mtp: Timestamp,
     ) -> Option<NameNote> {
         let record = self.record(name)?;
@@ -220,7 +220,7 @@ impl Registry {
     pub fn authorize_claim(
         &self,
         name: Name,
-        ua: UnifiedAddress,
+        ua: unified::Address,
         term: Term,
         mtp: Timestamp,
     ) -> Option<NameNote> {
@@ -238,7 +238,7 @@ impl Registry {
     pub fn authorize_update(
         &self,
         name: &Name,
-        ua: &UnifiedAddress,
+        ua: &unified::Address,
         term: Term,
         mtp: Timestamp,
     ) -> Option<NameNote> {
@@ -255,7 +255,7 @@ impl Registry {
         })
     }
 
-    pub fn authorize_release(&self, name: &Name, ua: &UnifiedAddress) -> Option<NameNote> {
+    pub fn authorize_release(&self, name: &Name, ua: &unified::Address) -> Option<NameNote> {
         let record = self.record(name)?;
         if record.ua() != ua {
             return None;
@@ -270,7 +270,7 @@ impl Registry {
     pub fn sale_transfer(
         &self,
         name: &Name,
-        buyer: &UnifiedAddress,
+        buyer: &unified::Address,
         expires_at: Expiry,
         held: NameCommitment,
     ) -> Option<NameNote> {
