@@ -17,8 +17,6 @@ use zcash_client_backend::wallet::{
     Note, NoteId, OutputRef, ReceivedNote, WalletTransparentOutput,
 };
 use zcash_keys::address::TransparentReceiver;
-#[allow(deprecated)]
-use zcash_primitives::transaction::fees::zip317::MARGINAL_FEE;
 use zcash_primitives::transaction::{TxId, TxVersion};
 use zcash_protocol::consensus::{BlockHeight, Parameters, H0};
 use zcash_protocol::value::Zatoshis;
@@ -27,6 +25,7 @@ use zip32::{AccountId, Scope};
 
 use super::read::WalletError;
 use super::Wallet;
+use crate::treasury::fee_rule;
 
 impl<P: Parameters> Wallet<P> {
     pub(super) fn ironwood_note_is_spent(
@@ -205,7 +204,6 @@ impl<P: Parameters> Wallet<P> {
         notes
     }
 
-    #[allow(deprecated)]
     fn everything_spendable(
         &self,
         account: AccountId,
@@ -233,7 +231,10 @@ impl<P: Parameters> Wallet<P> {
                         *output.account_id() == account
                             && !exclude.contains(note_id)
                             && output.recipient_key_scope().is_some()
-                            && output.note().0.value().inner() > u64::from(MARGINAL_FEE)
+                            && output.note().0.value().inner()
+                                > u64::from(
+                                    fee_rule().marginal_fee(&self.network, target_height.into()),
+                                )
                             && !self.ironwood_note_is_spent(note_id, target_height)
                             && !eligible.contains(note_id)
                     });
@@ -398,7 +399,6 @@ impl<P: Parameters> InputSource for Wallet<P> {
         Ok(super::from_infallible(checkpoint).is_some())
     }
 
-    #[allow(deprecated)]
     fn select_spendable_notes(
         &self,
         account: Self::AccountId,
@@ -446,7 +446,7 @@ impl<P: Parameters> InputSource for Wallet<P> {
                         let value = note.note_value().expect(
                             "Ironwood note values are within valid ZEC bounds by consensus",
                         );
-                        if value <= MARGINAL_FEE {
+                        if value <= fee_rule().marginal_fee(&self.network, target_height.into()) {
                             continue;
                         }
                         accumulated = (accumulated + value).expect(

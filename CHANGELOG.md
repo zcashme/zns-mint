@@ -1,5 +1,15 @@
 # Changelog
 
+## The Treasury's dust threshold is its own action fee (#786)
+
+2026-12-16
+
+The Treasury takes its dust threshold from its fee rule, 1,000 zatoshis,
+instead of the pre-ZIP 2009 fee of 5,000. It now spends notes worth 1,001
+to 5,000 zatoshis and makes change down to 1,000, so fewer refunds need
+another input or fail to build. Notes worth 1,000 or less are still never
+spent.
+
 ## The mint accepts Revision 2 addresses and writes each address as given (#785)
 
 2026-12-16

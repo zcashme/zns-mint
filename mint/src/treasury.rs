@@ -25,15 +25,13 @@ use zcash_client_backend::data_api::wallet::{
 };
 use zcash_client_backend::data_api::{error, MaxSpendMode, WalletRead as _};
 use zcash_client_backend::fees::zip317::SingleOutputChangeStrategy;
-use zcash_client_backend::fees::{DustAction, DustOutputPolicy};
+use zcash_client_backend::fees::DustOutputPolicy;
 use zcash_client_backend::proposal::Proposal;
 use zcash_client_backend::util::SystemClock;
 use zcash_client_backend::wallet::{NoteId, OvkPolicy};
 use zcash_keys::address::Address;
-#[allow(deprecated)]
 use zcash_primitives::transaction::fees::zip317::{
-    FeeError, FeeRule, GRACE_ACTIONS, MARGINAL_FEE, P2PKH_STANDARD_INPUT_SIZE,
-    P2PKH_STANDARD_OUTPUT_SIZE,
+    FeeError, FeeRule, GRACE_ACTIONS, P2PKH_STANDARD_INPUT_SIZE, P2PKH_STANDARD_OUTPUT_SIZE,
 };
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_proofs::prover::LocalTxProver;
@@ -103,7 +101,6 @@ pub enum BuildFailure<ProposalError, TransactionError> {
     Transaction(TransactionError),
 }
 
-#[allow(deprecated)]
 pub fn issue_refund(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
@@ -132,7 +129,7 @@ pub fn issue_refund(
             fee_rule.clone(),
             None,
             ShieldedPool::Ironwood,
-            DustOutputPolicy::new(DustAction::Reject, Some(MARGINAL_FEE)),
+            DustOutputPolicy::default(),
         ),
         request,
         CONFIRMATIONS,
@@ -178,7 +175,6 @@ pub fn issue_refund(
     ))
 }
 
-#[allow(deprecated)]
 fn propose_vault_sweep(
     wallet: &mut Wallet<Network>,
     fee_rule: &FeeRule,
@@ -227,7 +223,7 @@ fn propose_vault_sweep(
             fee_rule.clone(),
             None,
             ShieldedPool::Ironwood,
-            DustOutputPolicy::new(DustAction::Reject, Some(MARGINAL_FEE)),
+            DustOutputPolicy::default(),
         ),
         request,
         CONFIRMATIONS,
@@ -274,7 +270,6 @@ pub fn sweep_to_vault(
     ))
 }
 
-#[allow(deprecated)]
 fn challenge(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
@@ -303,7 +298,7 @@ fn challenge(
             fee_rule.clone(),
             None,
             ShieldedPool::Ironwood,
-            DustOutputPolicy::new(DustAction::Reject, Some(MARGINAL_FEE)),
+            DustOutputPolicy::default(),
         ),
         request,
         CONFIRMATIONS,
