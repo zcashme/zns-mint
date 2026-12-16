@@ -78,32 +78,6 @@ pub enum SealedTo {
     IdKey,
 }
 
-impl SealedTo {
-    #[cfg(target_os = "linux")]
-    pub fn for_this_launch() -> Result<Self, TeeError> {
-        use sev::firmware::guest::{AttestationReport, Firmware};
-        use sev::parser::ByteParser;
-
-        let mut firmware = Firmware::open()
-            .map_err(|e| guest_open_error(e, "firmware open", TeeError::Attestation))?;
-        let bytes = firmware
-            .get_report(None, Some([0; 64]), None)
-            .map_err(|e| TeeError::Attestation(format!("SEV-SNP get_report: {e}")))?;
-        let report = AttestationReport::from_bytes(&bytes)
-            .map_err(|e| TeeError::Attestation(format!("parse own report: {e}")))?;
-        if report.id_key_digest == [0; 48] {
-            Ok(Self::Measurement)
-        } else {
-            Ok(Self::IdKey)
-        }
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    pub fn for_this_launch() -> Result<Self, TeeError> {
-        Err(TeeError::Unavailable)
-    }
-}
-
 pub fn sealing_tcb() -> sev::firmware::host::TcbVersion {
     sev::firmware::host::TcbVersion::new(None, 9, 0, 28, 21)
 }

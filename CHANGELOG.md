@@ -1,5 +1,15 @@
 # Changelog
 
+## The mint and zns-migrate seal only under the seed's ID key (#787)
+
+2026-12-16
+
+The mint, and zns-migrate's source, target and sign roles, now derive the ID
+key sealing key on every launch, and refuse a launch without an ID block.
+Only genesis keygen still seals under the measurement. A capsule sealed under
+the measurement no longer opens, so a guest moves to a release launched with
+an ID block before it runs this one.
+
 ## The Treasury's dust threshold is its own action fee (#786)
 
 2026-12-16

@@ -34,7 +34,7 @@ pub fn run(args: &SignArgs) -> Result<(), MigrateError> {
     let capsule = capsule::parse_capsule(&capsule_bytes)?;
     require_source_capsule(&manifest, &capsule_bytes, &capsule.fingerprint)?;
 
-    let sealing_key = derive_sealing_key(SealedTo::for_this_launch()?)?;
+    let sealing_key = derive_sealing_key(SealedTo::IdKey)?;
     let block = id_block(&manifest.to_measurement, manifest.to_guest_policy);
     let auth = {
         let seed = capsule::unseal_seed(&sealing_key, &capsule)?;
