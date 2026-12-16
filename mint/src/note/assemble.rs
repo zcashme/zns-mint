@@ -9,6 +9,7 @@ use rand::rngs::SysRng;
 use thiserror::Error;
 use time::OffsetDateTime;
 use transparent::builder::NoPqKeys;
+use zcash_address::unified::{self, Encoding as _};
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::{SentTransaction, WalletWrite as _};
 use zcash_client_backend::wallet::{NoteId, ReceivedNote};
@@ -19,7 +20,7 @@ use zcash_primitives::transaction::fees::zip317::{FeeError, FeeRule};
 use zcash_primitives::transaction::fees::FeeRule as _;
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_proofs::prover::LocalTxProver;
-use zcash_protocol::consensus::BlockHeight;
+use zcash_protocol::consensus::{BlockHeight, Parameters as _};
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 
@@ -30,7 +31,7 @@ use crate::{treasury, MintKeys, Network, EXPLORER, NETWORK, REGISTRY_ACCOUNT, TR
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Confirmation {
-    to: UnifiedAddress,
+    to: unified::Address,
     value: Zatoshis,
     memo: MemoBytes,
 }
@@ -54,14 +55,14 @@ impl Confirmation {
 
     pub fn updated(
         note: &NameNote,
-        controller: &UnifiedAddress,
+        controller: &unified::Address,
         term: Term,
         payment: TxId,
         paid: Zatoshis,
         value: Zatoshis,
     ) -> Self {
         let name = note.name().as_str();
-        let address = note.ua().encode(&NETWORK);
+        let address = note.ua().encode(&NETWORK.network_type());
         let short = format!("{}…{}", &address[..6], &address[address.len() - 4..]);
         let registered = registered(note);
         let paid = encode_zec(paid);
@@ -88,7 +89,7 @@ impl Confirmation {
 
     pub fn released(
         note: &NameNote,
-        controller: &UnifiedAddress,
+        controller: &unified::Address,
         payment: TxId,
         value: Zatoshis,
     ) -> Self {
@@ -103,7 +104,7 @@ impl Confirmation {
 
     pub fn listed(
         listing: &Listing,
-        controller: &UnifiedAddress,
+        controller: &unified::Address,
         payment: TxId,
         value: Zatoshis,
     ) -> Self {
@@ -129,7 +130,7 @@ impl Confirmation {
 
     pub fn delisted(
         note: &NameNote,
-        controller: &UnifiedAddress,
+        controller: &unified::Address,
         payment: TxId,
         value: Zatoshis,
     ) -> Self {
@@ -171,7 +172,7 @@ impl Confirmation {
         )
     }
 
-    fn new(to: &UnifiedAddress, value: Zatoshis, name: &Name, head: String) -> Self {
+    fn new(to: &unified::Address, value: Zatoshis, name: &Name, head: String) -> Self {
         let text = format!(
             "{head}\n\n{EXPLORER}?name={}\n\n\
              ZNS never asks for payment or codes in a memo you didn't request.",
@@ -320,10 +321,12 @@ pub fn prepare(
             .map_err(PrepareError::Builder)?;
     }
 
+    let confirmed = UnifiedAddress::try_from(confirmation.to.clone())
+        .expect("every request address has an Orchard receiver, and no live name lacks one");
     builder
         .add_ironwood_output::<FeeError>(
             Some(treasury_fvk.to_ovk(Scope::External)),
-            *confirmation.to.orchard().expect(
+            *confirmed.orchard().expect(
                 "every request address has an Orchard receiver, and no live name lacks one",
             ),
             confirmation.value,

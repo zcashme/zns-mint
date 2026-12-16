@@ -13,6 +13,8 @@ use std::convert::Infallible;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
 use thiserror::Error;
+use zcash_address::unified;
+use zcash_address::{ToAddress as _, ZcashAddress};
 use zcash_client_backend::data_api::locking::LockedInputPolicy;
 use zcash_client_backend::data_api::wallet::input_selection::{
     GreedyInputSelector, GreedyInputSelectorError, SpendPolicy,
@@ -27,7 +29,7 @@ use zcash_client_backend::fees::{DustAction, DustOutputPolicy};
 use zcash_client_backend::proposal::Proposal;
 use zcash_client_backend::util::SystemClock;
 use zcash_client_backend::wallet::{NoteId, OvkPolicy};
-use zcash_keys::address::{Address, UnifiedAddress};
+use zcash_keys::address::Address;
 #[allow(deprecated)]
 use zcash_primitives::transaction::fees::zip317::{
     FeeError, FeeRule, GRACE_ACTIONS, MARGINAL_FEE, P2PKH_STANDARD_INPUT_SIZE,
@@ -109,22 +111,15 @@ pub fn issue_refund(
     refund: &RefundRequest,
 ) -> Result<Option<Transaction>, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
     let fee_rule = fee_rule();
-    let to = Address::Unified(Box::new(refund.recipient().clone()));
+    let to = ZcashAddress::from_unified(NETWORK.network_type(), refund.recipient().clone());
     let payment = match refund.note() {
         Some(text) => {
             let memo =
                 MemoBytes::from_bytes(text.as_bytes()).expect("a return sentence fits a memo");
-            Payment::new(
-                to.to_zcash_address(&NETWORK),
-                Some(refund.amount()),
-                Some(memo),
-                None,
-                None,
-                vec![],
-            )
-            .expect("a shielded recipient can carry the return sentence")
+            Payment::new(to, Some(refund.amount()), Some(memo), None, None, vec![])
+                .expect("a shielded recipient can carry the return sentence")
         }
-        None => Payment::without_memo(to.to_zcash_address(&NETWORK), refund.amount()),
+        None => Payment::without_memo(to, refund.amount()),
     };
     let request =
         TransactionRequest::new(vec![payment]).expect("one payment is a valid ZIP 321 request");
@@ -284,12 +279,12 @@ fn challenge(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
     sapling_prover: &LocalTxProver,
-    controller: &UnifiedAddress,
+    controller: &unified::Address,
     memo: MemoBytes,
 ) -> Result<Transaction, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
     let fee_rule = fee_rule();
     let payment = Payment::new(
-        Address::Unified(Box::new(controller.clone())).to_zcash_address(&NETWORK),
+        ZcashAddress::from_unified(NETWORK.network_type(), controller.clone()),
         Some(CHALLENGE_RELAY_VALUE),
         Some(memo),
         None,
@@ -352,7 +347,7 @@ pub async fn relay(
     treasury_keys: &TreasuryKeys,
     sapling_prover: &LocalTxProver,
     source: &CanonicalBlockSource,
-    to: &UnifiedAddress,
+    to: &unified::Address,
     memo: MemoBytes,
     name: &Name,
     action: Action,

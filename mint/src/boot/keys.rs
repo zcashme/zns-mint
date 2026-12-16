@@ -2,6 +2,7 @@ use std::marker::PhantomData;
 
 use orchard::keys::{FullViewingKey, SpendAuthorizingKey, SpendingKey};
 use secrecy::{ExposeSecret, Secret};
+use zcash_address::unified;
 use zcash_client_backend::data_api::wallet::SpendingKeys;
 use zcash_keys::address::UnifiedAddress;
 use zcash_keys::keys::{UnifiedFullViewingKey, UnifiedSpendingKey};
@@ -65,7 +66,10 @@ impl<A: MintAccount> AccountKeys<A> {
 }
 
 impl AccountKeys<Registry> {
-    pub fn receives(&self, address: &UnifiedAddress) -> bool {
+    pub fn receives(&self, address: &unified::Address) -> bool {
+        let Ok(address) = UnifiedAddress::try_from(address.clone()) else {
+            return false;
+        };
         let fvk = self.fvk();
         address.orchard().is_some_and(|orchard| {
             fvk.orchard()

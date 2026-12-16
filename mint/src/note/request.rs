@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::str::Split;
 
+use zcash_address::unified;
 use zcash_client_backend::data_api::DecryptedTransaction;
 use zcash_client_backend::{decrypt_transaction, TransferType};
-use zcash_keys::address::UnifiedAddress;
 use zcash_keys::keys::UnifiedFullViewingKey;
 use zcash_primitives::block::Block;
 use zcash_primitives::transaction::{Transaction, TxId};
@@ -20,7 +20,7 @@ use crate::{treasury, TreasuryKeys, NETWORK, TREASURY_ACCOUNT};
 pub(crate) fn decode_name_and_ua<P: Parameters>(
     network: &P,
     fields: &mut Split<'_, char>,
-) -> Option<(Name, UnifiedAddress)> {
+) -> Option<(Name, unified::Address)> {
     let name = Name::parse(fields.next()?)?;
     let ua = decode_controller_ua(network, fields.next()?)?;
     Some((name, ua))
@@ -30,27 +30,27 @@ pub(crate) fn decode_name_and_ua<P: Parameters>(
 pub enum Request {
     Claim {
         name: Name,
-        ua: UnifiedAddress,
+        ua: unified::Address,
         term: Term,
         code: Option<AccessCode>,
     },
     Update {
         name: Name,
-        ua: UnifiedAddress,
+        ua: unified::Address,
         term: Term,
     },
     Release {
         name: Name,
-        ua: UnifiedAddress,
+        ua: unified::Address,
     },
     List(Listing),
     Delist {
         name: Name,
-        ua: UnifiedAddress,
+        ua: unified::Address,
     },
     Buy {
         name: Name,
-        ua: UnifiedAddress,
+        ua: unified::Address,
     },
 }
 
@@ -80,7 +80,7 @@ impl Request {
         }
     }
 
-    pub fn ua(&self) -> &UnifiedAddress {
+    pub fn ua(&self) -> &unified::Address {
         match self {
             Request::Claim { ua, .. }
             | Request::Update { ua, .. }
@@ -159,7 +159,7 @@ pub enum MintInbound {
     Request(Request),
     Response {
         name: Name,
-        ua: UnifiedAddress,
+        ua: unified::Address,
         memo: MemoBytes,
     },
     Unrecognized,

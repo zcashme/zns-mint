@@ -6,7 +6,7 @@ use rand::RngExt;
 use subtle::ConstantTimeEq;
 use time::{Duration, Timestamp};
 use transparent::address::TransparentAddress;
-use zcash_keys::address::UnifiedAddress;
+use zcash_address::unified::{self, Encoding as _};
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::Parameters;
 use zcash_protocol::memo::{Memo, MemoBytes};
@@ -58,7 +58,7 @@ pub type Respond = (
     OtpCode,
     Name,
     Action,
-    UnifiedAddress,
+    unified::Address,
     Option<(TransparentAddress, Ask)>,
 );
 
@@ -112,7 +112,7 @@ pub struct OtpChallenge {
     pub expires_at: Timestamp,
     pub attempts: u32,
     txid: TxId,
-    controller: UnifiedAddress,
+    controller: unified::Address,
     relayed: bool,
 }
 
@@ -129,7 +129,7 @@ impl OtpChallenge {
         let otp: String = self.code.digits().into_iter().map(char::from).collect();
         let name = self.request.name().as_str();
         let verb = self.request.action().as_str();
-        let ua = self.request.ua().encode(network);
+        let ua = self.request.ua().encode(&network.network_type());
         let text = match &self.request {
             Request::List(listing) => {
                 let terms = encode_terms(network, &listing.pay_to, &listing.ask);
@@ -157,7 +157,7 @@ impl OtpChallenge {
         self.txid
     }
 
-    pub fn controller(&self) -> &UnifiedAddress {
+    pub fn controller(&self) -> &unified::Address {
         &self.controller
     }
 
@@ -165,7 +165,7 @@ impl OtpChallenge {
         self.relayed
     }
 
-    fn named_by(&self, name: &Name, action: Action, ua: &UnifiedAddress) -> bool {
+    fn named_by(&self, name: &Name, action: Action, ua: &unified::Address) -> bool {
         self.relayed
             && self.request.name() == name
             && self.request.action() == action
@@ -189,7 +189,7 @@ impl OtpQueue {
         &mut self,
         request: Request,
         txid: TxId,
-        controller: UnifiedAddress,
+        controller: unified::Address,
         mtp: Timestamp,
     ) -> OtpChallenge {
         if let Some(open) = self
@@ -232,7 +232,7 @@ impl OtpQueue {
         }
     }
 
-    pub fn relayed(&mut self, request: &Request, controller: &UnifiedAddress) {
+    pub fn relayed(&mut self, request: &Request, controller: &unified::Address) {
         for challenge in &mut self.challenges {
             if challenge.request == *request {
                 challenge.controller = controller.clone();
