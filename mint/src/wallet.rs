@@ -46,7 +46,6 @@ const MAX_CHECKPOINTS: usize = 100;
 pub(crate) type TreeError = ShardTreeError<Infallible>;
 
 pub struct Wallet<P: Parameters> {
-    #[expect(dead_code, reason = "was read only by the upstream test harness")]
     network: P,
     account_birthdays: BTreeMap<AccountId, BlockHeight>,
     ufvks: BTreeMap<AccountId, UnifiedFullViewingKey>,

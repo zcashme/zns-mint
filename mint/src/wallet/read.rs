@@ -26,8 +26,6 @@ use zcash_keys::address::{Address, TransparentReceiver, UnifiedAddress};
 use zcash_keys::keys::transparent::TransparentKeyScope;
 use zcash_keys::keys::{UnifiedAddressRequest, UnifiedFullViewingKey, UnifiedIncomingViewingKey};
 use zcash_primitives::block::BlockHash;
-#[allow(deprecated)]
-use zcash_primitives::transaction::fees::zip317::MARGINAL_FEE;
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::{self, BlockHeight};
 use zcash_protocol::memo::Memo;
@@ -36,6 +34,7 @@ use zcash_protocol::{PoolType, ShieldedPool};
 use zip32::{AccountId, Scope};
 
 use super::Wallet;
+use crate::treasury::fee_rule;
 use crate::{REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 #[derive(Clone, Debug, Error)]
@@ -154,7 +153,6 @@ where
 
 impl<P: consensus::Parameters> Wallet<P> {
     #[allow(clippy::too_many_arguments)]
-    #[allow(deprecated)]
     pub(super) fn add_note_to_balance(
         &self,
         balances: &mut HashMap<AccountId, AccountBalance>,
@@ -177,7 +175,7 @@ impl<P: consensus::Parameters> Wallet<P> {
             ShieldedPool::Ironwood => balance.with_ironwood_balance_mut(|b| f(b)),
         };
 
-        if value <= MARGINAL_FEE {
+        if value <= fee_rule().marginal_fee(&self.network, target_height.into()) {
             return with_pool(&mut |pool_balance| Ok(pool_balance.add_uneconomic_value(value)?));
         }
 
