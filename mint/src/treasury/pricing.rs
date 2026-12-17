@@ -86,6 +86,7 @@ async fn fetch_last(client: &HttpsClient, exchange: &Exchange) -> Option<Decimal
     let request = match Request::builder()
         .uri(uri)
         .header("accept", "application/json")
+        .header("user-agent", "zns-mint")
         .body(Empty::<Bytes>::default())
     {
         Ok(request) => request,

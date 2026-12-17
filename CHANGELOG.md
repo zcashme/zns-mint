@@ -1,5 +1,14 @@
 # Changelog
 
+## Price requests send a User-Agent, so Coinbase answers (#789)
+
+2026-12-17
+
+Coinbase refuses a request without a User-Agent header with `400 "User-Agent
+header is required."`, and the mint sent none, so every Coinbase price fetch
+failed and the price came from the other eight exchanges. Every price request
+now sends `User-Agent: zns-mint`.
+
 ## The mint and zns-migrate seal only under the seed's ID key (#787)
 
 2026-12-16
