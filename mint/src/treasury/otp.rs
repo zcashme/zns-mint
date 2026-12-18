@@ -43,15 +43,6 @@ impl OtpCode {
         }
         digits
     }
-
-    pub fn from_digits(digits: &[u8; 6]) -> Option<Self> {
-        digits
-            .iter()
-            .try_fold(0u32, |n, &b| {
-                b.is_ascii_digit().then(|| n * 10 + u32::from(b - b'0'))
-            })
-            .map(Self)
-    }
 }
 
 pub type Respond = (
@@ -77,7 +68,11 @@ pub fn read_respond<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Resp
     if digits.len() != 6 || !digits.iter().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let code = OtpCode::from_digits(digits.try_into().ok()?)?;
+    let code = OtpCode(
+        digits
+            .iter()
+            .fold(0u32, |n, &b| n * 10 + u32::from(b - b'0')),
+    );
 
     let name = Name::parse(parts[3])?;
     let action = Action::parse(parts[4]).filter(|action| {
@@ -114,17 +109,10 @@ pub struct OtpChallenge {
     txid: TxId,
     controller: unified::Address,
     relayed: bool,
+    mined: bool,
 }
 
 impl OtpChallenge {
-    fn attempt(&mut self, code: &OtpCode) -> bool {
-        let correct = bool::from(self.code.0.ct_eq(&code.0));
-        if !correct {
-            self.attempts += 1;
-        }
-        correct
-    }
-
     pub fn encode<P: Parameters>(&self, network: &P) -> MemoBytes {
         let otp: String = self.code.digits().into_iter().map(char::from).collect();
         let name = self.request.name().as_str();
@@ -140,19 +128,6 @@ impl OtpChallenge {
         MemoBytes::from_bytes(text.as_bytes()).expect("a Relay is shorter than its Name Note")
     }
 
-    pub fn same_terms(&self, terms: Option<&(TransparentAddress, Ask)>) -> bool {
-        match &self.request {
-            Request::List(listing) => {
-                terms.is_some_and(|(pay_to, ask)| *pay_to == listing.pay_to && *ask == listing.ask)
-            }
-            Request::Claim { .. }
-            | Request::Update { .. }
-            | Request::Release { .. }
-            | Request::Delist { .. }
-            | Request::Buy { .. } => terms.is_none(),
-        }
-    }
-
     pub fn txid(&self) -> TxId {
         self.txid
     }
@@ -165,11 +140,26 @@ impl OtpChallenge {
         self.relayed
     }
 
-    fn named_by(&self, name: &Name, action: Action, ua: &unified::Address) -> bool {
+    fn is_for(&self, request: &Request) -> bool {
+        self.request.same_challenge(request)
+    }
+
+    fn answered_as(
+        &self,
+        name: &Name,
+        action: Action,
+        ua: &unified::Address,
+        terms: Option<&(TransparentAddress, Ask)>,
+    ) -> bool {
         self.relayed
             && self.request.name() == name
             && self.request.action() == action
             && self.request.ua() == ua
+            && match &self.request {
+                Request::List(listing) => terms
+                    .is_some_and(|(pay_to, ask)| *pay_to == listing.pay_to && *ask == listing.ask),
+                _ => terms.is_none(),
+            }
     }
 }
 
@@ -195,7 +185,7 @@ impl OtpQueue {
         if let Some(open) = self
             .challenges
             .iter()
-            .find(|challenge| challenge.request == request)
+            .find(|challenge| challenge.is_for(&request))
         {
             return open.clone();
         }
@@ -217,6 +207,7 @@ impl OtpQueue {
             txid,
             controller,
             relayed: false,
+            mined: false,
         };
         self.challenges.push(challenge.clone());
         challenge
@@ -226,15 +217,16 @@ impl OtpQueue {
         if let Some(challenge) = self
             .challenges
             .iter_mut()
-            .find(|challenge| challenge.request == *request)
+            .find(|challenge| challenge.is_for(request))
         {
             challenge.txid = txid;
+            challenge.mined = true;
         }
     }
 
     pub fn relayed(&mut self, request: &Request, controller: &unified::Address) {
         for challenge in &mut self.challenges {
-            if challenge.request == *request {
+            if challenge.is_for(request) {
                 challenge.controller = controller.clone();
                 challenge.relayed = true;
             }
@@ -253,33 +245,20 @@ impl OtpQueue {
             .collect()
     }
 
-    pub fn answered_by<P: Parameters>(
-        &self,
-        network: &P,
-        memo: &MemoBytes,
-    ) -> Option<&OtpChallenge> {
-        let (code, name, action, ua, _) = read_respond(network, memo)?;
-        self.challenges.iter().find(|challenge| {
-            challenge.named_by(&name, action, &ua) && bool::from(challenge.code.0.ct_eq(&code.0))
-        })
-    }
-
     pub fn answer<P: Parameters>(&mut self, network: &P, memo: &MemoBytes) -> Option<OtpChallenge> {
         let (code, name, action, ua, terms) = read_respond(network, memo)?;
-        let right = self.challenges.iter().position(|challenge| {
-            challenge.named_by(&name, action, &ua)
-                && bool::from(challenge.code.0.ct_eq(&code.0))
-                && challenge.same_terms(terms.as_ref())
-        });
-        if let Some(index) = right {
-            return Some(self.challenges.remove(index));
+        let index = self
+            .challenges
+            .iter()
+            .position(|challenge| challenge.answered_as(&name, action, &ua, terms.as_ref()))?;
+        let challenge = &mut self.challenges[index];
+        if bool::from(challenge.code.0.ct_eq(&code.0)) {
+            return challenge.mined.then(|| self.challenges.remove(index));
         }
-        self.challenges.retain_mut(|challenge| {
-            if !challenge.named_by(&name, action, &ua) {
-                return true;
-            }
-            challenge.attempt(&code) || challenge.attempts < MAX_ATTEMPTS
-        });
+        challenge.attempts += 1;
+        if challenge.attempts >= MAX_ATTEMPTS {
+            self.challenges.remove(index);
+        }
         None
     }
 

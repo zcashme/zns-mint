@@ -91,6 +91,18 @@ impl Request {
         }
     }
 
+    pub fn same_challenge(&self, other: &Request) -> bool {
+        self.name() == other.name()
+            && self.action() == other.action()
+            && self.ua() == other.ua()
+            && match (self, other) {
+                (Request::List(mine), Request::List(theirs)) => {
+                    mine.pay_to == theirs.pay_to && mine.ask == theirs.ask
+                }
+                _ => true,
+            }
+    }
+
     pub(crate) fn decode<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Request> {
         let Memo::Text(text) = Memo::try_from(memo).ok()? else {
             return None;

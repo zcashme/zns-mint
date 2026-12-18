@@ -385,8 +385,8 @@ async fn main() {
                             continue;
                         }
                         let request = Request::List(listing);
+                        challenges.open(request.clone(), txid, record.ua().clone(), trigger_mtp);
                         challenges.paid_by(&request, txid);
-                        challenges.open(request, txid, record.ua().clone(), trigger_mtp);
                     }
                     MintInbound::Request(Request::Delist { name, ua }) => {
                         let refused = if paid < treasury::CHALLENGE_FEE
@@ -409,8 +409,8 @@ async fn main() {
                         }
                         let controller = ua.clone();
                         let request = Request::Delist { name, ua };
+                        challenges.open(request.clone(), txid, controller, trigger_mtp);
                         challenges.paid_by(&request, txid);
-                        challenges.open(request, txid, controller, trigger_mtp);
                     }
                     MintInbound::Request(Request::Buy { name, ua: buyer }) => {
                         if keys.registry.receives(&buyer) {
@@ -573,21 +573,8 @@ async fn main() {
                             refund(&ua, paid);
                             continue;
                         }
-                        let backing = challenges
-                            .answered_by(&NETWORK, &memo)
-                            .map(|challenge| (challenge.txid(), challenge.controller().clone()));
-                        if let Some((request_txid, controller)) = &backing {
-                            if !wallet
-                                .get_tx_height(*request_txid)
-                                .is_ok_and(|height| height.is_some())
-                            {
-                                refund(controller, paid);
-                                continue;
-                            }
-                        }
                         let Some(sent) = challenges.answer(&NETWORK, &memo) else {
-                            let to = backing.as_ref().map_or(&ua, |(_, controller)| controller);
-                            refund(to, paid);
+                            refund(&ua, paid);
                             continue;
                         };
                         let name = sent.request.name();
@@ -792,7 +779,7 @@ async fn main() {
                     }
                 }
                 Request::Update { .. } | Request::Release { .. } => {
-                    if answered.iter().any(|done| done == &request) {
+                    if answered.iter().any(|done| done.same_challenge(&request)) {
                         continue;
                     }
                     if let Request::Update { ua, .. } = &request {
@@ -836,8 +823,8 @@ async fn main() {
                         );
                         continue;
                     }
-                    challenges.paid_by(&request, txid);
                     challenges.open(request.clone(), txid, record.ua().clone(), mtp_now);
+                    challenges.paid_by(&request, txid);
                 }
                 Request::List(_) | Request::Delist { .. } | Request::Buy { .. } => {}
             }

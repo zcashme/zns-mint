@@ -1,5 +1,11 @@
 # Changelog
 
+## A challenge is found by name, action and address (#791)
+
+2026-12-18
+
+Every step of an OTP challenge finds it by name, action and address, and for a list its terms, which is what a Respond names. Two update Requests that differ only in term now share one challenge, and a wrong Respond for a list no longer counts against listings with other terms. A Respond that is not accepted is refunded to its memo's address, including a right code that arrives before its Request is mined.
+
 ## Price requests send a User-Agent, so Coinbase answers (#789)
 
 2026-12-17
