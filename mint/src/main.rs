@@ -13,7 +13,7 @@ use zns_mint::note::{Action, Term};
 use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
-use zns_mint::treasury::{self, relay, Answer, Market, MarketRefusal, OtpCode, OtpQueue};
+use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue};
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
@@ -385,8 +385,8 @@ async fn main() {
                             continue;
                         }
                         let request = Request::List(listing);
+                        challenges.open(request.clone(), txid, record.ua().clone(), trigger_mtp);
                         challenges.paid_by(&request, txid);
-                        challenges.open(request, txid, record.ua().clone(), trigger_mtp);
                     }
                     MintInbound::Request(Request::Delist { name, ua }) => {
                         let refused = if paid < treasury::CHALLENGE_FEE
@@ -409,8 +409,8 @@ async fn main() {
                         }
                         let controller = ua.clone();
                         let request = Request::Delist { name, ua };
+                        challenges.open(request.clone(), txid, controller, trigger_mtp);
                         challenges.paid_by(&request, txid);
-                        challenges.open(request, txid, controller, trigger_mtp);
                     }
                     MintInbound::Request(Request::Buy { name, ua: buyer }) => {
                         if keys.registry.receives(&buyer) {
@@ -573,21 +573,9 @@ async fn main() {
                             refund(&ua, paid);
                             continue;
                         }
-                        let mined = |txid| {
-                            wallet
-                                .get_tx_height(txid)
-                                .is_ok_and(|height| height.is_some())
-                        };
-                        let sent = match challenges.answer(&NETWORK, &memo, mined) {
-                            Answer::Right(sent) => sent,
-                            Answer::Unmined(controller) => {
-                                refund(&controller, paid);
-                                continue;
-                            }
-                            Answer::Wrong => {
-                                refund(&ua, paid);
-                                continue;
-                            }
+                        let Some(sent) = challenges.answer(&NETWORK, &memo) else {
+                            refund(&ua, paid);
+                            continue;
                         };
                         let name = sent.request.name();
                         let controller = sent.controller();
@@ -835,8 +823,8 @@ async fn main() {
                         );
                         continue;
                     }
-                    challenges.paid_by(&request, txid);
                     challenges.open(request.clone(), txid, record.ua().clone(), mtp_now);
+                    challenges.paid_by(&request, txid);
                 }
                 Request::List(_) | Request::Delist { .. } | Request::Buy { .. } => {}
             }

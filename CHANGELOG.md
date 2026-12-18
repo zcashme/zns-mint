@@ -4,27 +4,7 @@
 
 2026-12-18
 
-Every step of an OTP challenge finds it by the Request's name, action and
-address, and for a list or an auction its terms, which is what a Respond
-names. Before, opening, rebinding and relaying compared the whole Request,
-a right Respond compared the terms and a wrong one did not. So two update
-Requests that differed only in term held two challenges no Respond could
-tell apart, and one wrong code counted against both; and a wrong Respond
-for a list counted against list challenges with other terms.
-
-- A second update Request for the same name and address joins the open
-  challenge and keeps its term.
-- A wrong Respond counts only against the challenge with its name, action,
-  address and terms. A Respond for a list whose terms match no challenge
-  counts against nothing.
-- `OtpQueue::answer` reads a Respond once and returns `Answer::Right`,
-  `Answer::Unmined` or `Answer::Wrong`. `answered_by`, `from_digits`,
-  `attempt` and `same_terms` are gone.
-- The mempool path still opens a challenge only when none is open on the
-  name, so an ask that is never mined makes the Treasury relay at most one
-  code per name.
-- `mint/Cargo.toml` no longer says the Treasury accepts Orchard, Sapling or
-  transparent payments.
+Every step of an OTP challenge finds it by name, action and address, and for a list its terms, which is what a Respond names. Two update Requests that differ only in term now share one challenge, and a wrong Respond for a list no longer counts against listings with other terms. A Respond that is not accepted is refunded to its memo's address, including a right code that arrives before its Request is mined.
 
 ## Price requests send a User-Agent, so Coinbase answers (#789)
 

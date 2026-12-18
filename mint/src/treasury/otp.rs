@@ -109,12 +109,7 @@ pub struct OtpChallenge {
     txid: TxId,
     controller: unified::Address,
     relayed: bool,
-}
-
-pub enum Answer {
-    Right(OtpChallenge),
-    Unmined(unified::Address),
-    Wrong,
+    mined: bool,
 }
 
 impl OtpChallenge {
@@ -212,6 +207,7 @@ impl OtpQueue {
             txid,
             controller,
             relayed: false,
+            mined: false,
         };
         self.challenges.push(challenge.clone());
         challenge
@@ -224,6 +220,7 @@ impl OtpQueue {
             .find(|challenge| challenge.is_for(request))
         {
             challenge.txid = txid;
+            challenge.mined = true;
         }
     }
 
@@ -248,34 +245,21 @@ impl OtpQueue {
             .collect()
     }
 
-    pub fn answer<P: Parameters>(
-        &mut self,
-        network: &P,
-        memo: &MemoBytes,
-        mined: impl Fn(TxId) -> bool,
-    ) -> Answer {
-        let Some((code, name, action, ua, terms)) = read_respond(network, memo) else {
-            return Answer::Wrong;
-        };
-        let Some(index) = self
+    pub fn answer<P: Parameters>(&mut self, network: &P, memo: &MemoBytes) -> Option<OtpChallenge> {
+        let (code, name, action, ua, terms) = read_respond(network, memo)?;
+        let index = self
             .challenges
             .iter()
-            .position(|challenge| challenge.answered_as(&name, action, &ua, terms.as_ref()))
-        else {
-            return Answer::Wrong;
-        };
+            .position(|challenge| challenge.answered_as(&name, action, &ua, terms.as_ref()))?;
         let challenge = &mut self.challenges[index];
         if bool::from(challenge.code.0.ct_eq(&code.0)) {
-            if !mined(challenge.txid) {
-                return Answer::Unmined(challenge.controller.clone());
-            }
-            return Answer::Right(self.challenges.remove(index));
+            return challenge.mined.then(|| self.challenges.remove(index));
         }
         challenge.attempts += 1;
         if challenge.attempts >= MAX_ATTEMPTS {
             self.challenges.remove(index);
         }
-        Answer::Wrong
+        None
     }
 
     pub fn expire(&mut self, mtp: Timestamp) -> Vec<OtpChallenge> {
