@@ -1,6 +1,6 @@
 # Changelog
 
-## One rule finds an OTP challenge (#791)
+## A challenge is found by name, action and address (#791)
 
 2026-12-18
 
