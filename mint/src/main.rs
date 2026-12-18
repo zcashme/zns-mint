@@ -13,7 +13,7 @@ use zns_mint::note::{Action, Term};
 use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
-use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue};
+use zns_mint::treasury::{self, relay, Answer, Market, MarketRefusal, OtpCode, OtpQueue};
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
@@ -573,22 +573,21 @@ async fn main() {
                             refund(&ua, paid);
                             continue;
                         }
-                        let backing = challenges
-                            .answered_by(&NETWORK, &memo)
-                            .map(|challenge| (challenge.txid(), challenge.controller().clone()));
-                        if let Some((request_txid, controller)) = &backing {
-                            if !wallet
-                                .get_tx_height(*request_txid)
+                        let mined = |txid| {
+                            wallet
+                                .get_tx_height(txid)
                                 .is_ok_and(|height| height.is_some())
-                            {
-                                refund(controller, paid);
+                        };
+                        let sent = match challenges.answer(&NETWORK, &memo, mined) {
+                            Answer::Right(sent) => sent,
+                            Answer::Unmined(controller) => {
+                                refund(&controller, paid);
                                 continue;
                             }
-                        }
-                        let Some(sent) = challenges.answer(&NETWORK, &memo) else {
-                            let to = backing.as_ref().map_or(&ua, |(_, controller)| controller);
-                            refund(to, paid);
-                            continue;
+                            Answer::Wrong => {
+                                refund(&ua, paid);
+                                continue;
+                            }
                         };
                         let name = sent.request.name();
                         let controller = sent.controller();
@@ -792,7 +791,7 @@ async fn main() {
                     }
                 }
                 Request::Update { .. } | Request::Release { .. } => {
-                    if answered.iter().any(|done| done == &request) {
+                    if answered.iter().any(|done| done.same_challenge(&request)) {
                         continue;
                     }
                     if let Request::Update { ua, .. } = &request {
