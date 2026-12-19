@@ -1,6 +1,6 @@
 use zns_canon::capsule;
 use zns_canon::id_key::{id_block, IdKey};
-use zns_canon::sealing::{derive_sealing_key, get_attestation, SealedTo};
+use zns_canon::sealing::{derive_sealing_key, get_attestation};
 use zns_canon::upgrade;
 
 use crate::cli::SignArgs;
@@ -34,7 +34,7 @@ pub fn run(args: &SignArgs) -> Result<(), MigrateError> {
     let capsule = capsule::parse_capsule(&capsule_bytes)?;
     require_source_capsule(&manifest, &capsule_bytes, &capsule.fingerprint)?;
 
-    let sealing_key = derive_sealing_key(SealedTo::IdKey)?;
+    let sealing_key = derive_sealing_key()?;
     let block = id_block(&manifest.to_measurement, manifest.to_guest_policy);
     let auth = {
         let seed = capsule::unseal_seed(&sealing_key, &capsule)?;
