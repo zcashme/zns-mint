@@ -1,5 +1,11 @@
 # Changelog
 
+## A refund is paid once, and built again only if it expires unmined (#796)
+
+2026-12-19
+
+A refund used to leave the queue once Zebra accepted it and stay due when Zebra refused it, so one that left the mempool unmined was never sent again, and one Zebra refused and then mined was built and paid a second time. The run loop now keeps the txid of each refund it builds, whatever Zebra answers, and asks the wallet about it on every tip: mined, the refund is done; unmined past its expiry height, it is due again. The daily sweep waits while a refund is due or sent.
+
 ## Every refund says why it was sent (#795)
 
 2026-12-19

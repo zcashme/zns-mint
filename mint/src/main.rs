@@ -4,6 +4,7 @@ use tracing_subscriber::EnvFilter;
 use zcash_address::unified::Encoding as _;
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
+use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::{target_time_between, BranchId, Parameters as _};
 use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
@@ -13,7 +14,7 @@ use zns_mint::note::Term;
 use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
-use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue};
+use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue, RefundRequest};
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
@@ -74,6 +75,7 @@ async fn main() {
     }));
     let (oracle_tx, oracle) = watch::channel(oracle);
     let (table_tx, protected_names) = watch::channel(protected_names);
+    let mut refunds_sent: Vec<(TxId, RefundRequest)> = Vec::new();
     'run: loop {
         metrics::requests_in_flight(
             requests
@@ -259,6 +261,7 @@ async fn main() {
             name_notes.drop_predecessor_spent(&registry);
             requests.truncate_to(rewound);
             refunds.truncate_to(rewound);
+            refunds_sent.retain(|(_, refund)| refund.height() <= rewound);
             tracing::warn!(
                 height = u32::from(rewound),
                 hash = %wallet.tip().block_hash(),
@@ -1044,12 +1047,41 @@ async fn main() {
             }
         }
 
+        refunds_sent.retain(|(txid, refund)| {
+            if wallet
+                .get_tx_height(*txid)
+                .is_ok_and(|height| height.is_some())
+            {
+                tracing::info!(%txid, payment = %refund.payment(), "refund mined");
+                return false;
+            }
+            let Ok(Some(tx)) = wallet.get_transaction(*txid) else {
+                tracing::error!(
+                    %txid,
+                    payment = %refund.payment(),
+                    "sent refund missing from the wallet; not built again"
+                );
+                return false;
+            };
+            let expiry = tx.expiry_height();
+            if u32::from(expiry) == 0 || expiry > tip {
+                return true;
+            }
+            tracing::warn!(
+                %txid,
+                payment = %refund.payment(),
+                "refund expired unmined; due again"
+            );
+            refunds.readmit(refund.clone());
+            false
+        });
+
         for refund in refunds.due(tip) {
             match treasury::issue_refund(&mut wallet, &keys.treasury, &sapling_prover, &refund) {
                 Ok(Some(tx)) => {
-                    if source.submit(&tx, "refund").await {
-                        refunds.paid(&refund);
-                    }
+                    refunds.paid(&refund);
+                    refunds_sent.push((tx.txid(), refund));
+                    source.submit(&tx, "refund").await;
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -1063,7 +1095,7 @@ async fn main() {
             }
         }
 
-        if today > previous_day && refunds.is_empty() {
+        if today > previous_day && refunds.is_empty() && refunds_sent.is_empty() {
             match treasury::sweep_to_vault(&mut wallet, &keys.treasury, &sapling_prover) {
                 Ok(Some(tx)) => {
                     source.submit(&tx, "vault sweep").await;
