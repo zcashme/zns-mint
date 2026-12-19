@@ -29,19 +29,11 @@ impl Attestation {
 
 pub struct SealingKey {
     bytes: [u8; 32],
-    sealed_to: SealedTo,
 }
 
 impl SealingKey {
     pub fn new(bytes: [u8; 32]) -> Self {
-        Self {
-            bytes,
-            sealed_to: SealedTo::Measurement,
-        }
-    }
-
-    pub fn sealed_to(&self) -> SealedTo {
-        self.sealed_to
+        Self { bytes }
     }
 
     pub fn expose(&self) -> &[u8; 32] {
@@ -72,42 +64,28 @@ pub fn dev_sealing_key() -> SealingKey {
     SealingKey::new(Sha256::digest(DEV_SEALING_DOMAIN).into())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SealedTo {
-    Measurement,
-    IdKey,
-}
-
 pub fn sealing_tcb() -> sev::firmware::host::TcbVersion {
     sev::firmware::host::TcbVersion::new(None, 9, 0, 28, 21)
 }
 
 #[cfg(target_os = "linux")]
-pub fn derive_sealing_key(sealed_to: SealedTo) -> Result<SealingKey, TeeError> {
+pub fn derive_sealing_key() -> Result<SealingKey, TeeError> {
     use sev::firmware::guest::{DerivedKey, Firmware, GuestFieldSelect};
 
     let mut firmware =
         Firmware::open().map_err(|e| guest_open_error(e, "firmware open", TeeError::SealingKey))?;
     let mut guest_fields = GuestFieldSelect::default();
     guest_fields.set_guest_policy(true);
-    let request = match sealed_to {
-        SealedTo::Measurement => {
-            guest_fields.set_measurement(true);
-            DerivedKey::new(false, guest_fields, 0, 0, 0, None)
-        }
-        SealedTo::IdKey => {
-            let tcb = id_key_tcb(&mut firmware)?;
-            guest_fields.set_tcb_version(true);
-            DerivedKey::new(false, guest_fields, 0, 0, tcb, None)
-        }
-    };
+    let tcb = id_key_tcb(&mut firmware)?;
+    guest_fields.set_tcb_version(true);
+    let request = DerivedKey::new(false, guest_fields, 0, 0, tcb, None);
     firmware
         .get_derived_key(Some(1), request)
-        .map(|bytes| SealingKey { bytes, sealed_to })
+        .map(|bytes| SealingKey { bytes })
         .map_err(|e| TeeError::SealingKey(format!("SEV-SNP get_derived_key: {e}")))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(feature = "non-tee")))]
 pub(crate) fn require_own_id_key(
     seed: &secrecy::Secret<[u8; crate::capsule::SEED_LEN]>,
 ) -> Result<(), TeeError> {
@@ -129,7 +107,7 @@ pub(crate) fn require_own_id_key(
     ))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(not(target_os = "linux"), not(feature = "non-tee")))]
 pub(crate) fn require_own_id_key(
     _seed: &secrecy::Secret<[u8; crate::capsule::SEED_LEN]>,
 ) -> Result<(), TeeError> {
@@ -196,7 +174,7 @@ pub fn get_attestation(report_data: &[u8; 64]) -> Result<Attestation, TeeError> 
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn derive_sealing_key(_sealed_to: SealedTo) -> Result<SealingKey, TeeError> {
+pub fn derive_sealing_key() -> Result<SealingKey, TeeError> {
     Err(TeeError::Unavailable)
 }
 
