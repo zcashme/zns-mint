@@ -4,7 +4,7 @@
 
 2026-12-19
 
-`OtpChallenge` kept a `relayed` flag holding what Zebra answered when the code's transaction was submitted, and neither answer is final: an accepted code that left the mempool was never sent again, and a refused one was built a second time though Zebra could still mine the first. The flag is gone: a code counts as sent once its transaction is built, the run loop keeps its txid with the challenge, and on every tip it submits the same transaction again while the wallet holds it unmined and unexpired. A Respond still matches only a challenge whose code was sent, and `/metrics` splits awaiting relay from awaiting response the same way.
+A challenge and a buy each kept a `relayed` flag holding what Zebra answered when the code's transaction was submitted, and neither answer is final: an accepted code that left the mempool was never sent again, and a refused one was built a second time though Zebra could still mine the first. Both flags are gone: a code counts as sent once its transaction is built, the run loop keeps its txid with the code's memo, and on every tip it submits the same transaction again while the wallet holds it unmined and unexpired. The market's `Phase` enum is gone with its flag: a sale holds its code, its pay-to address and the block its payment was seen in.
 
 ## The wallet says whether a challenge's Request is mined (#798)
 

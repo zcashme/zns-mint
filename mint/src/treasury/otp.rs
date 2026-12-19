@@ -256,10 +256,6 @@ impl OtpChallenge {
         &self.controller
     }
 
-    pub fn same_code(&self, other: &OtpChallenge) -> bool {
-        self.code == other.code && self.request.same_challenge(&other.request)
-    }
-
     fn answered_as(&self, response: &Response) -> bool {
         match (&self.request, response) {
             (Request::Update { name, ua, .. }, Response::Update { name: n, ua: u })

@@ -6,6 +6,7 @@ use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::{target_time_between, BranchId, Parameters as _};
+use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::note::assemble::{self, Confirmation};
@@ -14,9 +15,7 @@ use zns_mint::note::Term;
 use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
-use zns_mint::treasury::{
-    self, relay, Market, MarketRefusal, OtpChallenge, OtpCode, OtpQueue, RefundRequest,
-};
+use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue, RefundRequest};
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
@@ -78,7 +77,7 @@ async fn main() {
     let (oracle_tx, oracle) = watch::channel(oracle);
     let (table_tx, protected_names) = watch::channel(protected_names);
     let mut refunds_sent: Vec<(TxId, RefundRequest)> = Vec::new();
-    let mut codes_sent: Vec<(TxId, OtpChallenge)> = Vec::new();
+    let mut codes_sent: Vec<(TxId, MemoBytes)> = Vec::new();
     'run: loop {
         metrics::requests_in_flight(
             requests
@@ -87,7 +86,8 @@ async fn main() {
                     challenges
                         .iter()
                         .filter(|challenge| {
-                            !codes_sent.iter().any(|(_, sent)| sent.same_code(challenge))
+                            let memo = challenge.encode(&NETWORK);
+                            !codes_sent.iter().any(|(_, sent)| *sent == memo)
                         })
                         .map(|challenge| challenge.request.name()),
                 )
@@ -95,7 +95,10 @@ async fn main() {
                 .chain(name_notes.authorized_names()),
             challenges
                 .iter()
-                .filter(|challenge| codes_sent.iter().any(|(_, sent)| sent.same_code(challenge)))
+                .filter(|challenge| {
+                    let memo = challenge.encode(&NETWORK);
+                    codes_sent.iter().any(|(_, sent)| *sent == memo)
+                })
                 .map(|challenge| challenge.request.name()),
         );
         let mut tip_wait = std::pin::pin!(connection.next_tip(&source));
@@ -172,19 +175,20 @@ async fn main() {
                     continue;
                 };
                 let challenge = challenges.open(request, txid, ua.clone(), mtp_now);
-                if let Some((code_txid, _)) = relay(
+                let memo = challenge.encode(&NETWORK);
+                if let Some(code_txid) = relay(
                     &mut wallet,
                     &keys.treasury,
                     &sapling_prover,
                     &source,
                     &ua,
-                    challenge.encode(&NETWORK),
+                    memo.clone(),
                     challenge.request.name(),
                 )
                 .await
                 {
                     challenges.sent_to(&challenge.request, &ua);
-                    codes_sent.push((code_txid, challenge));
+                    codes_sent.push((code_txid, memo));
                 }
             }
             }
@@ -320,7 +324,9 @@ async fn main() {
                 .expire(block_mtp)
                 .into_iter()
                 .filter(|challenge| {
-                    codes_sent.iter().any(|(_, sent)| sent.same_code(challenge))
+                    codes_sent
+                        .iter()
+                        .any(|(_, sent)| *sent == challenge.encode(&NETWORK))
                         && !wallet
                             .get_tx_height(challenge.txid())
                             .is_ok_and(|height| height.is_some())
@@ -596,7 +602,8 @@ async fn main() {
                             &NETWORK,
                             &memo,
                             |challenge| {
-                                codes_sent.iter().any(|(_, sent)| sent.same_code(challenge))
+                                let memo = challenge.encode(&NETWORK);
+                                codes_sent.iter().any(|(_, sent)| *sent == memo)
                             },
                             |request| {
                                 wallet
@@ -906,9 +913,14 @@ async fn main() {
             }
         }
 
+        let buy_codes = market.codes();
         let mut unmined_codes = Vec::new();
         codes_sent.retain(|(code_txid, sent)| {
-            if !challenges.iter().any(|challenge| challenge.same_code(sent)) {
+            if !challenges
+                .iter()
+                .any(|challenge| challenge.encode(&NETWORK) == *sent)
+                && !buy_codes.iter().any(|otp| otp.encode(&NETWORK) == *sent)
+            {
                 return false;
             }
             if wallet
@@ -931,51 +943,55 @@ async fn main() {
             source.submit(&tx, "otp").await;
         }
 
-        let unsent: Vec<OtpChallenge> = challenges
+        let unsent: Vec<(Request, MemoBytes)> = challenges
             .iter()
-            .filter(|challenge| !codes_sent.iter().any(|(_, sent)| sent.same_code(challenge)))
-            .cloned()
+            .map(|challenge| (challenge.request.clone(), challenge.encode(&NETWORK)))
+            .filter(|(_, memo)| !codes_sent.iter().any(|(_, sent)| sent == memo))
             .collect();
-        for challenge in unsent {
-            let name = challenge.request.name();
+        for (request, memo) in unsent {
+            let name = request.name();
             if !market.allows_transition(name) || name_notes.note_pending(name) {
                 continue;
             }
-            let Some(record) = registry.record(name).filter(|record| {
-                record.allows_challenge(&challenge.request, target_height, mtp_now)
-            }) else {
+            let Some(record) = registry
+                .record(name)
+                .filter(|record| record.allows_challenge(&request, target_height, mtp_now))
+            else {
                 continue;
             };
-            if let Some((code_txid, _)) = relay(
+            if let Some(code_txid) = relay(
                 &mut wallet,
                 &keys.treasury,
                 &sapling_prover,
                 &source,
                 record.ua(),
-                challenge.encode(&NETWORK),
-                challenge.request.name(),
+                memo.clone(),
+                name,
             )
             .await
             {
-                challenges.sent_to(&challenge.request, record.ua());
-                codes_sent.push((code_txid, challenge));
+                challenges.sent_to(&request, record.ua());
+                codes_sent.push((code_txid, memo));
             }
         }
 
-        for otp in market.unrelayed() {
-            if relay(
+        for otp in buy_codes {
+            let memo = otp.encode(&NETWORK);
+            if codes_sent.iter().any(|(_, sent)| *sent == memo) {
+                continue;
+            }
+            if let Some(code_txid) = relay(
                 &mut wallet,
                 &keys.treasury,
                 &sapling_prover,
                 &source,
                 &otp.ua,
-                otp.encode(&NETWORK),
+                memo.clone(),
                 &otp.name,
             )
             .await
-            .is_some_and(|(_, accepted)| accepted)
             {
-                market.relayed(&otp.name);
+                codes_sent.push((code_txid, memo));
             }
         }
 

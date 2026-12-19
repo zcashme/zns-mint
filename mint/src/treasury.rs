@@ -339,7 +339,7 @@ pub async fn relay(
     to: &unified::Address,
     memo: MemoBytes,
     name: &Name,
-) -> Option<(TxId, bool)> {
+) -> Option<TxId> {
     let transaction = match challenge(wallet, treasury_keys, sapling_prover, to, memo) {
         Ok(transaction) => transaction,
         Err(error) => {
@@ -347,17 +347,14 @@ pub async fn relay(
             return None;
         }
     };
-    let accepted = source.submit(&transaction, "otp").await;
-    if accepted {
+    if source.submit(&transaction, "otp").await {
         tracing::info!(
             txid = %transaction.txid(),
             name = %name.as_str(),
             "OTP sent"
         );
-    } else {
-        tracing::debug!(name = %name.as_str(), "OTP rejected — deferred");
     }
-    Some((transaction.txid(), accepted))
+    Some(transaction.txid())
 }
 
 #[derive(Clone, Debug, Default)]
