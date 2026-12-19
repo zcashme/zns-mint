@@ -212,7 +212,6 @@ pub struct OtpChallenge {
     pub attempts: u32,
     txid: TxId,
     controller: unified::Address,
-    relayed: bool,
 }
 
 impl OtpChallenge {
@@ -257,52 +256,43 @@ impl OtpChallenge {
         &self.controller
     }
 
-    pub fn is_relayed(&self) -> bool {
-        self.relayed
-    }
-
-    fn is_for(&self, request: &Request) -> bool {
-        self.request.same_challenge(request)
-    }
-
     fn answered_as(&self, response: &Response) -> bool {
-        self.relayed
-            && match (&self.request, response) {
-                (Request::Update { name, ua, .. }, Response::Update { name: n, ua: u })
-                | (Request::Release { name, ua }, Response::Release { name: n, ua: u })
-                | (Request::Delist { name, ua }, Response::Delist { name: n, ua: u }) => {
-                    name == n && ua == u
-                }
-                (
-                    Request::List {
-                        name,
-                        ua,
-                        pay_to,
-                        price,
-                    },
-                    Response::List {
-                        name: n,
-                        ua: u,
-                        pay_to: p,
-                        price: q,
-                    },
-                ) => name == n && ua == u && pay_to == p && price == q,
-                (
-                    Request::Auction {
-                        name,
-                        ua,
-                        pay_to,
-                        terms,
-                    },
-                    Response::Auction {
-                        name: n,
-                        ua: u,
-                        pay_to: p,
-                        terms: t,
-                    },
-                ) => name == n && ua == u && pay_to == p && terms == t,
-                _ => false,
+        match (&self.request, response) {
+            (Request::Update { name, ua, .. }, Response::Update { name: n, ua: u })
+            | (Request::Release { name, ua }, Response::Release { name: n, ua: u })
+            | (Request::Delist { name, ua }, Response::Delist { name: n, ua: u }) => {
+                name == n && ua == u
             }
+            (
+                Request::List {
+                    name,
+                    ua,
+                    pay_to,
+                    price,
+                },
+                Response::List {
+                    name: n,
+                    ua: u,
+                    pay_to: p,
+                    price: q,
+                },
+            ) => name == n && ua == u && pay_to == p && price == q,
+            (
+                Request::Auction {
+                    name,
+                    ua,
+                    pay_to,
+                    terms,
+                },
+                Response::Auction {
+                    name: n,
+                    ua: u,
+                    pay_to: p,
+                    terms: t,
+                },
+            ) => name == n && ua == u && pay_to == p && terms == t,
+            _ => false,
+        }
     }
 }
 
@@ -328,7 +318,7 @@ impl OtpQueue {
         if let Some(open) = self
             .challenges
             .iter()
-            .find(|challenge| challenge.is_for(&request))
+            .find(|challenge| challenge.request.same_challenge(&request))
         {
             return open.clone();
         }
@@ -349,7 +339,6 @@ impl OtpQueue {
             attempts: 0,
             txid,
             controller,
-            relayed: false,
         };
         self.challenges.push(challenge.clone());
         challenge
@@ -359,17 +348,16 @@ impl OtpQueue {
         if let Some(challenge) = self
             .challenges
             .iter_mut()
-            .find(|challenge| challenge.is_for(request))
+            .find(|challenge| challenge.request.same_challenge(request))
         {
             challenge.txid = txid;
         }
     }
 
-    pub fn relayed(&mut self, request: &Request, controller: &unified::Address) {
+    pub fn sent_to(&mut self, request: &Request, controller: &unified::Address) {
         for challenge in &mut self.challenges {
-            if challenge.is_for(request) {
+            if challenge.request.same_challenge(request) {
                 challenge.controller = controller.clone();
-                challenge.relayed = true;
             }
         }
     }
@@ -378,25 +366,18 @@ impl OtpQueue {
         self.challenges.iter()
     }
 
-    pub fn unsent(&self) -> Vec<OtpChallenge> {
-        self.challenges
-            .iter()
-            .filter(|challenge| !challenge.relayed)
-            .cloned()
-            .collect()
-    }
-
     pub fn answer<P: Parameters>(
         &mut self,
         network: &P,
         memo: &MemoBytes,
+        sent: impl Fn(&OtpChallenge) -> bool,
         mined: impl FnOnce(TxId) -> bool,
     ) -> Option<OtpChallenge> {
         let (code, response) = read_response(network, memo)?;
         let index = self
             .challenges
             .iter()
-            .position(|challenge| challenge.answered_as(&response))?;
+            .position(|challenge| sent(challenge) && challenge.answered_as(&response))?;
         let challenge = &mut self.challenges[index];
         if bool::from(challenge.code.0.ct_eq(&code.0)) {
             return mined(challenge.txid).then(|| self.challenges.remove(index));

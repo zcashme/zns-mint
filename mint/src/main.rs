@@ -6,6 +6,7 @@ use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::{target_time_between, BranchId, Parameters as _};
+use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::note::assemble::{self, Confirmation};
@@ -76,6 +77,7 @@ async fn main() {
     let (oracle_tx, oracle) = watch::channel(oracle);
     let (table_tx, protected_names) = watch::channel(protected_names);
     let mut refunds_sent: Vec<(TxId, RefundRequest)> = Vec::new();
+    let mut codes_sent: Vec<(TxId, MemoBytes)> = Vec::new();
     'run: loop {
         metrics::requests_in_flight(
             requests
@@ -83,14 +85,20 @@ async fn main() {
                 .chain(
                     challenges
                         .iter()
-                        .filter(|challenge| !challenge.is_relayed())
+                        .filter(|challenge| {
+                            let memo = challenge.encode(&NETWORK);
+                            !codes_sent.iter().any(|(_, sent)| *sent == memo)
+                        })
                         .map(|challenge| challenge.request.name()),
                 )
                 .chain(market.names())
                 .chain(name_notes.authorized_names()),
             challenges
                 .iter()
-                .filter(|challenge| challenge.is_relayed())
+                .filter(|challenge| {
+                    let memo = challenge.encode(&NETWORK);
+                    codes_sent.iter().any(|(_, sent)| *sent == memo)
+                })
                 .map(|challenge| challenge.request.name()),
         );
         let mut tip_wait = std::pin::pin!(connection.next_tip(&source));
@@ -167,18 +175,20 @@ async fn main() {
                     continue;
                 };
                 let challenge = challenges.open(request, txid, ua.clone(), mtp_now);
-                if relay(
+                let memo = challenge.encode(&NETWORK);
+                if let Some(code_txid) = relay(
                     &mut wallet,
                     &keys.treasury,
                     &sapling_prover,
                     &source,
                     &ua,
-                    challenge.encode(&NETWORK),
+                    memo.clone(),
                     challenge.request.name(),
                 )
                 .await
                 {
-                    challenges.relayed(&challenge.request, &ua);
+                    challenges.sent_to(&challenge.request, &ua);
+                    codes_sent.push((code_txid, memo));
                 }
             }
             }
@@ -255,6 +265,7 @@ async fn main() {
             .await
             .expect("FATAL: MTP reconstruction after reorg failed");
             challenges = OtpQueue::default();
+            codes_sent.clear();
             market = Market::new();
             name_notes.rewind_to(rewound);
             name_notes.mark_seen(&registry);
@@ -313,7 +324,9 @@ async fn main() {
                 .expire(block_mtp)
                 .into_iter()
                 .filter(|challenge| {
-                    challenge.is_relayed()
+                    codes_sent
+                        .iter()
+                        .any(|(_, sent)| *sent == challenge.encode(&NETWORK))
                         && !wallet
                             .get_tx_height(challenge.txid())
                             .is_ok_and(|height| height.is_some())
@@ -585,11 +598,19 @@ async fn main() {
                             refunds.buy_in_progress(txid, &ua, &name, next_height, paid);
                             continue;
                         }
-                        let Some(sent) = challenges.answer(&NETWORK, &memo, |request| {
-                            wallet
-                                .get_tx_height(request)
-                                .is_ok_and(|height| height.is_some())
-                        }) else {
+                        let Some(sent) = challenges.answer(
+                            &NETWORK,
+                            &memo,
+                            |challenge| {
+                                let memo = challenge.encode(&NETWORK);
+                                codes_sent.iter().any(|(_, sent)| *sent == memo)
+                            },
+                            |request| {
+                                wallet
+                                    .get_tx_height(request)
+                                    .is_ok_and(|height| height.is_some())
+                            },
+                        ) else {
                             refunds.code_not_matched(txid, &ua, &name, next_height, paid);
                             continue;
                         };
@@ -892,44 +913,85 @@ async fn main() {
             }
         }
 
-        for challenge in challenges.unsent() {
-            let name = challenge.request.name();
+        let buy_codes = market.codes();
+        let mut unmined_codes = Vec::new();
+        codes_sent.retain(|(code_txid, sent)| {
+            if !challenges
+                .iter()
+                .any(|challenge| challenge.encode(&NETWORK) == *sent)
+                && !buy_codes.iter().any(|otp| otp.encode(&NETWORK) == *sent)
+            {
+                return false;
+            }
+            if wallet
+                .get_tx_height(*code_txid)
+                .is_ok_and(|height| height.is_some())
+            {
+                return true;
+            }
+            let Ok(Some(tx)) = wallet.get_transaction(*code_txid) else {
+                return false;
+            };
+            let expiry = tx.expiry_height();
+            if u32::from(expiry) != 0 && expiry <= tip {
+                return false;
+            }
+            unmined_codes.push(tx);
+            true
+        });
+        for tx in unmined_codes {
+            source.submit(&tx, "otp").await;
+        }
+
+        let unsent: Vec<(Request, MemoBytes)> = challenges
+            .iter()
+            .map(|challenge| (challenge.request.clone(), challenge.encode(&NETWORK)))
+            .filter(|(_, memo)| !codes_sent.iter().any(|(_, sent)| sent == memo))
+            .collect();
+        for (request, memo) in unsent {
+            let name = request.name();
             if !market.allows_transition(name) || name_notes.note_pending(name) {
                 continue;
             }
-            let Some(record) = registry.record(name).filter(|record| {
-                record.allows_challenge(&challenge.request, target_height, mtp_now)
-            }) else {
+            let Some(record) = registry
+                .record(name)
+                .filter(|record| record.allows_challenge(&request, target_height, mtp_now))
+            else {
                 continue;
             };
-            if relay(
+            if let Some(code_txid) = relay(
                 &mut wallet,
                 &keys.treasury,
                 &sapling_prover,
                 &source,
                 record.ua(),
-                challenge.encode(&NETWORK),
-                challenge.request.name(),
+                memo.clone(),
+                name,
             )
             .await
             {
-                challenges.relayed(&challenge.request, record.ua());
+                challenges.sent_to(&request, record.ua());
+                codes_sent.push((code_txid, memo));
             }
         }
 
-        for otp in market.unrelayed() {
-            if relay(
+        for otp in buy_codes {
+            let memo = otp.encode(&NETWORK);
+            if codes_sent.iter().any(|(_, sent)| *sent == memo) {
+                continue;
+            }
+            if let Some(code_txid) = relay(
                 &mut wallet,
                 &keys.treasury,
                 &sapling_prover,
                 &source,
                 &otp.ua,
-                otp.encode(&NETWORK),
+                memo.clone(),
                 &otp.name,
             )
             .await
             {
-                market.relayed(&otp.name);
+                codes_sent.push((code_txid, memo));
             }
         }
 

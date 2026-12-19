@@ -1,5 +1,10 @@
 # Changelog
 
+## The run loop keeps each code it sent (#801)
+
+2026-12-19
+
+A challenge and a buy each kept a `relayed` flag holding what Zebra answered when the code's transaction was submitted, and neither answer is final: an accepted code that left the mempool was never sent again, and a refused one was built a second time though Zebra could still mine the first. Both flags are gone: a code counts as sent once its transaction is built, the run loop keeps its txid with the code's memo, and on every tip it submits the same transaction again while the wallet holds it unmined and unexpired. The market's `Phase` enum is gone with its flag: a sale holds its code, its pay-to address and the block its payment was seen in.
 ## SealedTo is gone, and every sealing key is the ID key sealing key (#802)
 
 2026-12-19

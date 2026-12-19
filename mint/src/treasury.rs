@@ -339,12 +339,12 @@ pub async fn relay(
     to: &unified::Address,
     memo: MemoBytes,
     name: &Name,
-) -> bool {
+) -> Option<TxId> {
     let transaction = match challenge(wallet, treasury_keys, sapling_prover, to, memo) {
         Ok(transaction) => transaction,
         Err(error) => {
             tracing::warn!(%error, name = %name.as_str(), "OTP not built");
-            return false;
+            return None;
         }
     };
     if source.submit(&transaction, "otp").await {
@@ -353,11 +353,8 @@ pub async fn relay(
             name = %name.as_str(),
             "OTP sent"
         );
-        true
-    } else {
-        tracing::debug!(name = %name.as_str(), "OTP rejected — deferred");
-        false
     }
+    Some(transaction.txid())
 }
 
 #[derive(Clone, Debug, Default)]

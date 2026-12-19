@@ -84,19 +84,6 @@ pub fn transparent_payments(block: &Block) -> Vec<(TransparentAddress, Zatoshis)
 }
 
 #[derive(Clone)]
-enum Phase {
-    Paying {
-        code: OtpCode,
-        pay_to: TransparentAddress,
-        price: Zatoshis,
-        relayed: bool,
-    },
-    Paid {
-        height: BlockHeight,
-    },
-}
-
-#[derive(Clone)]
 struct Sale {
     name: Name,
     buyer: unified::Address,
@@ -105,9 +92,11 @@ struct Sale {
     term: Expiry,
     dutch: bool,
     until: Timestamp,
-    phase: Phase,
-    request: TxId,
+    code: OtpCode,
+    pay_to: TransparentAddress,
     price: Zatoshis,
+    request: TxId,
+    paid_at: Option<BlockHeight>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,22 +118,15 @@ impl Market {
         Self::default()
     }
 
-    pub fn unrelayed(&self) -> Vec<BuyOtp> {
+    pub fn codes(&self) -> Vec<BuyOtp> {
         self.sales
             .iter()
-            .filter_map(|sale| match &sale.phase {
-                Phase::Paying {
-                    code,
-                    price,
-                    relayed: false,
-                    ..
-                } => Some(BuyOtp {
-                    code: code.clone(),
-                    name: sale.name.clone(),
-                    ua: sale.buyer.clone(),
-                    dutch: sale.dutch.then_some((*price, sale.until)),
-                }),
-                _ => None,
+            .filter(|sale| sale.paid_at.is_none())
+            .map(|sale| BuyOtp {
+                code: sale.code.clone(),
+                name: sale.name.clone(),
+                ua: sale.buyer.clone(),
+                dutch: sale.dutch.then_some((sale.price, sale.until)),
             })
             .collect()
     }
@@ -157,25 +139,11 @@ impl Market {
         let Some(total) = payment_total(price, code) else {
             return true;
         };
-        self.sales.iter().any(|sale| match &sale.phase {
-            Phase::Paying {
-                code,
-                pay_to: addr,
-                price,
-                ..
-            } => *addr == pay_to && payment_total(*price, code) == Some(total),
-            Phase::Paid { .. } => false,
+        self.sales.iter().any(|sale| {
+            sale.paid_at.is_none()
+                && sale.pay_to == pay_to
+                && payment_total(sale.price, &sale.code) == Some(total)
         })
-    }
-
-    pub fn relayed(&mut self, name: &Name) {
-        for sale in &mut self.sales {
-            if sale.name == *name {
-                if let Phase::Paying { relayed, .. } = &mut sale.phase {
-                    *relayed = true;
-                }
-            }
-        }
     }
 
     pub fn observe(
@@ -186,16 +154,7 @@ impl Market {
         height: BlockHeight,
     ) {
         for sale in &mut self.sales {
-            let Phase::Paying {
-                code,
-                pay_to,
-                price,
-                ..
-            } = &sale.phase
-            else {
-                continue;
-            };
-            if mtp >= sale.until {
+            if sale.paid_at.is_some() || mtp >= sale.until {
                 continue;
             }
             let still_seller = holder(&sale.name).is_some_and(|ua| ua == sale.seller);
@@ -203,19 +162,17 @@ impl Market {
                 continue;
             }
             if !payments.iter().any(|(addr, value)| {
-                addr == pay_to && payment_is_price_plus_otp(*value, *price, code)
+                *addr == sale.pay_to && payment_is_price_plus_otp(*value, sale.price, &sale.code)
             }) {
                 continue;
             }
-            sale.phase = Phase::Paid { height };
+            sale.paid_at = Some(height);
         }
     }
 
     pub fn expire(&mut self, mtp: Timestamp) {
-        self.sales.retain(|sale| match &sale.phase {
-            Phase::Paying { .. } => mtp < sale.until,
-            Phase::Paid { .. } => true,
-        });
+        self.sales
+            .retain(|sale| sale.paid_at.is_some() || mtp < sale.until);
     }
 
     pub fn reconcile(&mut self, registry: &Registry) {
@@ -228,7 +185,7 @@ impl Market {
     pub fn poll(&self, registry: &Registry, tip: BlockHeight) -> Vec<(NameNote, Confirmation)> {
         self.sales
             .iter()
-            .filter(|sale| matches!(sale.phase, Phase::Paid { height } if height < tip))
+            .filter(|sale| sale.paid_at.is_some_and(|height| height < tip))
             .filter_map(|sale| {
                 let note = registry.sale_transfer(&sale.name, &sale.buyer, sale.term, sale.held)?;
                 let confirmation = Confirmation::sold(&note, sale.request, sale.price);
@@ -243,9 +200,7 @@ impl Market {
 
     pub fn allows_buy(&self, name: &Name, buyer: &unified::Address) -> Result<(), MarketRefusal> {
         match self.sales.iter().find(|sale| sale.name == *name) {
-            Some(sale) if sale.dutch && matches!(sale.phase, Phase::Paid { .. }) => {
-                Err(MarketRefusal::Sold)
-            }
+            Some(sale) if sale.dutch && sale.paid_at.is_some() => Err(MarketRefusal::Sold),
             Some(sale) if sale.dutch && sale.buyer == *buyer => {
                 Err(MarketRefusal::HeldByYou { until: sale.until })
             }
@@ -277,14 +232,11 @@ impl Market {
             term: terms.term,
             dutch: terms.dutch,
             until,
-            phase: Phase::Paying {
-                code: code.clone(),
-                pay_to: terms.pay_to,
-                price: terms.price,
-                relayed: false,
-            },
-            request,
+            code: code.clone(),
+            pay_to: terms.pay_to,
             price: terms.price,
+            request,
+            paid_at: None,
         });
         Ok(BuyOtp {
             code,
