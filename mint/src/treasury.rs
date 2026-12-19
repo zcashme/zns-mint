@@ -37,7 +37,7 @@ use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_proofs::prover::LocalTxProver;
 use zcash_protocol::consensus::{BlockHeight, MainNetwork, NetworkType, Parameters, TestNetwork};
 use zcash_protocol::memo::MemoBytes;
-use zcash_protocol::value::{BalanceError, Zatoshis};
+use zcash_protocol::value::{BalanceError, Zatoshis, COIN};
 use zcash_protocol::ShieldedPool;
 use zip321::{Payment, TransactionRequest};
 
@@ -71,7 +71,7 @@ pub fn fee_rule() -> FeeRule {
 
 pub const MIN_TREASURY_BALANCE: u64 = 200_000;
 
-pub const SWEEP_MINIMUM: Zatoshis = Zatoshis::const_from_u64(100_000_000);
+pub const SWEEP_MINIMUM: Zatoshis = Zatoshis::const_from_u64(COIN);
 
 pub const SWEEP_RESERVE: Zatoshis = Zatoshis::const_from_u64(1_000_000);
 
