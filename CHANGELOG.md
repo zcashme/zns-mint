@@ -1,5 +1,11 @@
 # Changelog
 
+## Action is gone, and each verb is its own variant (#793)
+
+2026-12-19
+
+`Action` and its `is_*` helpers are gone: each memo codec writes and reads its own verbs, and the code matches the `NameNote` or `Request` itself, so a new verb fails to compile until every match decides. `NameNote`, `Request` and a code's answer have one variant per wire verb, with `List` and `Auction` carrying their fields directly, so `Listing` and `Ask` are gone. Memos read and write the same bytes, and the `NameNote order sent` and `OTP sent` log lines no longer carry an `action` field.
+
 ## A challenge is found by name, action and address (#791)
 
 2026-12-18

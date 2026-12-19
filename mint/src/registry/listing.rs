@@ -4,7 +4,7 @@ use zcash_keys::address::Address;
 use zcash_protocol::consensus::{target_time_between, BlockHeight, Parameters};
 use zcash_protocol::value::Zatoshis;
 
-use crate::note::{Action, Expiry, Name, NameCommitment, JULIAN_YEAR, MAX_TERM_YEARS};
+use crate::note::{Expiry, NameCommitment, JULIAN_YEAR, MAX_TERM_YEARS};
 use crate::NETWORK;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,29 +30,26 @@ impl AuctionTerms {
         let fallen = u64::try_from(drop * elapsed / span).ok()?;
         Zatoshis::from_u64(self.start_price.into_u64() - fallen).ok()
     }
-}
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Ask {
-    Flat(Zatoshis),
-    Dutch(AuctionTerms),
-}
-
-impl Ask {
-    pub fn action(&self) -> Action {
-        match self {
-            Ask::Flat(_) => Action::List,
-            Ask::Dutch(_) => Action::Auction,
-        }
+    pub(crate) fn decode<'a>(fields: &mut impl Iterator<Item = &'a str>) -> Option<Self> {
+        let terms = Self {
+            start_price: decode_zec(fields.next()?)?,
+            min_price: decode_zec(fields.next()?)?,
+            start: decode_height(fields.next()?)?,
+            end: decode_height(fields.next()?)?,
+        };
+        terms.is_valid().then_some(terms)
     }
-}
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Listing {
-    pub name: Name,
-    pub ua: unified::Address,
-    pub pay_to: TransparentAddress,
-    pub ask: Ask,
+    pub(crate) fn encode(&self) -> String {
+        format!(
+            "{}:{}:{}:{}",
+            encode_zec(self.start_price),
+            encode_zec(self.min_price),
+            u32::from(self.start),
+            u32::from(self.end),
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,10 +76,7 @@ pub enum ListRefusal {
     TooFarAhead,
 }
 
-pub fn listable(ask: &Ask, height: BlockHeight) -> Result<(), ListRefusal> {
-    let Ask::Dutch(terms) = ask else {
-        return Ok(());
-    };
+pub fn listable(terms: &AuctionTerms, height: BlockHeight) -> Result<(), ListRefusal> {
     if !terms.is_valid() {
         return Err(ListRefusal::BadTerms);
     }
@@ -134,50 +128,6 @@ pub(crate) fn decode_height(text: &str) -> Option<BlockHeight> {
         return None;
     }
     text.parse::<u32>().ok().map(BlockHeight::from_u32)
-}
-
-pub(crate) fn decode_terms<'a, P: Parameters>(
-    network: &P,
-    action: Action,
-    fields: &mut impl Iterator<Item = &'a str>,
-) -> Option<(TransparentAddress, Ask)> {
-    let pay_to = match action {
-        Action::List | Action::Auction => decode_t1(network, fields.next()?)?,
-        _ => return None,
-    };
-    let ask = if action.is_list() {
-        Ask::Flat(decode_zec(fields.next()?)?)
-    } else {
-        let terms = AuctionTerms {
-            start_price: decode_zec(fields.next()?)?,
-            min_price: decode_zec(fields.next()?)?,
-            start: decode_height(fields.next()?)?,
-            end: decode_height(fields.next()?)?,
-        };
-        if !terms.is_valid() {
-            return None;
-        }
-        Ask::Dutch(terms)
-    };
-    Some((pay_to, ask))
-}
-
-pub(crate) fn encode_terms<P: Parameters>(
-    network: &P,
-    pay_to: &TransparentAddress,
-    ask: &Ask,
-) -> String {
-    let t1 = Address::Transparent(*pay_to).encode(network);
-    match ask {
-        Ask::Flat(price) => format!("{t1}:{}", encode_zec(*price)),
-        Ask::Dutch(terms) => format!(
-            "{t1}:{}:{}:{}:{}",
-            encode_zec(terms.start_price),
-            encode_zec(terms.min_price),
-            u32::from(terms.start),
-            u32::from(terms.end),
-        ),
-    }
 }
 
 pub(crate) fn encode_zec(price: Zatoshis) -> String {

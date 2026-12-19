@@ -25,7 +25,7 @@ use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 
 use super::{Expiry, Name, NameNote, Term};
-use crate::registry::listing::{encode_zec, Ask, Listing};
+use crate::registry::listing::encode_zec;
 use crate::wallet::{TreeError, Wallet};
 use crate::{treasury, MintKeys, Network, EXPLORER, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
@@ -103,24 +103,29 @@ impl Confirmation {
     }
 
     pub fn listed(
-        listing: &Listing,
+        note: &NameNote,
         controller: &unified::Address,
         payment: TxId,
         value: Zatoshis,
     ) -> Self {
-        let name = listing.name.as_str();
-        let price = match &listing.ask {
-            Ask::Flat(price) => format!(" at {} ZEC", encode_zec(*price)),
-            Ask::Dutch(terms) => format!(
+        let name = note.name().as_str();
+        let price = match note {
+            NameNote::List { price, .. } => format!(" at {} ZEC", encode_zec(*price)),
+            NameNote::Auction { terms, .. } => format!(
                 ", starting at {} ZEC and falling to {} ZEC",
                 encode_zec(terms.start_price),
                 encode_zec(terms.min_price),
             ),
+            NameNote::Claim { .. }
+            | NameNote::Update { .. }
+            | NameNote::Release { .. }
+            | NameNote::Sale { .. }
+            | NameNote::Delist { .. } => String::new(),
         };
         Self::new(
             controller,
             value,
-            &listing.name,
+            note.name(),
             format!(
                 "Thanks for listing {name}.zec! Your name is for sale{price}.\n\n\
                  Your listing TxID: {payment}"
@@ -238,7 +243,10 @@ pub fn prepare(
 
     let excluded = [*authority.internal_note_id()];
     let fixed_spends = 1;
-    let fixed_outputs = if note.action().is_claim() { 4 } else { 3 };
+    let fixed_outputs = match note.prev() {
+        None => 4,
+        Some(_) => 3,
+    };
 
     let mut candidates =
         wallet.unspent_ironwood_notes(TREASURY_ACCOUNT, TargetHeight::from(target_height));
@@ -310,7 +318,7 @@ pub fn prepare(
         )
         .map_err(PrepareError::Builder)?;
 
-    if note.action().is_claim() {
+    if note.prev().is_none() {
         builder
             .add_ironwood_output::<FeeError>(
                 Some(registry_fvk.to_ovk(Scope::External)),

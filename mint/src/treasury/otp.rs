@@ -7,14 +7,16 @@ use subtle::ConstantTimeEq;
 use time::{Duration, Timestamp};
 use transparent::address::TransparentAddress;
 use zcash_address::unified::{self, Encoding as _};
+use zcash_keys::encoding::encode_transparent_address_p;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::Parameters;
 use zcash_protocol::memo::{Memo, MemoBytes};
+use zcash_protocol::value::Zatoshis;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::note::request::Request;
-use crate::note::{decode_controller_ua, Action, Name};
-use crate::registry::listing::{decode_terms, encode_terms, Ask};
+use crate::note::{decode_controller_ua, Name};
+use crate::registry::listing::{decode_t1, decode_zec, encode_zec, AuctionTerms};
 
 pub const D_OTP: i64 = 1800;
 
@@ -45,13 +47,56 @@ impl OtpCode {
     }
 }
 
-pub type Respond = (
-    OtpCode,
-    Name,
-    Action,
-    unified::Address,
-    Option<(TransparentAddress, Ask)>,
-);
+pub enum Answer {
+    Update {
+        name: Name,
+        ua: unified::Address,
+    },
+    Release {
+        name: Name,
+        ua: unified::Address,
+    },
+    List {
+        name: Name,
+        ua: unified::Address,
+        pay_to: TransparentAddress,
+        price: Zatoshis,
+    },
+    Auction {
+        name: Name,
+        ua: unified::Address,
+        pay_to: TransparentAddress,
+        terms: AuctionTerms,
+    },
+    Delist {
+        name: Name,
+        ua: unified::Address,
+    },
+}
+
+impl Answer {
+    pub fn name(&self) -> &Name {
+        match self {
+            Answer::Update { name, .. }
+            | Answer::Release { name, .. }
+            | Answer::List { name, .. }
+            | Answer::Auction { name, .. }
+            | Answer::Delist { name, .. } => name,
+        }
+    }
+
+    pub fn ua(&self) -> &unified::Address {
+        match self {
+            Answer::Update { ua, .. }
+            | Answer::Release { ua, .. }
+            | Answer::List { ua, .. }
+            | Answer::Auction { ua, .. }
+            | Answer::Delist { ua, .. } => ua,
+        }
+    }
+}
+
+pub type Respond = (OtpCode, Answer);
 
 pub fn read_respond<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Respond> {
     let text = match Memo::try_from(memo).ok()? {
@@ -75,29 +120,55 @@ pub fn read_respond<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Resp
     );
 
     let name = Name::parse(parts[3])?;
-    let action = Action::parse(parts[4]).filter(|action| {
-        action.is_update()
-            || action.is_release()
-            || action.is_list()
-            || action.is_delist()
-            || action.is_auction()
-    })?;
-
-    let (ua, terms) = if action.is_list() || action.is_auction() {
-        if parts.len() != if action.is_list() { 8 } else { 11 } {
-            return None;
-        }
-        let ua = decode_controller_ua(network, parts[5])?;
-        let terms = decode_terms(network, action, &mut parts[6..].iter().copied())?;
-        (ua, Some(terms))
-    } else {
+    let controller = || {
         if parts.len() != 6 {
             return None;
         }
-        (decode_controller_ua(network, parts[5])?, None)
+        decode_controller_ua(network, parts[5])
     };
 
-    Some((code, name, action, ua, terms))
+    let answer = match parts[4] {
+        "update" => Answer::Update {
+            name,
+            ua: controller()?,
+        },
+        "release" => Answer::Release {
+            name,
+            ua: controller()?,
+        },
+        "delist" => Answer::Delist {
+            name,
+            ua: controller()?,
+        },
+        "list" => {
+            let [_, _, _, _, _, ua, pay_to, price] = parts[..] else {
+                return None;
+            };
+            Answer::List {
+                name,
+                ua: decode_controller_ua(network, ua)?,
+                pay_to: decode_t1(network, pay_to)?,
+                price: decode_zec(price)?,
+            }
+        }
+        "auction" => {
+            let [_, _, _, _, _, ua, pay_to, ref terms @ ..] = parts[..] else {
+                return None;
+            };
+            if terms.len() != 4 {
+                return None;
+            }
+            Answer::Auction {
+                name,
+                ua: decode_controller_ua(network, ua)?,
+                pay_to: decode_t1(network, pay_to)?,
+                terms: AuctionTerms::decode(&mut terms.iter().copied())?,
+            }
+        }
+        _ => return None,
+    };
+
+    Some((code, answer))
 }
 
 #[derive(Clone)]
@@ -116,14 +187,23 @@ impl OtpChallenge {
     pub fn encode<P: Parameters>(&self, network: &P) -> MemoBytes {
         let otp: String = self.code.digits().into_iter().map(char::from).collect();
         let name = self.request.name().as_str();
-        let verb = self.request.action().as_str();
         let ua = self.request.ua().encode(&network.network_type());
         let text = match &self.request {
-            Request::List(listing) => {
-                let terms = encode_terms(network, &listing.pay_to, &listing.ask);
-                format!("ZNS:otp:{otp}:{name}:{verb}:{ua}:{terms}")
-            }
-            _ => format!("ZNS:otp:{otp}:{name}:{verb}:{ua}"),
+            Request::Claim { .. } => format!("ZNS:otp:{otp}:{name}:claim:{ua}"),
+            Request::Update { .. } => format!("ZNS:otp:{otp}:{name}:update:{ua}"),
+            Request::Release { .. } => format!("ZNS:otp:{otp}:{name}:release:{ua}"),
+            Request::List { pay_to, price, .. } => format!(
+                "ZNS:otp:{otp}:{name}:list:{ua}:{}:{}",
+                encode_transparent_address_p(network, pay_to),
+                encode_zec(*price),
+            ),
+            Request::Auction { pay_to, terms, .. } => format!(
+                "ZNS:otp:{otp}:{name}:auction:{ua}:{}:{}",
+                encode_transparent_address_p(network, pay_to),
+                terms.encode(),
+            ),
+            Request::Delist { .. } => format!("ZNS:otp:{otp}:{name}:delist:{ua}"),
+            Request::Buy { .. } => format!("ZNS:otp:{otp}:{name}:sale:{ua}"),
         };
         MemoBytes::from_bytes(text.as_bytes()).expect("a Relay is shorter than its Name Note")
     }
@@ -144,21 +224,43 @@ impl OtpChallenge {
         self.request.same_challenge(request)
     }
 
-    fn answered_as(
-        &self,
-        name: &Name,
-        action: Action,
-        ua: &unified::Address,
-        terms: Option<&(TransparentAddress, Ask)>,
-    ) -> bool {
+    fn answered_as(&self, answer: &Answer) -> bool {
         self.relayed
-            && self.request.name() == name
-            && self.request.action() == action
-            && self.request.ua() == ua
-            && match &self.request {
-                Request::List(listing) => terms
-                    .is_some_and(|(pay_to, ask)| *pay_to == listing.pay_to && *ask == listing.ask),
-                _ => terms.is_none(),
+            && match (&self.request, answer) {
+                (Request::Update { name, ua, .. }, Answer::Update { name: n, ua: u })
+                | (Request::Release { name, ua }, Answer::Release { name: n, ua: u })
+                | (Request::Delist { name, ua }, Answer::Delist { name: n, ua: u }) => {
+                    name == n && ua == u
+                }
+                (
+                    Request::List {
+                        name,
+                        ua,
+                        pay_to,
+                        price,
+                    },
+                    Answer::List {
+                        name: n,
+                        ua: u,
+                        pay_to: p,
+                        price: q,
+                    },
+                ) => name == n && ua == u && pay_to == p && price == q,
+                (
+                    Request::Auction {
+                        name,
+                        ua,
+                        pay_to,
+                        terms,
+                    },
+                    Answer::Auction {
+                        name: n,
+                        ua: u,
+                        pay_to: p,
+                        terms: t,
+                    },
+                ) => name == n && ua == u && pay_to == p && terms == t,
+                _ => false,
             }
     }
 }
@@ -246,11 +348,11 @@ impl OtpQueue {
     }
 
     pub fn answer<P: Parameters>(&mut self, network: &P, memo: &MemoBytes) -> Option<OtpChallenge> {
-        let (code, name, action, ua, terms) = read_respond(network, memo)?;
+        let (code, answer) = read_respond(network, memo)?;
         let index = self
             .challenges
             .iter()
-            .position(|challenge| challenge.answered_as(&name, action, &ua, terms.as_ref()))?;
+            .position(|challenge| challenge.answered_as(&answer))?;
         let challenge = &mut self.challenges[index];
         if bool::from(challenge.code.0.ct_eq(&code.0)) {
             return challenge.mined.then(|| self.challenges.remove(index));

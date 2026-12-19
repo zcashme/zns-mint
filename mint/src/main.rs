@@ -9,7 +9,7 @@ use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::note::assemble::{self, Confirmation};
 use zns_mint::note::request::{self, MintInbound, Request};
-use zns_mint::note::{Action, Term};
+use zns_mint::note::Term;
 use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
@@ -173,7 +173,6 @@ async fn main() {
                     &ua,
                     challenge.encode(&NETWORK),
                     challenge.request.name(),
-                    challenge.request.action(),
                 )
                 .await
                 {
@@ -345,8 +344,10 @@ async fn main() {
             market.reconcile(&registry);
             for (txid, inbound, paid) in arrivals {
                 match inbound {
-                    MintInbound::Request(Request::List(listing)) => {
-                        let name = &listing.name;
+                    MintInbound::Request(
+                        request @ (Request::List { .. } | Request::Auction { .. }),
+                    ) => {
+                        let name = request.name();
                         let Some(record) = registry.record(name) else {
                             tracing::info!(
                                 %txid,
@@ -361,7 +362,11 @@ async fn main() {
                         {
                             Some("list fee kept: listing not opened")
                         } else {
-                            match listable(&listing.ask, next_height) {
+                            let terms = match &request {
+                                Request::Auction { terms, .. } => listable(terms, next_height),
+                                _ => Ok(()),
+                            };
+                            match terms {
                                 Err(ListRefusal::BadTerms) => {
                                     Some("list fee kept: bad auction terms")
                                 }
@@ -371,7 +376,7 @@ async fn main() {
                                 Err(ListRefusal::TooFarAhead) => {
                                     Some("list fee kept: the auction starts too far ahead")
                                 }
-                                Ok(()) if listing.ua != *record.ua() => {
+                                Ok(()) if request.ua() != record.ua() => {
                                     Some("list fee kept: lister is not the owner")
                                 }
                                 Ok(()) if !market.allows_transition(name) => {
@@ -384,7 +389,6 @@ async fn main() {
                             tracing::info!(%txid, name = %name.as_str(), "{reason}");
                             continue;
                         }
-                        let request = Request::List(listing);
                         challenges.open(request.clone(), txid, record.ua().clone(), trigger_mtp);
                         challenges.paid_by(&request, txid);
                     }
@@ -398,7 +402,10 @@ async fn main() {
                             Some("delist fee kept: listing unchanged")
                         } else if !market.allows_transition(&name) {
                             Some("delist fee kept: a buy is open")
-                        } else if registry.listing(&name).is_none() {
+                        } else if !registry
+                            .record(&name)
+                            .is_some_and(|record| record.is_listed())
+                        {
                             Some("delist fee kept: listing unchanged")
                         } else {
                             None
@@ -596,9 +603,25 @@ async fn main() {
                                 registry.authorize_update(name, ua, *term, block_mtp)
                             }
                             Request::Release { name, ua } => registry.authorize_release(name, ua),
-                            Request::List(listing) => {
-                                registry.authorize_list(listing, block_mtp, next_height)
-                            }
+                            Request::List {
+                                name,
+                                ua,
+                                pay_to,
+                                price,
+                            } => registry.authorize_list(name, ua, *pay_to, *price, block_mtp),
+                            Request::Auction {
+                                name,
+                                ua,
+                                pay_to,
+                                terms,
+                            } => registry.authorize_auction(
+                                name,
+                                ua,
+                                *pay_to,
+                                terms,
+                                block_mtp,
+                                next_height,
+                            ),
                             Request::Delist { name, ua } => {
                                 registry.authorize_delist(name, ua, block_mtp)
                             }
@@ -622,8 +645,8 @@ async fn main() {
                             Request::Release { .. } => {
                                 Confirmation::released(&note, controller, txid, value)
                             }
-                            Request::List(listing) => {
-                                Confirmation::listed(listing, controller, txid, value)
+                            Request::List { .. } | Request::Auction { .. } => {
+                                Confirmation::listed(&note, controller, txid, value)
                             }
                             Request::Delist { .. } => {
                                 Confirmation::delisted(&note, controller, txid, value)
@@ -640,7 +663,7 @@ async fn main() {
                             refund(controller, paid);
                             continue;
                         }
-                        if sent.request.action().is_release() {
+                        if let Request::Release { .. } = &sent.request {
                             tracing::info!(
                                 %txid,
                                 name = %name.as_str(),
@@ -826,7 +849,10 @@ async fn main() {
                     challenges.open(request.clone(), txid, record.ua().clone(), mtp_now);
                     challenges.paid_by(&request, txid);
                 }
-                Request::List(_) | Request::Delist { .. } | Request::Buy { .. } => {}
+                Request::List { .. }
+                | Request::Auction { .. }
+                | Request::Delist { .. }
+                | Request::Buy { .. } => {}
             }
         }
 
@@ -848,7 +874,6 @@ async fn main() {
                 record.ua(),
                 challenge.encode(&NETWORK),
                 challenge.request.name(),
-                challenge.request.action(),
             )
             .await
             {
@@ -865,7 +890,6 @@ async fn main() {
                 &otp.ua,
                 otp.encode(&NETWORK),
                 &otp.name,
-                Action::Sale,
             )
             .await
             {
@@ -894,36 +918,37 @@ async fn main() {
         }
 
         for (note, confirmation) in name_notes.authorized_notes() {
-            let authority_nf = if note.action().is_claim() {
-                if !registry.is_available(note.name()) {
-                    tracing::debug!(
-                        name = %note.name().as_str(),
-                        "claim order dropped: the name is live on the chain"
-                    );
-                    name_notes.drop_note(note.name());
-                    continue;
-                }
-                match registry.spendable_claim_anchor(|nf| {
-                    wallet
-                        .unspent_ironwood_note_by_nullifier(
-                            REGISTRY_ACCOUNT,
-                            nf,
-                            TargetHeight::from(target_height),
-                        )
-                        .is_some()
-                }) {
-                    Some(nf) => nf,
-                    None => {
-                        tracing::warn!(
+            let authority_nf = match note.prev() {
+                None => {
+                    if !registry.is_available(note.name()) {
+                        tracing::debug!(
                             name = %note.name().as_str(),
-                            anchors = registry.anchor_pool().len(),
-                            "no spendable claim anchor"
+                            "claim order dropped: the name is live on the chain"
                         );
+                        name_notes.drop_note(note.name());
                         continue;
                     }
+                    match registry.spendable_claim_anchor(|nf| {
+                        wallet
+                            .unspent_ironwood_note_by_nullifier(
+                                REGISTRY_ACCOUNT,
+                                nf,
+                                TargetHeight::from(target_height),
+                            )
+                            .is_some()
+                    }) {
+                        Some(nf) => nf,
+                        None => {
+                            tracing::warn!(
+                                name = %note.name().as_str(),
+                                anchors = registry.anchor_pool().len(),
+                                "no spendable claim anchor"
+                            );
+                            continue;
+                        }
+                    }
                 }
-            } else {
-                match registry
+                Some(_) => match registry
                     .record(note.name())
                     .and_then(|record| record.nullifier(&note))
                 {
@@ -931,13 +956,12 @@ async fn main() {
                     None => {
                         tracing::debug!(
                             name = %note.name().as_str(),
-                            action = note.action().as_str(),
                             "order dropped: its predecessor is no longer current"
                         );
                         name_notes.drop_note(note.name());
                         continue;
                     }
-                }
+                },
             };
             let (transaction, fee) = match assemble::prepare(
                 &mut wallet,
@@ -953,7 +977,6 @@ async fn main() {
                 Err(assemble::PrepareError::FeeUnfunded) => {
                     tracing::debug!(
                         name = %note.name().as_str(),
-                        action = note.action().as_str(),
                         "NameNote order awaits Treasury fee funds"
                     );
                     continue;
@@ -961,7 +984,6 @@ async fn main() {
                 Err(assemble::PrepareError::AuthorityUnavailable) => {
                     tracing::debug!(
                         name = %note.name().as_str(),
-                        action = note.action().as_str(),
                         "NameNote order awaits its authority note"
                     );
                     continue;
@@ -970,7 +992,6 @@ async fn main() {
                     tracing::error!(
                         %error,
                         name = %note.name().as_str(),
-                        action = note.action().as_str(),
                         "NameNote order could not be built"
                     );
                     continue;
@@ -983,14 +1004,12 @@ async fn main() {
                 tracing::info!(
                     txid = %transaction.txid(),
                     name = %note.name().as_str(),
-                    action = note.action().as_str(),
                     "NameNote order sent"
                 );
             } else {
                 tracing::error!(
                     txid = %transaction.txid(),
                     name = %note.name().as_str(),
-                    action = note.action().as_str(),
                     "NameNote submission rejected — order will retry"
                 );
             }

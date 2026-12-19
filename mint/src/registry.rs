@@ -6,18 +6,20 @@ mod anchor_pool;
 use anchor_pool::AnchorPool;
 
 pub use anchor_pool::{is_ceremony_fill, ANCHOR_POOL_SIZE};
-use listing::{listable, Ask, BuyRefusal, BuyTerms, Listing};
+use listing::{listable, AuctionTerms, BuyRefusal, BuyTerms};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use orchard::note::Nullifier;
 use time::Timestamp;
+use transparent::address::TransparentAddress;
 use zcash_address::unified;
 use zcash_protocol::consensus::BlockHeight;
+use zcash_protocol::value::Zatoshis;
 
 use crate::note::request::Request;
-use crate::note::{Action, DecryptedNameNote, Expiry, Name, NameCommitment, NameNote, Term};
+use crate::note::{DecryptedNameNote, Expiry, Name, NameCommitment, NameNote, Term};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct NameRecord {
@@ -32,10 +34,6 @@ impl NameRecord {
         self.note.name()
     }
 
-    pub fn action(&self) -> Action {
-        self.note.action()
-    }
-
     pub fn ua(&self) -> &unified::Address {
         self.note.ua()
     }
@@ -44,11 +42,8 @@ impl NameRecord {
         self.note.expires_at().unwrap_or(Expiry::Never)
     }
 
-    pub fn listing(&self) -> Option<&Listing> {
-        match &self.note {
-            NameNote::List { listing, .. } => Some(listing),
-            _ => None,
-        }
+    pub fn is_listed(&self) -> bool {
+        matches!(self.note, NameNote::List { .. } | NameNote::Auction { .. })
     }
 
     pub fn is_release_due(&self, mtp: Timestamp) -> bool {
@@ -88,7 +83,8 @@ impl NameRecord {
             }
             Request::Release { ua, .. }
             | Request::Delist { ua, .. }
-            | Request::List(Listing { ua, .. }) => ua == self.ua(),
+            | Request::List { ua, .. }
+            | Request::Auction { ua, .. } => ua == self.ua(),
             Request::Claim { .. } | Request::Buy { .. } => false,
         }
     }
@@ -111,16 +107,13 @@ impl fmt::Debug for NameRecord {
 
 fn carries_forward(note: &NameNote, record: &NameRecord) -> bool {
     match note {
-        NameNote::List {
-            listing,
-            expires_at,
-            ..
-        } => *expires_at == record.expires_at() && listing.ua == *record.ua(),
-        NameNote::Delist { ua, expires_at, .. } => {
+        NameNote::List { ua, expires_at, .. }
+        | NameNote::Auction { ua, expires_at, .. }
+        | NameNote::Delist { ua, expires_at, .. } => {
             *expires_at == record.expires_at() && ua == record.ua()
         }
         NameNote::Sale { expires_at, .. } => {
-            *expires_at == record.expires_at() && record.listing().is_some()
+            *expires_at == record.expires_at() && record.is_listed()
         }
         _ => true,
     }
@@ -144,10 +137,6 @@ impl Registry {
         Self::default()
     }
 
-    pub fn listing(&self, name: &Name) -> Option<&Listing> {
-        self.record(name)?.listing()
-    }
-
     pub fn authorize_buy(
         &self,
         name: &Name,
@@ -155,23 +144,27 @@ impl Registry {
         mtp: Timestamp,
     ) -> Result<BuyTerms, BuyRefusal> {
         let record = self.record(name).ok_or(BuyRefusal::NotListed)?;
-        let listing = record.listing().ok_or(BuyRefusal::NotListed)?;
-        let (price, dutch) = match &listing.ask {
-            Ask::Flat(price) => (*price, false),
-            Ask::Dutch(terms) => {
+        let (pay_to, price, dutch) = match &record.note {
+            NameNote::List { pay_to, price, .. } => (*pay_to, *price, false),
+            NameNote::Auction { pay_to, terms, .. } => {
                 if height < terms.start {
                     return Err(BuyRefusal::Early { start: terms.start });
                 }
                 let price = terms.price_at(height).ok_or(BuyRefusal::NotListed)?;
-                (price, true)
+                (*pay_to, price, true)
             }
+            NameNote::Claim { .. }
+            | NameNote::Update { .. }
+            | NameNote::Release { .. }
+            | NameNote::Sale { .. }
+            | NameNote::Delist { .. } => return Err(BuyRefusal::NotListed),
         };
         if record.is_release_due(mtp) {
             return Err(BuyRefusal::ReleaseDue);
         }
         Ok(BuyTerms {
-            seller: listing.ua.clone(),
-            pay_to: listing.pay_to,
+            seller: record.ua().clone(),
+            pay_to,
             price,
             dutch,
             term: record.expires_at(),
@@ -181,19 +174,44 @@ impl Registry {
 
     pub fn authorize_list(
         &self,
-        listing: &Listing,
+        name: &Name,
+        ua: &unified::Address,
+        pay_to: TransparentAddress,
+        price: Zatoshis,
         mtp: Timestamp,
-        height: BlockHeight,
     ) -> Option<NameNote> {
-        let record = self.record(&listing.name)?;
-        if record.is_release_due(mtp)
-            || listing.ua != *record.ua()
-            || listable(&listing.ask, height).is_err()
-        {
+        let record = self.record(name)?;
+        if record.is_release_due(mtp) || ua != record.ua() {
             return None;
         }
         Some(NameNote::List {
-            listing: listing.clone(),
+            name: name.clone(),
+            ua: ua.clone(),
+            pay_to,
+            price,
+            expires_at: record.expires_at(),
+            prev: record.commitment,
+        })
+    }
+
+    pub fn authorize_auction(
+        &self,
+        name: &Name,
+        ua: &unified::Address,
+        pay_to: TransparentAddress,
+        terms: &AuctionTerms,
+        mtp: Timestamp,
+        height: BlockHeight,
+    ) -> Option<NameNote> {
+        let record = self.record(name)?;
+        if record.is_release_due(mtp) || ua != record.ua() || listable(terms, height).is_err() {
+            return None;
+        }
+        Some(NameNote::Auction {
+            name: name.clone(),
+            ua: ua.clone(),
+            pay_to,
+            terms: terms.clone(),
             expires_at: record.expires_at(),
             prev: record.commitment,
         })
@@ -206,7 +224,7 @@ impl Registry {
         mtp: Timestamp,
     ) -> Option<NameNote> {
         let record = self.record(name)?;
-        if record.is_release_due(mtp) || record.ua() != ua || record.listing().is_none() {
+        if record.is_release_due(mtp) || record.ua() != ua || !record.is_listed() {
             return None;
         }
         Some(NameNote::Delist {
@@ -275,7 +293,7 @@ impl Registry {
         held: NameCommitment,
     ) -> Option<NameNote> {
         let record = self.record(name)?;
-        if record.commitment != held || record.listing().is_none() {
+        if record.commitment != held || !record.is_listed() {
             return None;
         }
         Some(NameNote::Sale {
@@ -478,7 +496,7 @@ impl Registry {
             debug_assert!(previous.confirmed_height <= record.confirmed_height);
         }
         history.push(record.clone());
-        if record.action().is_release() {
+        if matches!(record.note, NameNote::Release { .. }) {
             self.records.remove(&name);
         } else {
             self.records.insert(name, record);
@@ -519,7 +537,7 @@ impl Registry {
         for records in self.history.values() {
             if let Some(record) = records
                 .last()
-                .filter(|record| !record.action().is_release())
+                .filter(|record| !matches!(record.note, NameNote::Release { .. }))
             {
                 self.records.insert(record.name().clone(), record.clone());
             }
