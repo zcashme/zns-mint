@@ -40,6 +40,10 @@ impl RefundRequest {
         &self.name
     }
 
+    pub fn height(&self) -> BlockHeight {
+        self.height
+    }
+
     pub fn note(&self) -> &str {
         &self.note
     }
@@ -449,6 +453,10 @@ impl RefundQueue {
         if let Some(i) = self.refunds_due.iter().position(|refund| refund == built) {
             self.refunds_due.remove(i);
         }
+    }
+
+    pub fn readmit(&mut self, refund: RefundRequest) {
+        self.refunds_due.push(refund);
     }
 
     pub fn truncate_to(&mut self, ancestor: BlockHeight) {
