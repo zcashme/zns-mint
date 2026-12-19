@@ -109,15 +109,10 @@ pub fn issue_refund(
 ) -> Result<Option<Transaction>, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
     let fee_rule = fee_rule();
     let to = ZcashAddress::from_unified(NETWORK.network_type(), refund.recipient().clone());
-    let payment = match refund.note() {
-        Some(text) => {
-            let memo =
-                MemoBytes::from_bytes(text.as_bytes()).expect("a return sentence fits a memo");
-            Payment::new(to, Some(refund.amount()), Some(memo), None, None, vec![])
-                .expect("a shielded recipient can carry the return sentence")
-        }
-        None => Payment::without_memo(to, refund.amount()),
-    };
+    let memo =
+        MemoBytes::from_bytes(refund.note().as_bytes()).expect("a return sentence fits a memo");
+    let payment = Payment::new(to, Some(refund.amount()), Some(memo), None, None, vec![])
+        .expect("a shielded recipient can carry the return sentence");
     let request =
         TransactionRequest::new(vec![payment]).expect("one payment is a valid ZIP 321 request");
     let proposal = match propose_transfer::<_, _, _, _, Infallible>(

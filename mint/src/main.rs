@@ -1,7 +1,7 @@
 use futures_util::{stream, StreamExt};
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
-use zcash_address::unified::{self, Encoding as _};
+use zcash_address::unified::Encoding as _;
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
 use zcash_protocol::consensus::{target_time_between, BranchId, Parameters as _};
@@ -577,31 +577,45 @@ async fn main() {
                         requests.record(txid, request, paid, next_height);
                     }
                     MintInbound::Response { name, ua, memo } => {
-                        let mut refund = |to: &unified::Address, amount| {
-                            refunds.admit(txid, to, &name, next_height, amount)
-                        };
                         if !market.allows_transition(&name) {
                             challenges.remove(&name);
-                            refund(&ua, paid);
+                            refunds.buy_in_progress(txid, &ua, &name, next_height, paid);
                             continue;
                         }
                         let Some(sent) = challenges.answer(&NETWORK, &memo) else {
-                            refund(&ua, paid);
+                            refunds.code_not_matched(txid, &ua, &name, next_height, paid);
                             continue;
                         };
                         let name = sent.request.name();
                         let controller = sent.controller();
                         let rest = match &sent.request {
-                            Request::Update { term, .. } if *term != Term::Existing => oracle
-                                .borrow()
-                                .quote(name, *term)
-                                .filter(|price| paid >= *price)
-                                .map(|_| Zatoshis::ZERO),
-                            _ => Some(paid),
-                        };
-                        let Some(rest) = rest else {
-                            refund(controller, paid);
-                            continue;
+                            Request::Update { term, .. } if *term != Term::Existing => {
+                                match oracle.borrow().quote(name, *term) {
+                                    Some(price) if paid >= price => Zatoshis::ZERO,
+                                    Some(price) => {
+                                        refunds.renewal_underpaid(
+                                            txid,
+                                            controller,
+                                            name,
+                                            next_height,
+                                            paid,
+                                            price,
+                                        );
+                                        continue;
+                                    }
+                                    None => {
+                                        refunds.not_authorized(
+                                            txid,
+                                            controller,
+                                            name,
+                                            next_height,
+                                            paid,
+                                        );
+                                        continue;
+                                    }
+                                }
+                            }
+                            _ => paid,
                         };
                         let authorized = match &sent.request {
                             Request::Update { name, ua, term } => {
@@ -639,7 +653,17 @@ async fn main() {
                                 queued = name_notes.note_pending(name),
                                 "transition refused; OTP spent"
                             );
-                            refund(controller, paid);
+                            if name_notes.note_pending(name) {
+                                refunds.request_came_first(
+                                    txid,
+                                    controller,
+                                    name,
+                                    next_height,
+                                    paid,
+                                );
+                            } else {
+                                refunds.not_authorized(txid, controller, name, next_height, paid);
+                            }
                             continue;
                         };
                         let value = treasury::refund_output(rest).unwrap_or(Zatoshis::ZERO);
@@ -665,7 +689,7 @@ async fn main() {
                                 queued = true,
                                 "transition refused; OTP spent"
                             );
-                            refund(controller, paid);
+                            refunds.request_came_first(txid, controller, name, next_height, paid);
                             continue;
                         }
                         if let Request::Release { .. } = &sent.request {
@@ -803,7 +827,7 @@ async fn main() {
                     if name_notes.admit(note_height, claim_note, confirmation) {
                         challenges.remove(name);
                     } else {
-                        refunds.admit(txid, ua, name, note_height, paid);
+                        refunds.claim_came_first(txid, ua, name, note_height, paid);
                     }
                 }
                 Request::Update { .. } | Request::Release { .. } => {
