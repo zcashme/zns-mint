@@ -1,5 +1,11 @@
 # Changelog
 
+## The wallet says whether a challenge's Request is mined (#798)
+
+2026-12-19
+
+`OtpChallenge` kept a `mined` flag that `paid_by` set, a second copy of what the wallet holds for the Request's transaction, and the two could disagree. The flag is gone: when a Respond carries the right code, the run loop asks the wallet whether the challenge's Request is mined, as it did before #791. A Request mined while the block step refused it (a buy open, a Name Note pending, or the record not allowing the challenge) now counts as mined, and the Respond is then judged by the checks that follow, which refuse it for the same reasons.
+
 ## A refund is paid once, and built again only if it expires unmined (#796)
 
 2026-12-19
