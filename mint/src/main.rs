@@ -1020,12 +1020,12 @@ async fn main() {
             }
         }
 
-        for refund in refunds.due(tip) {
+        refunds.settle(&wallet);
+        for refund in refunds.due(tip, &wallet) {
             match treasury::issue_refund(&mut wallet, &keys.treasury, &sapling_prover, &refund) {
                 Ok(Some(tx)) => {
-                    if source.submit(&tx, "refund").await {
-                        refunds.paid(&refund);
-                    }
+                    refunds.built(&refund, tx.txid());
+                    source.submit(&tx, "refund").await;
                 }
                 Ok(None) => {}
                 Err(error) => {

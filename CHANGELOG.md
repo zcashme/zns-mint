@@ -1,5 +1,11 @@
 # Changelog
 
+## A refund stays queued until the wallet holds it mined (#795)
+
+2026-12-19
+
+A refund used to leave the queue once Zebra accepted it, so one that left the mempool unmined was never sent again, and one mined while `submit` retried counted as refused and was built a second time. A refund now keeps the txid of the transaction built for it whatever `submit` answers, leaves the queue once the wallet holds that transaction mined, and is built again only once the wallet holds it unmined past its expiry height. The daily sweep, which waits while any refund is queued, now waits until they are mined.
+
 ## Action is gone, and each verb is its own variant (#793)
 
 2026-12-19

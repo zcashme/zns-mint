@@ -1,5 +1,6 @@
 use time::{OffsetDateTime, Timestamp};
 use zcash_address::unified;
+use zcash_client_backend::data_api::WalletRead;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::BlockHeight;
 use zcash_protocol::value::{Zatoshis, COIN};
@@ -21,6 +22,7 @@ pub struct RefundRequest {
     name: Name,
     height: BlockHeight,
     note: Option<String>,
+    built: Option<TxId>,
 }
 
 impl RefundRequest {
@@ -95,6 +97,7 @@ impl RefundQueue {
             name: name.clone(),
             height,
             note,
+            built: None,
         });
     }
 
@@ -322,10 +325,22 @@ impl RefundQueue {
         self.admit_with_note(txid, recipient, name, height, paid, Some(memo));
     }
 
-    pub fn due(&self, tip: BlockHeight) -> Vec<RefundRequest> {
+    pub fn due(&self, tip: BlockHeight, wallet: &impl WalletRead) -> Vec<RefundRequest> {
         self.refunds_due
             .iter()
             .filter(|refund| refund.height < tip)
+            .filter(|refund| match refund.built {
+                None => true,
+                Some(txid) => {
+                    matches!(wallet.get_tx_height(txid), Ok(None))
+                        && wallet.get_transaction(txid).is_ok_and(|tx| {
+                            tx.is_some_and(|tx| {
+                                let expiry = tx.expiry_height();
+                                expiry != BlockHeight::from_u32(0) && expiry <= tip
+                            })
+                        })
+                }
+            })
             .cloned()
             .collect()
     }
@@ -334,10 +349,18 @@ impl RefundQueue {
         self.refunds_due.is_empty()
     }
 
-    pub fn paid(&mut self, built: &RefundRequest) {
-        if let Some(i) = self.refunds_due.iter().position(|refund| refund == built) {
-            self.refunds_due.remove(i);
+    pub fn built(&mut self, refund: &RefundRequest, txid: TxId) {
+        if let Some(queued) = self.refunds_due.iter_mut().find(|queued| *queued == refund) {
+            queued.built = Some(txid);
         }
+    }
+
+    pub fn settle(&mut self, wallet: &impl WalletRead) {
+        self.refunds_due.retain(|refund| {
+            !refund
+                .built
+                .is_some_and(|txid| matches!(wallet.get_tx_height(txid), Ok(Some(_))))
+        });
     }
 
     pub fn truncate_to(&mut self, ancestor: BlockHeight) {
