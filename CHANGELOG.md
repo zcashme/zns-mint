@@ -1,5 +1,11 @@
 # Changelog
 
+## Every refund says why it was sent (#795)
+
+2026-12-19
+
+A refused OTP answer was refunded with no memo, so its owner saw an amount and could not tell a mistyped code from a change that cannot happen. Its refund now says why: the code did not match a request waiting for one, a buy of the name is in progress, the renewal costs more than was paid, the change can no longer be made, or another change to the name is already in progress. A wrong code, a code with no live challenge and a right code that arrives before its request is mined share one sentence, so a refund never tells a guesser that a code was right, and since no refund is sent without a memo, `RefundQueue::admit` and the optional note are gone.
+
 ## Action is gone, and each verb is its own variant (#793)
 
 2026-12-19

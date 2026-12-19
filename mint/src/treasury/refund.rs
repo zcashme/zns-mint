@@ -20,7 +20,7 @@ pub struct RefundRequest {
     amount: Zatoshis,
     name: Name,
     height: BlockHeight,
-    note: Option<String>,
+    note: String,
 }
 
 impl RefundRequest {
@@ -40,8 +40,8 @@ impl RefundRequest {
         &self.name
     }
 
-    pub fn note(&self) -> Option<&str> {
-        self.note.as_deref()
+    pub fn note(&self) -> &str {
+        &self.note
     }
 }
 
@@ -51,32 +51,21 @@ pub struct RefundQueue {
 }
 
 impl RefundQueue {
-    pub fn admit(
+    fn admit(
         &mut self,
         txid: TxId,
         recipient: &unified::Address,
         name: &Name,
         height: BlockHeight,
         refundable: Zatoshis,
-    ) {
-        self.admit_with_note(txid, recipient, name, height, refundable, None);
-    }
-
-    fn admit_with_note(
-        &mut self,
-        txid: TxId,
-        recipient: &unified::Address,
-        name: &Name,
-        height: BlockHeight,
-        refundable: Zatoshis,
-        note: Option<String>,
+        note: String,
     ) {
         let Some(amount) = refund_output(refundable) else {
             tracing::info!(
                 %txid,
                 name = %name.as_str(),
                 refundable = refundable.into_u64(),
-                note = note.as_deref(),
+                note,
                 "payment kept"
             );
             return;
@@ -301,6 +290,128 @@ impl RefundQueue {
         );
     }
 
+    pub fn answer_unmatched(
+        &mut self,
+        txid: TxId,
+        recipient: &unified::Address,
+        name: &Name,
+        height: BlockHeight,
+        paid: Zatoshis,
+    ) {
+        let n = name.as_str();
+        self.refuse(
+            txid,
+            recipient,
+            name,
+            height,
+            paid,
+            "answer",
+            format!(
+                "Your answer for {n}.zec didn't go through because its code didn't match a request waiting for one. Check the code, and send it again once your request confirms."
+            ),
+        );
+    }
+
+    pub fn answer_during_buy(
+        &mut self,
+        txid: TxId,
+        recipient: &unified::Address,
+        name: &Name,
+        height: BlockHeight,
+        paid: Zatoshis,
+    ) {
+        let n = name.as_str();
+        self.refuse(
+            txid,
+            recipient,
+            name,
+            height,
+            paid,
+            "answer",
+            format!(
+                "Your answer for {n}.zec didn't go through because a buy of {n}.zec is in progress."
+            ),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn answer_underpaid(
+        &mut self,
+        txid: TxId,
+        recipient: &unified::Address,
+        name: &Name,
+        height: BlockHeight,
+        paid: Zatoshis,
+        price: Zatoshis,
+    ) {
+        let n = name.as_str();
+        let [costs, sent] = [price, paid].map(|zats| {
+            let zats = zats.into_u64();
+            if zats.is_multiple_of(COIN) {
+                (zats / COIN).to_string()
+            } else {
+                format!("{}.{:08}", zats / COIN, zats % COIN)
+                    .trim_end_matches('0')
+                    .to_owned()
+            }
+        });
+        self.refuse(
+            txid,
+            recipient,
+            name,
+            height,
+            paid,
+            "answer",
+            format!(
+                "Your answer for {n}.zec didn't go through because the renewal costs {costs} ZEC and you paid {sent} ZEC."
+            ),
+        );
+    }
+
+    pub fn answer_no_longer_possible(
+        &mut self,
+        txid: TxId,
+        recipient: &unified::Address,
+        name: &Name,
+        height: BlockHeight,
+        paid: Zatoshis,
+    ) {
+        let n = name.as_str();
+        self.refuse(
+            txid,
+            recipient,
+            name,
+            height,
+            paid,
+            "answer",
+            format!(
+                "Your answer for {n}.zec didn't go through because the change it confirms can no longer be made."
+            ),
+        );
+    }
+
+    pub fn answer_change_in_progress(
+        &mut self,
+        txid: TxId,
+        recipient: &unified::Address,
+        name: &Name,
+        height: BlockHeight,
+        paid: Zatoshis,
+    ) {
+        let n = name.as_str();
+        self.refuse(
+            txid,
+            recipient,
+            name,
+            height,
+            paid,
+            "answer",
+            format!(
+                "Your answer for {n}.zec didn't go through because another change to {n}.zec is already in progress."
+            ),
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn refuse(
         &mut self,
@@ -319,7 +430,7 @@ impl RefundQueue {
              ZNS never asks for payment or codes in a memo you didn't request.",
             name.as_str(),
         );
-        self.admit_with_note(txid, recipient, name, height, paid, Some(memo));
+        self.admit(txid, recipient, name, height, paid, memo);
     }
 
     pub fn due(&self, tip: BlockHeight) -> Vec<RefundRequest> {
