@@ -257,11 +257,7 @@ impl OtpChallenge {
     }
 
     pub fn same_code(&self, other: &OtpChallenge) -> bool {
-        self.code == other.code && self.is_for(&other.request)
-    }
-
-    fn is_for(&self, request: &Request) -> bool {
-        self.request.same_challenge(request)
+        self.code == other.code && self.request.same_challenge(&other.request)
     }
 
     fn answered_as(&self, response: &Response) -> bool {
@@ -326,7 +322,7 @@ impl OtpQueue {
         if let Some(open) = self
             .challenges
             .iter()
-            .find(|challenge| challenge.is_for(&request))
+            .find(|challenge| challenge.request.same_challenge(&request))
         {
             return open.clone();
         }
@@ -356,7 +352,7 @@ impl OtpQueue {
         if let Some(challenge) = self
             .challenges
             .iter_mut()
-            .find(|challenge| challenge.is_for(request))
+            .find(|challenge| challenge.request.same_challenge(request))
         {
             challenge.txid = txid;
         }
@@ -364,7 +360,7 @@ impl OtpQueue {
 
     pub fn sent_to(&mut self, request: &Request, controller: &unified::Address) {
         for challenge in &mut self.challenges {
-            if challenge.is_for(request) {
+            if challenge.request.same_challenge(request) {
                 challenge.controller = controller.clone();
             }
         }
