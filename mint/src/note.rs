@@ -7,16 +7,19 @@ use orchard::note::{ExtractedNoteCommitment, Nullifier};
 use orchard::note_encryption::IronwoodDomain;
 use orchard::value::NoteValue;
 use time::{Duration, Timestamp};
+use transparent::address::TransparentAddress;
 use zcash_address::unified::{Address, Container as _, Encoding};
 use zcash_keys::address::UnifiedAddress;
+use zcash_keys::encoding::encode_transparent_address_p;
 use zcash_primitives::block::Block;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::{BlockHeight, Parameters};
+use zcash_protocol::value::{Zatoshis, COIN};
 
 pub mod assemble;
 pub mod request;
 
-use crate::registry::listing::{decode_terms, encode_terms, Listing};
+use crate::registry::listing::AuctionTerms;
 use crate::registry::Registry;
 use crate::{RegistryKeys, NETWORK};
 use assemble::Confirmation;
@@ -43,68 +46,6 @@ impl Name {
 }
 
 pub const MAX_NAME_LEN: usize = 63;
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Action {
-    Claim,
-    Update,
-    Release,
-    Sale,
-    List,
-    Delist,
-    Auction,
-}
-
-impl Action {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Action::Claim => "claim",
-            Action::Update => "update",
-            Action::Release => "release",
-            Action::Sale => "sale",
-            Action::List => "list",
-            Action::Delist => "delist",
-            Action::Auction => "auction",
-        }
-    }
-
-    pub fn parse(verb: &str) -> Option<Self> {
-        match verb {
-            "claim" => Some(Action::Claim),
-            "update" => Some(Action::Update),
-            "release" => Some(Action::Release),
-            "sale" => Some(Action::Sale),
-            "list" => Some(Action::List),
-            "delist" => Some(Action::Delist),
-            "auction" => Some(Action::Auction),
-            _ => None,
-        }
-    }
-
-    pub const fn is_release(self) -> bool {
-        matches!(self, Action::Release)
-    }
-
-    pub const fn is_claim(self) -> bool {
-        matches!(self, Action::Claim)
-    }
-
-    pub const fn is_update(self) -> bool {
-        matches!(self, Action::Update)
-    }
-
-    pub const fn is_list(self) -> bool {
-        matches!(self, Action::List)
-    }
-
-    pub const fn is_delist(self) -> bool {
-        matches!(self, Action::Delist)
-    }
-
-    pub const fn is_auction(self) -> bool {
-        matches!(self, Action::Auction)
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NameCommitment(ExtractedNoteCommitment);
@@ -175,7 +116,18 @@ pub enum NameNote {
         prev: NameCommitment,
     },
     List {
-        listing: Listing,
+        name: Name,
+        ua: Address,
+        pay_to: TransparentAddress,
+        price: Zatoshis,
+        expires_at: Expiry,
+        prev: NameCommitment,
+    },
+    Auction {
+        name: Name,
+        ua: Address,
+        pay_to: TransparentAddress,
+        terms: AuctionTerms,
         expires_at: Expiry,
         prev: NameCommitment,
     },
@@ -194,19 +146,9 @@ impl NameNote {
             | NameNote::Update { name, .. }
             | NameNote::Release { name, .. }
             | NameNote::Sale { name, .. }
+            | NameNote::List { name, .. }
+            | NameNote::Auction { name, .. }
             | NameNote::Delist { name, .. } => name,
-            NameNote::List { listing, .. } => &listing.name,
-        }
-    }
-
-    pub fn action(&self) -> Action {
-        match self {
-            NameNote::Claim { .. } => Action::Claim,
-            NameNote::Update { .. } => Action::Update,
-            NameNote::Release { .. } => Action::Release,
-            NameNote::Sale { .. } => Action::Sale,
-            NameNote::List { listing, .. } => listing.ask.action(),
-            NameNote::Delist { .. } => Action::Delist,
         }
     }
 
@@ -216,8 +158,9 @@ impl NameNote {
             | NameNote::Update { ua, .. }
             | NameNote::Release { ua, .. }
             | NameNote::Sale { ua, .. }
+            | NameNote::List { ua, .. }
+            | NameNote::Auction { ua, .. }
             | NameNote::Delist { ua, .. } => ua,
-            NameNote::List { listing, .. } => &listing.ua,
         }
     }
 
@@ -227,6 +170,7 @@ impl NameNote {
             | NameNote::Update { expires_at, .. }
             | NameNote::Sale { expires_at, .. }
             | NameNote::List { expires_at, .. }
+            | NameNote::Auction { expires_at, .. }
             | NameNote::Delist { expires_at, .. } => Some(*expires_at),
             NameNote::Release { .. } => None,
         }
@@ -239,23 +183,46 @@ impl NameNote {
             | NameNote::Release { prev, .. }
             | NameNote::Sale { prev, .. }
             | NameNote::List { prev, .. }
+            | NameNote::Auction { prev, .. }
             | NameNote::Delist { prev, .. } => Some(*prev),
         }
     }
 
-    fn terms<P: Parameters>(&self, params: &P) -> Option<String> {
-        match self {
-            NameNote::List { listing, .. } => {
-                Some(encode_terms(params, &listing.pay_to, &listing.ask))
-            }
-            _ => None,
-        }
-    }
-
     pub fn encode<P: Parameters>(&self, params: &P) -> [u8; 512] {
+        let (verb, listed) = match self {
+            NameNote::Claim { .. } => ("claim", String::new()),
+            NameNote::Update { .. } => ("update", String::new()),
+            NameNote::Release { .. } => ("release", String::new()),
+            NameNote::Sale { .. } => ("sale", String::new()),
+            NameNote::List { pay_to, price, .. } => (
+                "list",
+                format!(":{}:{}", encode_transparent_address_p(params, pay_to), {
+                    let zats = price.into_u64();
+                    if zats.is_multiple_of(COIN) {
+                        (zats / COIN).to_string()
+                    } else {
+                        format!("{}.{:08}", zats / COIN, zats % COIN)
+                            .trim_end_matches('0')
+                            .to_owned()
+                    }
+                }),
+            ),
+            NameNote::Auction { pay_to, terms, .. } => (
+                "auction",
+                format!(
+                    ":{}:{}",
+                    encode_transparent_address_p(params, pay_to),
+                    terms.encode()
+                ),
+            ),
+            NameNote::Delist { .. } => ("delist", String::new()),
+        };
+        let expires_field = self.expires_at().unwrap_or(Expiry::Never).field_bytes();
         let memo_string = format!(
-            "ZNS:{}:{}",
-            self.fields(params),
+            "ZNS:{verb}:{}:{}:{}{listed}:{}",
+            self.name().as_str(),
+            self.ua().encode(&params.network_type()),
+            String::from_utf8(expires_field).unwrap(),
             hex::encode(self.prev_bytes())
         );
         let mut memo = [0u8; 512];
@@ -264,24 +231,43 @@ impl NameNote {
         memo
     }
 
-    pub fn fields<P: Parameters>(&self, params: &P) -> String {
+    pub fn rseed<P: Parameters>(&self, params: &P) -> [u8; 32] {
+        let (verb, listed) = match self {
+            NameNote::Claim { .. } => ("claim", String::new()),
+            NameNote::Update { .. } => ("update", String::new()),
+            NameNote::Release { .. } => ("release", String::new()),
+            NameNote::Sale { .. } => ("sale", String::new()),
+            NameNote::List { pay_to, price, .. } => (
+                "list",
+                format!(":{}:{}", encode_transparent_address_p(params, pay_to), {
+                    let zats = price.into_u64();
+                    if zats.is_multiple_of(COIN) {
+                        (zats / COIN).to_string()
+                    } else {
+                        format!("{}.{:08}", zats / COIN, zats % COIN)
+                            .trim_end_matches('0')
+                            .to_owned()
+                    }
+                }),
+            ),
+            NameNote::Auction { pay_to, terms, .. } => (
+                "auction",
+                format!(
+                    ":{}:{}",
+                    encode_transparent_address_p(params, pay_to),
+                    terms.encode()
+                ),
+            ),
+            NameNote::Delist { .. } => ("delist", String::new()),
+        };
         let expires_field = self.expires_at().unwrap_or(Expiry::Never).field_bytes();
-        let terms = self
-            .terms(params)
-            .map(|t| format!(":{t}"))
-            .unwrap_or_default();
-        format!(
-            "{}:{}:{}:{}{}",
-            self.action().as_str(),
+        let text = format!(
+            "{verb}:{}:{}:{}{listed}",
             self.name().as_str(),
             self.ua().encode(&params.network_type()),
             String::from_utf8(expires_field).unwrap(),
-            terms,
-        )
-    }
-
-    pub fn rseed<P: Parameters>(&self, params: &P) -> [u8; 32] {
-        name_note_rseed(self.fields(params).as_bytes(), &self.prev_bytes())
+        );
+        name_note_rseed(text.as_bytes(), &self.prev_bytes())
     }
 
     fn prev_bytes(&self) -> [u8; 32] {
@@ -420,16 +406,11 @@ impl NameNote {
         if parts.len() < 6 || parts[0] != "ZNS" {
             return None;
         }
-        let action = Action::parse(parts[1])?;
-        let terms = if action.is_list() || action.is_auction() {
-            let mut fields = parts.drain(5..parts.len() - 1);
-            let terms = decode_terms(params, action, &mut fields)?;
-            if fields.next().is_some() {
-                return None;
-            }
-            Some(terms)
+        let verb = parts[1];
+        let listed: Vec<&str> = if matches!(verb, "list" | "auction") {
+            parts.drain(5..parts.len() - 1).collect()
         } else {
-            None
+            Vec::new()
         };
         if parts.len() != 6 {
             return None;
@@ -449,24 +430,74 @@ impl NameNote {
         }
         hex::decode_to_slice(parts[5], &mut prev_bytes).ok()?;
 
-        let note = match action {
-            Action::List | Action::Auction => {
-                let (pay_to, ask) = terms?;
+        let note = match verb {
+            "list" => {
+                let [pay_to, price] = listed[..] else {
+                    return None;
+                };
                 if prev_bytes == [0u8; 32] {
                     return None;
                 }
+                let zcash_keys::address::Address::Transparent(
+                    pay_to @ TransparentAddress::PublicKeyHash(_),
+                ) = zcash_keys::address::Address::decode(params, pay_to)?
+                else {
+                    return None;
+                };
+                let (whole, frac) = price.split_once('.').unwrap_or((price, ""));
+                if whole.is_empty()
+                    || (whole.len() > 1 && whole.starts_with('0'))
+                    || !whole.bytes().all(|b| b.is_ascii_digit())
+                    || frac.len() > 8
+                    || !frac.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return None;
+                }
+                let frac_zats: u64 = if frac.is_empty() {
+                    0
+                } else {
+                    format!("{frac:0<8}").parse().ok()?
+                };
+                let price = Zatoshis::from_u64(
+                    whole
+                        .parse::<u64>()
+                        .ok()?
+                        .checked_mul(COIN)?
+                        .checked_add(frac_zats)?,
+                )
+                .ok()?;
                 NameNote::List {
-                    listing: Listing {
-                        name,
-                        ua,
-                        pay_to,
-                        ask,
-                    },
+                    name,
+                    ua,
+                    pay_to,
+                    price,
                     expires_at,
                     prev: NameCommitment::from_bytes(&prev_bytes)?,
                 }
             }
-            Action::Delist => {
+            "auction" => {
+                let [pay_to, ref terms @ ..] = listed[..] else {
+                    return None;
+                };
+                if terms.len() != 4 || prev_bytes == [0u8; 32] {
+                    return None;
+                }
+                let zcash_keys::address::Address::Transparent(
+                    pay_to @ TransparentAddress::PublicKeyHash(_),
+                ) = zcash_keys::address::Address::decode(params, pay_to)?
+                else {
+                    return None;
+                };
+                NameNote::Auction {
+                    name,
+                    ua,
+                    pay_to,
+                    terms: AuctionTerms::decode(&mut terms.iter().copied())?,
+                    expires_at,
+                    prev: NameCommitment::from_bytes(&prev_bytes)?,
+                }
+            }
+            "delist" => {
                 if prev_bytes == [0u8; 32] {
                     return None;
                 }
@@ -477,7 +508,7 @@ impl NameNote {
                     prev: NameCommitment::from_bytes(&prev_bytes)?,
                 }
             }
-            Action::Claim => {
+            "claim" => {
                 if prev_bytes != [0u8; 32] {
                     return None;
                 }
@@ -487,7 +518,7 @@ impl NameNote {
                     expires_at,
                 }
             }
-            Action::Update => {
+            "update" => {
                 if prev_bytes == [0u8; 32] {
                     return None;
                 }
@@ -498,7 +529,7 @@ impl NameNote {
                     prev: NameCommitment::from_bytes(&prev_bytes)?,
                 }
             }
-            Action::Sale => {
+            "sale" => {
                 if prev_bytes == [0u8; 32] {
                     return None;
                 }
@@ -509,7 +540,7 @@ impl NameNote {
                     prev: NameCommitment::from_bytes(&prev_bytes)?,
                 }
             }
-            Action::Release => {
+            "release" => {
                 if expires_at != Expiry::Never || prev_bytes == [0u8; 32] {
                     return None;
                 }
@@ -519,6 +550,7 @@ impl NameNote {
                     prev: NameCommitment::from_bytes(&prev_bytes)?,
                 }
             }
+            _ => return None,
         };
 
         (note.encode(params).as_slice() == memo).then_some(note)
@@ -618,7 +650,7 @@ impl NameNoteQueue {
     pub fn drop_predecessor_spent(&mut self, registry: &Registry) {
         self.orders.retain(|(note, origin, state, _)| {
             if *state == NameNoteState::Seen
-                || note.action().is_claim()
+                || note.prev().is_none()
                 || registry
                     .record_history(note.name())
                     .iter()

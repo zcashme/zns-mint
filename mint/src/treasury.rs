@@ -5,7 +5,7 @@ mod otp;
 mod refund;
 
 pub use market::{transparent_payments, BuyOtp, Market, MarketRefusal};
-pub use otp::{read_respond, OtpChallenge, OtpCode, OtpQueue, Respond, D_OTP, MAX_ATTEMPTS};
+pub use otp::{read_response, OtpChallenge, OtpCode, OtpQueue, Response, D_OTP, MAX_ATTEMPTS};
 pub use refund::{refund_output, RefundQueue, RefundRequest, CHALLENGE_FEE};
 
 use std::convert::Infallible;
@@ -37,12 +37,12 @@ use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_proofs::prover::LocalTxProver;
 use zcash_protocol::consensus::{BlockHeight, MainNetwork, NetworkType, Parameters, TestNetwork};
 use zcash_protocol::memo::MemoBytes;
-use zcash_protocol::value::{BalanceError, Zatoshis};
+use zcash_protocol::value::{BalanceError, Zatoshis, COIN};
 use zcash_protocol::ShieldedPool;
 use zip321::{Payment, TransactionRequest};
 
 use crate::note::request::Request;
-use crate::note::{Action, Name};
+use crate::note::Name;
 use crate::wallet::{Wallet, CONFIRMATIONS};
 use crate::zcash::CanonicalBlockSource;
 use crate::{Network, TreasuryKeys, NETWORK, TREASURY_ACCOUNT};
@@ -71,7 +71,7 @@ pub fn fee_rule() -> FeeRule {
 
 pub const MIN_TREASURY_BALANCE: u64 = 200_000;
 
-pub const SWEEP_MINIMUM: Zatoshis = Zatoshis::const_from_u64(100_000_000);
+pub const SWEEP_MINIMUM: Zatoshis = Zatoshis::const_from_u64(COIN);
 
 pub const SWEEP_RESERVE: Zatoshis = Zatoshis::const_from_u64(1_000_000);
 
@@ -336,7 +336,6 @@ fn challenge(
         .expect("FATAL: challenge transaction was not recorded"))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn relay(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
@@ -345,17 +344,11 @@ pub async fn relay(
     to: &unified::Address,
     memo: MemoBytes,
     name: &Name,
-    action: Action,
 ) -> bool {
     let transaction = match challenge(wallet, treasury_keys, sapling_prover, to, memo) {
         Ok(transaction) => transaction,
         Err(error) => {
-            tracing::warn!(
-                %error,
-                name = %name.as_str(),
-                action = action.as_str(),
-                "OTP not built"
-            );
+            tracing::warn!(%error, name = %name.as_str(), "OTP not built");
             return false;
         }
     };
@@ -363,16 +356,11 @@ pub async fn relay(
         tracing::info!(
             txid = %transaction.txid(),
             name = %name.as_str(),
-            action = action.as_str(),
             "OTP sent"
         );
         true
     } else {
-        tracing::debug!(
-            name = %name.as_str(),
-            action = action.as_str(),
-            "OTP rejected — deferred"
-        );
+        tracing::debug!(name = %name.as_str(), "OTP rejected — deferred");
         false
     }
 }

@@ -22,10 +22,9 @@ use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_proofs::prover::LocalTxProver;
 use zcash_protocol::consensus::{BlockHeight, Parameters as _};
 use zcash_protocol::memo::MemoBytes;
-use zcash_protocol::value::Zatoshis;
+use zcash_protocol::value::{Zatoshis, COIN};
 
 use super::{Expiry, Name, NameNote, Term};
-use crate::registry::listing::{encode_zec, Ask, Listing};
 use crate::wallet::{TreeError, Wallet};
 use crate::{treasury, MintKeys, Network, EXPLORER, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
@@ -39,6 +38,14 @@ pub struct Confirmation {
 impl Confirmation {
     pub fn claimed(note: &NameNote, payment: TxId, paid: Zatoshis) -> Self {
         let name = note.name().as_str();
+        let zats = paid.into_u64();
+        let paid = if zats.is_multiple_of(COIN) {
+            (zats / COIN).to_string()
+        } else {
+            format!("{}.{:08}", zats / COIN, zats % COIN)
+                .trim_end_matches('0')
+                .to_owned()
+        };
         Self::new(
             note.ua(),
             Zatoshis::ZERO,
@@ -46,9 +53,8 @@ impl Confirmation {
             format!(
                 "Thanks for claiming {name}.zec! Your name is registered {}.\n\n\
                  Your claim TxID: {payment}\n\
-                 You paid: {} ZEC",
+                 You paid: {paid} ZEC",
                 registered(note),
-                encode_zec(paid),
             ),
         )
     }
@@ -65,7 +71,14 @@ impl Confirmation {
         let address = note.ua().encode(&NETWORK.network_type());
         let short = format!("{}…{}", &address[..6], &address[address.len() - 4..]);
         let registered = registered(note);
-        let paid = encode_zec(paid);
+        let zats = paid.into_u64();
+        let paid = if zats.is_multiple_of(COIN) {
+            (zats / COIN).to_string()
+        } else {
+            format!("{}.{:08}", zats / COIN, zats % COIN)
+                .trim_end_matches('0')
+                .to_owned()
+        };
         let head = match (note.ua() != controller, term != Term::Existing) {
             (_, false) => format!(
                 "Thanks for updating your address; {name}.zec now points to {short} \
@@ -103,24 +116,39 @@ impl Confirmation {
     }
 
     pub fn listed(
-        listing: &Listing,
+        note: &NameNote,
         controller: &unified::Address,
         payment: TxId,
         value: Zatoshis,
     ) -> Self {
-        let name = listing.name.as_str();
-        let price = match &listing.ask {
-            Ask::Flat(price) => format!(" at {} ZEC", encode_zec(*price)),
-            Ask::Dutch(terms) => format!(
+        let name = note.name().as_str();
+        let zec = |zats: Zatoshis| {
+            let zats = zats.into_u64();
+            if zats.is_multiple_of(COIN) {
+                (zats / COIN).to_string()
+            } else {
+                format!("{}.{:08}", zats / COIN, zats % COIN)
+                    .trim_end_matches('0')
+                    .to_owned()
+            }
+        };
+        let price = match note {
+            NameNote::List { price, .. } => format!(" at {} ZEC", zec(*price)),
+            NameNote::Auction { terms, .. } => format!(
                 ", starting at {} ZEC and falling to {} ZEC",
-                encode_zec(terms.start_price),
-                encode_zec(terms.min_price),
+                zec(terms.start_price),
+                zec(terms.min_price),
             ),
+            NameNote::Claim { .. }
+            | NameNote::Update { .. }
+            | NameNote::Release { .. }
+            | NameNote::Sale { .. }
+            | NameNote::Delist { .. } => String::new(),
         };
         Self::new(
             controller,
             value,
-            &listing.name,
+            note.name(),
             format!(
                 "Thanks for listing {name}.zec! Your name is for sale{price}.\n\n\
                  Your listing TxID: {payment}"
@@ -148,6 +176,14 @@ impl Confirmation {
 
     pub fn sold(note: &NameNote, request: TxId, price: Zatoshis) -> Self {
         let name = note.name().as_str();
+        let zats = price.into_u64();
+        let price = if zats.is_multiple_of(COIN) {
+            (zats / COIN).to_string()
+        } else {
+            format!("{}.{:08}", zats / COIN, zats % COIN)
+                .trim_end_matches('0')
+                .to_owned()
+        };
         Self::new(
             note.ua(),
             Zatoshis::ZERO,
@@ -155,9 +191,8 @@ impl Confirmation {
             format!(
                 "Thanks for buying {name}.zec! Your name is registered {}.\n\n\
                  Your purchase TxID: {request}\n\
-                 You paid: {} ZEC",
+                 You paid: {price} ZEC",
                 registered(note),
-                encode_zec(price),
             ),
         )
     }
@@ -238,7 +273,10 @@ pub fn prepare(
 
     let excluded = [*authority.internal_note_id()];
     let fixed_spends = 1;
-    let fixed_outputs = if note.action().is_claim() { 4 } else { 3 };
+    let fixed_outputs = match note.prev() {
+        None => 4,
+        Some(_) => 3,
+    };
 
     let mut candidates =
         wallet.unspent_ironwood_notes(TREASURY_ACCOUNT, TargetHeight::from(target_height));
@@ -310,7 +348,7 @@ pub fn prepare(
         )
         .map_err(PrepareError::Builder)?;
 
-    if note.action().is_claim() {
+    if note.prev().is_none() {
         builder
             .add_ironwood_output::<FeeError>(
                 Some(registry_fvk.to_ovk(Scope::External)),

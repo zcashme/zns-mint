@@ -33,22 +33,18 @@ fn line_for(log: &str, txid: &str, messages: &[&str]) -> Option<String> {
     })
 }
 
-pub(crate) fn name_notes_sent(log: &str, name: &str, action: &str) -> Vec<String> {
-    txids(log, "NameNote order sent", name, action)
+pub(crate) fn name_notes_sent(log: &str, name: &str) -> Vec<String> {
+    txids(log, "NameNote order sent", name)
 }
 
-pub(crate) fn challenge_relayed(log: &str, name: &str, action: &str) -> Option<String> {
-    txids(log, "OTP sent", name, action).pop()
+pub(crate) fn challenge_relayed(log: &str, name: &str) -> Option<String> {
+    txids(log, "OTP sent", name).pop()
 }
 
-fn txids(log: &str, message: &str, name: &str, action: &str) -> Vec<String> {
+fn txids(log: &str, message: &str, name: &str) -> Vec<String> {
     log.lines()
         .map(strip_ansi)
-        .filter(|line| {
-            line.contains(message)
-                && field_is(line, "name", name)
-                && field_is(line, "action", action)
-        })
+        .filter(|line| line.contains(message) && field_is(line, "name", name))
         .filter_map(|line| txid_field(&line))
         .collect()
 }

@@ -2,10 +2,9 @@ use time::{OffsetDateTime, Timestamp};
 use zcash_address::unified;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::BlockHeight;
-use zcash_protocol::value::Zatoshis;
+use zcash_protocol::value::{Zatoshis, COIN};
 
 use crate::note::Name;
-use crate::registry::listing::encode_zec;
 use crate::EXPLORER;
 
 pub const CHALLENGE_FEE: Zatoshis = Zatoshis::const_from_u64(100_000);
@@ -175,6 +174,16 @@ impl RefundQueue {
         price: Zatoshis,
     ) {
         let n = name.as_str();
+        let [costs, sent] = [price, paid].map(|zats| {
+            let zats = zats.into_u64();
+            if zats.is_multiple_of(COIN) {
+                (zats / COIN).to_string()
+            } else {
+                format!("{}.{:08}", zats / COIN, zats % COIN)
+                    .trim_end_matches('0')
+                    .to_owned()
+            }
+        });
         self.refuse(
             txid,
             recipient,
@@ -183,9 +192,7 @@ impl RefundQueue {
             paid,
             "claim",
             format!(
-                "Your claim for {n}.zec didn't go through because {n}.zec costs {} ZEC and you paid {} ZEC.",
-                encode_zec(price),
-                encode_zec(paid),
+                "Your claim for {n}.zec didn't go through because {n}.zec costs {costs} ZEC and you paid {sent} ZEC.",
             ),
         );
     }

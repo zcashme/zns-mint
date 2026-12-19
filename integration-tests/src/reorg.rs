@@ -163,16 +163,12 @@ async fn reorg_confirmation(
         bail!("orphaned Name Note {} is still canonical", note.txid);
     }
     wait_for(stack, SETTLE_TIMEOUT, "name note resubmit", false, |log| {
-        !name_notes_sent(tail(log, mark), note.name.as_str(), "claim").is_empty()
+        !name_notes_sent(tail(log, mark), note.name.as_str()).is_empty()
     })
     .await?;
-    let resubmitted = name_notes_sent(
-        tail(&stack.mint.log_text(), mark),
-        note.name.as_str(),
-        "claim",
-    )
-    .pop()
-    .context("resubmit line lost")?;
+    let resubmitted = name_notes_sent(tail(&stack.mint.log_text(), mark), note.name.as_str())
+        .pop()
+        .context("resubmit line lost")?;
     wait_state(stack, &note.name, Some(1), DECIDE_TIMEOUT).await?;
     let ancestor = note.height - 1;
     let fresh =
@@ -339,7 +335,7 @@ async fn wait_name_note(
 ) -> Result<VerifiedNameNote> {
     wait_for(stack, SETTLE_TIMEOUT, "name note submit", true, |log| {
         let tail = tail(log, mark);
-        log::refused(tail, pay).is_some() || !name_notes_sent(tail, name, "claim").is_empty()
+        log::refused(tail, pay).is_some() || !name_notes_sent(tail, name).is_empty()
     })
     .await?;
     let log = stack.mint.log_text();
@@ -352,7 +348,7 @@ async fn wait_name_note(
         );
     }
     let note = wait_for_verified_name_note(&stack.zebra, &mut stack.mint, name, scan_from).await?;
-    let sent = name_notes_sent(log::tail(&stack.mint.log_text(), mark), name, "claim");
+    let sent = name_notes_sent(log::tail(&stack.mint.log_text(), mark), name);
     if !sent.contains(&note.txid) {
         bail!(
             "on-chain Name Note {} is none the mint sent: {sent:?}",

@@ -150,7 +150,7 @@ async fn poll_submitted_note(
             stack.mint.exit_detail()
         );
     }
-    if name_notes_sent(tail, name, action).is_empty() {
+    if name_notes_sent(tail, name).is_empty() {
         return Ok(None);
     }
     let scan_from = stack.zebra.tip_height().await?;
@@ -159,7 +159,7 @@ async fn poll_submitted_note(
         "verified Name Note height={} txid={}",
         note.height, note.txid
     );
-    let sent = name_notes_sent(log::tail(&stack.mint.log_text(), mark), name, action);
+    let sent = name_notes_sent(log::tail(&stack.mint.log_text(), mark), name);
     if !sent.contains(&note.txid) {
         bail!(
             "on-chain Name Note txid {} is none the mint sent: {sent:?}",
@@ -201,7 +201,7 @@ pub(crate) async fn wait_for_challenge(
                 stack.mint.exit_detail()
             );
         }
-        if let Some(txid) = challenge_relayed(tail, name, action) {
+        if let Some(txid) = challenge_relayed(tail, name) {
             return Ok(txid);
         }
         if Instant::now() >= deadline {

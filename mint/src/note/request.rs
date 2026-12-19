@@ -1,19 +1,22 @@
 use std::collections::HashMap;
+use std::mem;
 use std::str::Split;
 
+use transparent::address::TransparentAddress;
 use zcash_address::unified;
 use zcash_client_backend::data_api::DecryptedTransaction;
 use zcash_client_backend::{decrypt_transaction, TransferType};
+use zcash_keys::address::Address;
 use zcash_keys::keys::UnifiedFullViewingKey;
 use zcash_primitives::block::Block;
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::{Memo, MemoBytes};
-use zcash_protocol::value::Zatoshis;
+use zcash_protocol::value::{Zatoshis, COIN};
 use zip32::AccountId;
 
-use super::{decode_controller_ua, Action, Name, Term};
-use crate::registry::listing::{decode_terms, Ask, Listing};
+use super::{decode_controller_ua, Name, Term};
+use crate::registry::listing::AuctionTerms;
 use crate::registry::protection::AccessCode;
 use crate::{treasury, TreasuryKeys, NETWORK, TREASURY_ACCOUNT};
 
@@ -43,7 +46,18 @@ pub enum Request {
         name: Name,
         ua: unified::Address,
     },
-    List(Listing),
+    List {
+        name: Name,
+        ua: unified::Address,
+        pay_to: TransparentAddress,
+        price: Zatoshis,
+    },
+    Auction {
+        name: Name,
+        ua: unified::Address,
+        pay_to: TransparentAddress,
+        terms: AuctionTerms,
+    },
     Delist {
         name: Name,
         ua: unified::Address,
@@ -60,23 +74,10 @@ impl Request {
             Request::Claim { name, .. }
             | Request::Update { name, .. }
             | Request::Release { name, .. }
+            | Request::List { name, .. }
+            | Request::Auction { name, .. }
             | Request::Delist { name, .. }
             | Request::Buy { name, .. } => name,
-            Request::List(listing) => &listing.name,
-        }
-    }
-
-    pub fn action(&self) -> Action {
-        match self {
-            Request::Claim { .. } => Action::Claim,
-            Request::Update { .. } => Action::Update,
-            Request::Release { .. } => Action::Release,
-            Request::List(listing) => match listing.ask {
-                Ask::Flat(_) => Action::List,
-                Ask::Dutch(_) => Action::Auction,
-            },
-            Request::Delist { .. } => Action::Delist,
-            Request::Buy { .. } => Action::Sale,
         }
     }
 
@@ -85,22 +86,23 @@ impl Request {
             Request::Claim { ua, .. }
             | Request::Update { ua, .. }
             | Request::Release { ua, .. }
+            | Request::List { ua, .. }
+            | Request::Auction { ua, .. }
             | Request::Delist { ua, .. }
             | Request::Buy { ua, .. } => ua,
-            Request::List(listing) => &listing.ua,
         }
     }
 
     pub fn same_challenge(&self, other: &Request) -> bool {
-        self.name() == other.name()
-            && self.action() == other.action()
-            && self.ua() == other.ua()
-            && match (self, other) {
-                (Request::List(mine), Request::List(theirs)) => {
-                    mine.pay_to == theirs.pay_to && mine.ask == theirs.ask
-                }
-                _ => true,
+        match (self, other) {
+            (Request::List { .. }, Request::List { .. })
+            | (Request::Auction { .. }, Request::Auction { .. }) => self == other,
+            _ => {
+                mem::discriminant(self) == mem::discriminant(other)
+                    && self.name() == other.name()
+                    && self.ua() == other.ua()
             }
+        }
     }
 
     pub(crate) fn decode<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Request> {
@@ -142,15 +144,56 @@ impl Request {
                 let (name, ua) = decode_name_and_ua(network, fields)?;
                 Request::Release { name, ua }
             }
-            "list" | "auction" => {
+            "list" => {
                 let (name, ua) = decode_name_and_ua(network, fields)?;
-                let (pay_to, ask) = decode_terms(network, Action::parse(verb)?, fields)?;
-                Request::List(Listing {
+                let Address::Transparent(pay_to @ TransparentAddress::PublicKeyHash(_)) =
+                    Address::decode(network, fields.next()?)?
+                else {
+                    return None;
+                };
+                let price = fields.next()?;
+                let (whole, frac) = price.split_once('.').unwrap_or((price, ""));
+                if whole.is_empty()
+                    || (whole.len() > 1 && whole.starts_with('0'))
+                    || !whole.bytes().all(|b| b.is_ascii_digit())
+                    || frac.len() > 8
+                    || !frac.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return None;
+                }
+                let frac_zats: u64 = if frac.is_empty() {
+                    0
+                } else {
+                    format!("{frac:0<8}").parse().ok()?
+                };
+                let price = Zatoshis::from_u64(
+                    whole
+                        .parse::<u64>()
+                        .ok()?
+                        .checked_mul(COIN)?
+                        .checked_add(frac_zats)?,
+                )
+                .ok()?;
+                Request::List {
                     name,
                     ua,
                     pay_to,
-                    ask,
-                })
+                    price,
+                }
+            }
+            "auction" => {
+                let (name, ua) = decode_name_and_ua(network, fields)?;
+                let Address::Transparent(pay_to @ TransparentAddress::PublicKeyHash(_)) =
+                    Address::decode(network, fields.next()?)?
+                else {
+                    return None;
+                };
+                Request::Auction {
+                    name,
+                    ua,
+                    pay_to,
+                    terms: AuctionTerms::decode(fields)?,
+                }
             }
             "delist" => {
                 let (name, ua) = decode_name_and_ua(network, fields)?;
@@ -179,10 +222,10 @@ pub enum MintInbound {
 
 impl MintInbound {
     pub fn decode<P: Parameters>(network: &P, memo: &MemoBytes) -> Self {
-        if let Some((_, name, _, ua, _)) = treasury::read_respond(network, memo) {
+        if let Some((_, response)) = treasury::read_response(network, memo) {
             Self::Response {
-                name,
-                ua,
+                name: response.name().clone(),
+                ua: response.ua().clone(),
                 memo: memo.clone(),
             }
         } else if let Some(request) = Request::decode(network, memo) {

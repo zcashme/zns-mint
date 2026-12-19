@@ -7,12 +7,12 @@ use zcash_primitives::block::Block;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::MemoBytes;
-use zcash_protocol::value::Zatoshis;
+use zcash_protocol::value::{Zatoshis, COIN};
 
 use super::{OtpCode, D_OTP};
 use crate::note::assemble::Confirmation;
 use crate::note::{Expiry, Name, NameCommitment, NameNote};
-use crate::registry::listing::{encode_zec, BuyTerms};
+use crate::registry::listing::BuyTerms;
 use crate::registry::Registry;
 
 #[derive(Clone, Debug)]
@@ -27,11 +27,18 @@ impl BuyOtp {
     pub fn encode<P: Parameters>(&self, network: &P) -> MemoBytes {
         let otp: String = self.code.digits().into_iter().map(|b| b as char).collect();
         let text = if let Some((price, until)) = self.dutch {
+            let zats = price.into_u64();
+            let price = if zats.is_multiple_of(COIN) {
+                (zats / COIN).to_string()
+            } else {
+                format!("{}.{:08}", zats / COIN, zats % COIN)
+                    .trim_end_matches('0')
+                    .to_owned()
+            };
             format!(
-                "ZNS:dutch:{otp}:{}:{}:{}:{}",
+                "ZNS:dutch:{otp}:{}:{}:{price}:{}",
                 self.name.as_str(),
                 self.ua.encode(&network.network_type()),
-                encode_zec(price),
                 until.as_seconds(),
             )
         } else {
