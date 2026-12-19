@@ -4,7 +4,7 @@
 
 2026-12-19
 
-A refused OTP answer was refunded with no memo, so its owner saw an amount and could not tell a mistyped code from a change that cannot happen. Its refund now says why: the code did not match a request waiting for one, a buy of the name is in progress, the renewal costs more than was paid, the change can no longer be made, or another change to the name is already in progress. A wrong code, a code with no live challenge and a right code that arrives before its request is mined share one sentence, so a refund never tells a guesser that a code was right, and since no refund is sent without a memo, `RefundQueue::admit` and the optional note are gone.
+When the mint refused a code sent back to it, the refund carried no memo, so its owner saw an amount and could not tell a mistyped code from a request that cannot happen. The refund now says why: the code did not match one the mint is waiting for, a buy of the name is in progress, the renewal costs more than was paid, the name has changed since the request was made, or another request for the name came first. A wrong code, a code with no live challenge and a right code that arrives before its request is mined share one sentence, so a refund never tells a guesser that a code was right, and since no refund is sent without a memo, `RefundQueue::admit` and the optional note are gone.
 
 ## Action is gone, and each verb is its own variant (#793)
 

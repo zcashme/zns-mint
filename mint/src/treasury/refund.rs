@@ -290,7 +290,7 @@ impl RefundQueue {
         );
     }
 
-    pub fn answer_unmatched(
+    pub fn code_not_matched(
         &mut self,
         txid: TxId,
         recipient: &unified::Address,
@@ -305,14 +305,14 @@ impl RefundQueue {
             name,
             height,
             paid,
-            "answer",
+            "request",
             format!(
-                "Your answer for {n}.zec didn't go through because its code didn't match a request waiting for one. Check the code, and send it again once your request confirms."
+                "Your request for {n}.zec didn't go through because the code you sent didn't match one the mint is waiting for. Check the code, and send it again once your request confirms."
             ),
         );
     }
 
-    pub fn answer_during_buy(
+    pub fn buy_in_progress(
         &mut self,
         txid: TxId,
         recipient: &unified::Address,
@@ -327,15 +327,15 @@ impl RefundQueue {
             name,
             height,
             paid,
-            "answer",
+            "request",
             format!(
-                "Your answer for {n}.zec didn't go through because a buy of {n}.zec is in progress."
+                "Your request for {n}.zec didn't go through because a buy of {n}.zec is in progress."
             ),
         );
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn answer_underpaid(
+    pub fn renewal_underpaid(
         &mut self,
         txid: TxId,
         recipient: &unified::Address,
@@ -361,14 +361,14 @@ impl RefundQueue {
             name,
             height,
             paid,
-            "answer",
+            "request",
             format!(
-                "Your answer for {n}.zec didn't go through because the renewal costs {costs} ZEC and you paid {sent} ZEC."
+                "Your request for {n}.zec didn't go through because the renewal costs {costs} ZEC and you paid {sent} ZEC."
             ),
         );
     }
 
-    pub fn answer_no_longer_possible(
+    pub fn not_authorized(
         &mut self,
         txid: TxId,
         recipient: &unified::Address,
@@ -383,14 +383,14 @@ impl RefundQueue {
             name,
             height,
             paid,
-            "answer",
+            "request",
             format!(
-                "Your answer for {n}.zec didn't go through because the change it confirms can no longer be made."
+                "Your request for {n}.zec didn't go through because {n}.zec has changed since you made it."
             ),
         );
     }
 
-    pub fn answer_change_in_progress(
+    pub fn request_came_first(
         &mut self,
         txid: TxId,
         recipient: &unified::Address,
@@ -405,9 +405,9 @@ impl RefundQueue {
             name,
             height,
             paid,
-            "answer",
+            "request",
             format!(
-                "Your answer for {n}.zec didn't go through because another change to {n}.zec is already in progress."
+                "Your request for {n}.zec didn't go through because another request for {n}.zec came first."
             ),
         );
     }

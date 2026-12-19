@@ -579,11 +579,11 @@ async fn main() {
                     MintInbound::Response { name, ua, memo } => {
                         if !market.allows_transition(&name) {
                             challenges.remove(&name);
-                            refunds.answer_during_buy(txid, &ua, &name, next_height, paid);
+                            refunds.buy_in_progress(txid, &ua, &name, next_height, paid);
                             continue;
                         }
                         let Some(sent) = challenges.answer(&NETWORK, &memo) else {
-                            refunds.answer_unmatched(txid, &ua, &name, next_height, paid);
+                            refunds.code_not_matched(txid, &ua, &name, next_height, paid);
                             continue;
                         };
                         let name = sent.request.name();
@@ -593,7 +593,7 @@ async fn main() {
                                 match oracle.borrow().quote(name, *term) {
                                     Some(price) if paid >= price => Zatoshis::ZERO,
                                     Some(price) => {
-                                        refunds.answer_underpaid(
+                                        refunds.renewal_underpaid(
                                             txid,
                                             controller,
                                             name,
@@ -604,7 +604,7 @@ async fn main() {
                                         continue;
                                     }
                                     None => {
-                                        refunds.answer_no_longer_possible(
+                                        refunds.not_authorized(
                                             txid,
                                             controller,
                                             name,
@@ -654,7 +654,7 @@ async fn main() {
                                 "transition refused; OTP spent"
                             );
                             if name_notes.note_pending(name) {
-                                refunds.answer_change_in_progress(
+                                refunds.request_came_first(
                                     txid,
                                     controller,
                                     name,
@@ -662,13 +662,7 @@ async fn main() {
                                     paid,
                                 );
                             } else {
-                                refunds.answer_no_longer_possible(
-                                    txid,
-                                    controller,
-                                    name,
-                                    next_height,
-                                    paid,
-                                );
+                                refunds.not_authorized(txid, controller, name, next_height, paid);
                             }
                             continue;
                         };
@@ -695,13 +689,7 @@ async fn main() {
                                 queued = true,
                                 "transition refused; OTP spent"
                             );
-                            refunds.answer_change_in_progress(
-                                txid,
-                                controller,
-                                name,
-                                next_height,
-                                paid,
-                            );
+                            refunds.request_came_first(txid, controller, name, next_height, paid);
                             continue;
                         }
                         if let Request::Release { .. } = &sent.request {
