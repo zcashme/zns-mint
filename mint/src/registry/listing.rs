@@ -1,8 +1,7 @@
 use transparent::address::TransparentAddress;
 use zcash_address::unified;
-use zcash_keys::address::Address;
-use zcash_protocol::consensus::{target_time_between, BlockHeight, Parameters};
-use zcash_protocol::value::Zatoshis;
+use zcash_protocol::consensus::{target_time_between, BlockHeight};
+use zcash_protocol::value::{Zatoshis, COIN};
 
 use crate::note::{Expiry, NameCommitment, JULIAN_YEAR, MAX_TERM_YEARS};
 use crate::NETWORK;
@@ -32,20 +31,67 @@ impl AuctionTerms {
     }
 
     pub(crate) fn decode<'a>(fields: &mut impl Iterator<Item = &'a str>) -> Option<Self> {
+        let mut prices = [Zatoshis::ZERO; 2];
+        for price in &mut prices {
+            let text = fields.next()?;
+            let (whole, frac) = text.split_once('.').unwrap_or((text, ""));
+            if whole.is_empty()
+                || (whole.len() > 1 && whole.starts_with('0'))
+                || !whole.bytes().all(|b| b.is_ascii_digit())
+                || frac.len() > 8
+                || !frac.bytes().all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
+            let frac_zats: u64 = if frac.is_empty() {
+                0
+            } else {
+                format!("{frac:0<8}").parse().ok()?
+            };
+            *price = Zatoshis::from_u64(
+                whole
+                    .parse::<u64>()
+                    .ok()?
+                    .checked_mul(COIN)?
+                    .checked_add(frac_zats)?,
+            )
+            .ok()?;
+        }
+        let mut heights = [BlockHeight::from_u32(0); 2];
+        for height in &mut heights {
+            let text = fields.next()?;
+            if text.is_empty()
+                || (text.len() > 1 && text.starts_with('0'))
+                || !text.bytes().all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
+            *height = BlockHeight::from_u32(text.parse().ok()?);
+        }
+        let [start_price, min_price] = prices;
+        let [start, end] = heights;
         let terms = Self {
-            start_price: decode_zec(fields.next()?)?,
-            min_price: decode_zec(fields.next()?)?,
-            start: decode_height(fields.next()?)?,
-            end: decode_height(fields.next()?)?,
+            start_price,
+            min_price,
+            start,
+            end,
         };
         terms.is_valid().then_some(terms)
     }
 
     pub(crate) fn encode(&self) -> String {
+        let [start_price, min_price] = [self.start_price, self.min_price].map(|price| {
+            let zats = price.into_u64();
+            if zats.is_multiple_of(COIN) {
+                (zats / COIN).to_string()
+            } else {
+                format!("{}.{:08}", zats / COIN, zats % COIN)
+                    .trim_end_matches('0')
+                    .to_owned()
+            }
+        });
         format!(
-            "{}:{}:{}:{}",
-            encode_zec(self.start_price),
-            encode_zec(self.min_price),
+            "{start_price}:{min_price}:{}:{}",
             u32::from(self.start),
             u32::from(self.end),
         )
@@ -89,54 +135,4 @@ pub fn listable(terms: &AuctionTerms, height: BlockHeight) -> Result<(), ListRef
         return Err(ListRefusal::TooFarAhead);
     }
     Ok(())
-}
-
-pub(crate) fn decode_t1<P: Parameters>(network: &P, text: &str) -> Option<TransparentAddress> {
-    match Address::decode(network, text)? {
-        Address::Transparent(addr @ TransparentAddress::PublicKeyHash(_)) => Some(addr),
-        _ => None,
-    }
-}
-
-pub(crate) fn decode_zec(text: &str) -> Option<Zatoshis> {
-    let (whole, frac) = match text.split_once('.') {
-        Some((whole, frac)) => (whole, frac),
-        None => (text, ""),
-    };
-    if whole.is_empty()
-        || (whole.len() > 1 && whole.starts_with('0'))
-        || !whole.bytes().all(|b| b.is_ascii_digit())
-        || frac.len() > 8
-        || !frac.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    let whole: u64 = whole.parse().ok()?;
-    let frac_zats = if frac.is_empty() {
-        0
-    } else {
-        format!("{frac:0<8}").parse().ok()?
-    };
-    Zatoshis::from_u64(whole.checked_mul(100_000_000)?.checked_add(frac_zats)?).ok()
-}
-
-pub(crate) fn decode_height(text: &str) -> Option<BlockHeight> {
-    if text.is_empty()
-        || (text.len() > 1 && text.starts_with('0'))
-        || !text.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    text.parse::<u32>().ok().map(BlockHeight::from_u32)
-}
-
-pub(crate) fn encode_zec(price: Zatoshis) -> String {
-    let zats = price.into_u64();
-    let whole = zats / 100_000_000;
-    let frac = zats % 100_000_000;
-    if frac == 0 {
-        return whole.to_string();
-    }
-    let digits = format!("{frac:08}");
-    format!("{whole}.{}", digits.trim_end_matches('0'))
 }

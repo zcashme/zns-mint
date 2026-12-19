@@ -364,7 +364,12 @@ async fn main() {
                         } else {
                             let terms = match &request {
                                 Request::Auction { terms, .. } => listable(terms, next_height),
-                                _ => Ok(()),
+                                Request::List { .. }
+                                | Request::Claim { .. }
+                                | Request::Update { .. }
+                                | Request::Release { .. }
+                                | Request::Delist { .. }
+                                | Request::Buy { .. } => Ok(()),
                             };
                             match terms {
                                 Err(ListRefusal::BadTerms) => {

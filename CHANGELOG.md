@@ -4,7 +4,7 @@
 
 2026-12-19
 
-`Action` and its `is_*` helpers are gone: each memo codec writes and reads its own verbs, and the code matches the `NameNote` or `Request` itself, so a new verb fails to compile until every match decides. `NameNote`, `Request` and a code's answer have one variant per wire verb, with `List` and `Auction` carrying their fields directly, so `Listing` and `Ask` are gone. Memos read and write the same bytes, and the `NameNote order sent` and `OTP sent` log lines no longer carry an `action` field.
+`Action`, `Listing` and `Ask` are gone: `NameNote`, `Request` and a code's `Response` have one variant per wire verb, each memo codec writes and reads its own verbs, and the code matches those types itself, so a new verb fails to compile until every match decides. The ZEC amount and t1 address codecs are written out where they are used, on upstream's `COIN` and `encode_transparent_address_p`, with the same rules as before. Memos read and write the same bytes, and the `NameNote order sent` and `OTP sent` log lines no longer carry an `action` field.
 
 ## A challenge is found by name, action and address (#791)
 

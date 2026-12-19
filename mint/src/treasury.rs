@@ -5,9 +5,7 @@ mod otp;
 mod refund;
 
 pub use market::{transparent_payments, BuyOtp, Market, MarketRefusal};
-pub use otp::{
-    read_respond, Answer, OtpChallenge, OtpCode, OtpQueue, Respond, D_OTP, MAX_ATTEMPTS,
-};
+pub use otp::{read_response, OtpChallenge, OtpCode, OtpQueue, Response, D_OTP, MAX_ATTEMPTS};
 pub use refund::{refund_output, RefundQueue, RefundRequest, CHALLENGE_FEE};
 
 use std::convert::Infallible;

@@ -6,16 +6,17 @@ use transparent::address::TransparentAddress;
 use zcash_address::unified;
 use zcash_client_backend::data_api::DecryptedTransaction;
 use zcash_client_backend::{decrypt_transaction, TransferType};
+use zcash_keys::address::Address;
 use zcash_keys::keys::UnifiedFullViewingKey;
 use zcash_primitives::block::Block;
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::{Memo, MemoBytes};
-use zcash_protocol::value::Zatoshis;
+use zcash_protocol::value::{Zatoshis, COIN};
 use zip32::AccountId;
 
 use super::{decode_controller_ua, Name, Term};
-use crate::registry::listing::{decode_t1, decode_zec, AuctionTerms};
+use crate::registry::listing::AuctionTerms;
 use crate::registry::protection::AccessCode;
 use crate::{treasury, TreasuryKeys, NETWORK, TREASURY_ACCOUNT};
 
@@ -145,19 +146,52 @@ impl Request {
             }
             "list" => {
                 let (name, ua) = decode_name_and_ua(network, fields)?;
+                let Address::Transparent(pay_to @ TransparentAddress::PublicKeyHash(_)) =
+                    Address::decode(network, fields.next()?)?
+                else {
+                    return None;
+                };
+                let price = fields.next()?;
+                let (whole, frac) = price.split_once('.').unwrap_or((price, ""));
+                if whole.is_empty()
+                    || (whole.len() > 1 && whole.starts_with('0'))
+                    || !whole.bytes().all(|b| b.is_ascii_digit())
+                    || frac.len() > 8
+                    || !frac.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return None;
+                }
+                let frac_zats: u64 = if frac.is_empty() {
+                    0
+                } else {
+                    format!("{frac:0<8}").parse().ok()?
+                };
+                let price = Zatoshis::from_u64(
+                    whole
+                        .parse::<u64>()
+                        .ok()?
+                        .checked_mul(COIN)?
+                        .checked_add(frac_zats)?,
+                )
+                .ok()?;
                 Request::List {
                     name,
                     ua,
-                    pay_to: decode_t1(network, fields.next()?)?,
-                    price: decode_zec(fields.next()?)?,
+                    pay_to,
+                    price,
                 }
             }
             "auction" => {
                 let (name, ua) = decode_name_and_ua(network, fields)?;
+                let Address::Transparent(pay_to @ TransparentAddress::PublicKeyHash(_)) =
+                    Address::decode(network, fields.next()?)?
+                else {
+                    return None;
+                };
                 Request::Auction {
                     name,
                     ua,
-                    pay_to: decode_t1(network, fields.next()?)?,
+                    pay_to,
                     terms: AuctionTerms::decode(fields)?,
                 }
             }
@@ -188,10 +222,10 @@ pub enum MintInbound {
 
 impl MintInbound {
     pub fn decode<P: Parameters>(network: &P, memo: &MemoBytes) -> Self {
-        if let Some((_, answer)) = treasury::read_respond(network, memo) {
+        if let Some((_, response)) = treasury::read_response(network, memo) {
             Self::Response {
-                name: answer.name().clone(),
-                ua: answer.ua().clone(),
+                name: response.name().clone(),
+                ua: response.ua().clone(),
                 memo: memo.clone(),
             }
         } else if let Some(request) = Request::decode(network, memo) {

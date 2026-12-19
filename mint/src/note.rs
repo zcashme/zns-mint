@@ -14,12 +14,12 @@ use zcash_keys::encoding::encode_transparent_address_p;
 use zcash_primitives::block::Block;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::{BlockHeight, Parameters};
-use zcash_protocol::value::Zatoshis;
+use zcash_protocol::value::{Zatoshis, COIN};
 
 pub mod assemble;
 pub mod request;
 
-use crate::registry::listing::{decode_t1, decode_zec, encode_zec, AuctionTerms};
+use crate::registry::listing::AuctionTerms;
 use crate::registry::Registry;
 use crate::{RegistryKeys, NETWORK};
 use assemble::Confirmation;
@@ -196,11 +196,16 @@ impl NameNote {
             NameNote::Sale { .. } => ("sale", String::new()),
             NameNote::List { pay_to, price, .. } => (
                 "list",
-                format!(
-                    ":{}:{}",
-                    encode_transparent_address_p(params, pay_to),
-                    encode_zec(*price)
-                ),
+                format!(":{}:{}", encode_transparent_address_p(params, pay_to), {
+                    let zats = price.into_u64();
+                    if zats.is_multiple_of(COIN) {
+                        (zats / COIN).to_string()
+                    } else {
+                        format!("{}.{:08}", zats / COIN, zats % COIN)
+                            .trim_end_matches('0')
+                            .to_owned()
+                    }
+                }),
             ),
             NameNote::Auction { pay_to, terms, .. } => (
                 "auction",
@@ -234,11 +239,16 @@ impl NameNote {
             NameNote::Sale { .. } => ("sale", String::new()),
             NameNote::List { pay_to, price, .. } => (
                 "list",
-                format!(
-                    ":{}:{}",
-                    encode_transparent_address_p(params, pay_to),
-                    encode_zec(*price)
-                ),
+                format!(":{}:{}", encode_transparent_address_p(params, pay_to), {
+                    let zats = price.into_u64();
+                    if zats.is_multiple_of(COIN) {
+                        (zats / COIN).to_string()
+                    } else {
+                        format!("{}.{:08}", zats / COIN, zats % COIN)
+                            .trim_end_matches('0')
+                            .to_owned()
+                    }
+                }),
             ),
             NameNote::Auction { pay_to, terms, .. } => (
                 "auction",
@@ -428,11 +438,39 @@ impl NameNote {
                 if prev_bytes == [0u8; 32] {
                     return None;
                 }
+                let zcash_keys::address::Address::Transparent(
+                    pay_to @ TransparentAddress::PublicKeyHash(_),
+                ) = zcash_keys::address::Address::decode(params, pay_to)?
+                else {
+                    return None;
+                };
+                let (whole, frac) = price.split_once('.').unwrap_or((price, ""));
+                if whole.is_empty()
+                    || (whole.len() > 1 && whole.starts_with('0'))
+                    || !whole.bytes().all(|b| b.is_ascii_digit())
+                    || frac.len() > 8
+                    || !frac.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return None;
+                }
+                let frac_zats: u64 = if frac.is_empty() {
+                    0
+                } else {
+                    format!("{frac:0<8}").parse().ok()?
+                };
+                let price = Zatoshis::from_u64(
+                    whole
+                        .parse::<u64>()
+                        .ok()?
+                        .checked_mul(COIN)?
+                        .checked_add(frac_zats)?,
+                )
+                .ok()?;
                 NameNote::List {
                     name,
                     ua,
-                    pay_to: decode_t1(params, pay_to)?,
-                    price: decode_zec(price)?,
+                    pay_to,
+                    price,
                     expires_at,
                     prev: NameCommitment::from_bytes(&prev_bytes)?,
                 }
@@ -444,10 +482,16 @@ impl NameNote {
                 if terms.len() != 4 || prev_bytes == [0u8; 32] {
                     return None;
                 }
+                let zcash_keys::address::Address::Transparent(
+                    pay_to @ TransparentAddress::PublicKeyHash(_),
+                ) = zcash_keys::address::Address::decode(params, pay_to)?
+                else {
+                    return None;
+                };
                 NameNote::Auction {
                     name,
                     ua,
-                    pay_to: decode_t1(params, pay_to)?,
+                    pay_to,
                     terms: AuctionTerms::decode(&mut terms.iter().copied())?,
                     expires_at,
                     prev: NameCommitment::from_bytes(&prev_bytes)?,
