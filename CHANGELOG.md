@@ -1,5 +1,11 @@
 # Changelog
 
+## The run loop keeps each code it sent (#800)
+
+2026-12-19
+
+`OtpChallenge` kept a `relayed` flag holding what Zebra answered when the code's transaction was submitted, and neither answer is final: an accepted code that left the mempool was never sent again, and a refused one was built a second time though Zebra could still mine the first. The flag is gone: a code counts as sent once its transaction is built, the run loop keeps its txid with the challenge, and on every tip it submits the same transaction again while the wallet holds it unmined and unexpired. A Respond still matches only a challenge whose code was sent, and `/metrics` splits awaiting relay from awaiting response the same way.
+
 ## The wallet says whether a challenge's Request is mined (#798)
 
 2026-12-19
