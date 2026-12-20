@@ -608,16 +608,17 @@ pub fn decrypt_name_notes(block: &Block, registry_keys: &RegistryKeys) -> Vec<De
     candidates
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NameNoteState {
-    Authorized,
-    Sent { expiry: BlockHeight },
-    Seen,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct NameNoteQueue {
-    orders: Vec<(NameNote, BlockHeight, NameNoteState, Confirmation)>,
+    orders: Vec<(NameNote, BlockHeight, Confirmation)>,
+}
+
+fn landed(registry: &Registry, note: &NameNote, origin: BlockHeight) -> Option<BlockHeight> {
+    registry
+        .record_history(note.name())
+        .iter()
+        .find(|record| record.confirmed_height >= origin && record.note == *note)
+        .map(|record| record.confirmed_height)
 }
 
 impl NameNoteQueue {
@@ -626,101 +627,60 @@ impl NameNoteQueue {
         origin: BlockHeight,
         note: NameNote,
         confirmation: Confirmation,
+        registry: &Registry,
     ) -> bool {
-        if self.note_pending(note.name()) {
+        if self.note_pending(note.name(), registry) {
             return false;
         }
-        self.orders
-            .push((note, origin, NameNoteState::Authorized, confirmation));
+        self.orders.push((note, origin, confirmation));
         true
     }
 
-    pub fn mark_seen(&mut self, registry: &Registry) {
-        for (note, origin, state, _) in &mut self.orders {
-            if registry
-                .record_history(note.name())
-                .iter()
-                .any(|record| record.confirmed_height >= *origin && record.note == *note)
-            {
-                *state = NameNoteState::Seen;
-            }
-        }
+    pub fn settle(&mut self, registry: &Registry, floor: Option<BlockHeight>) {
+        let Some(floor) = floor else {
+            return;
+        };
+        self.orders.retain(|(note, origin, _)| {
+            landed(registry, note, *origin).is_none_or(|height| height > floor)
+        });
     }
 
     pub fn drop_predecessor_spent(&mut self, registry: &Registry) {
-        self.orders.retain(|(note, origin, state, _)| {
-            if *state == NameNoteState::Seen
-                || note.prev().is_none()
+        self.orders.retain(|(note, origin, _)| {
+            note.prev().is_none()
+                || landed(registry, note, *origin).is_some()
                 || registry
-                    .record_history(note.name())
-                    .iter()
-                    .any(|record| record.confirmed_height >= *origin && record.note == *note)
-            {
-                return true;
-            }
-            registry
-                .record(note.name())
-                .is_some_and(|record| Some(record.commitment) == note.prev())
+                    .record(note.name())
+                    .is_some_and(|record| Some(record.commitment) == note.prev())
         });
     }
 
     pub fn rewind_to(&mut self, ancestor: BlockHeight) {
-        self.orders.retain(|(_, origin, _, _)| *origin <= ancestor);
-        for (_, _, state, _) in &mut self.orders {
-            if *state == NameNoteState::Seen {
-                *state = NameNoteState::Authorized;
-            }
-        }
+        self.orders.retain(|(_, origin, _)| *origin <= ancestor);
     }
 
-    pub fn mark_sent(&mut self, name: &Name, expiry: BlockHeight) {
-        let state = self
-            .orders
-            .iter_mut()
-            .find_map(|(note, _, state, _)| {
-                (*state == NameNoteState::Authorized && note.name() == name).then_some(state)
-            })
-            .expect("FATAL: no authorized order owns this name");
-        *state = NameNoteState::Sent { expiry };
+    pub fn note_pending(&self, name: &Name, registry: &Registry) -> bool {
+        self.orders.iter().any(|(note, origin, _)| {
+            note.name() == name && landed(registry, note, *origin).is_none()
+        })
     }
 
-    pub fn expire_sent(&mut self, tip: BlockHeight) {
-        for (_, _, state, _) in &mut self.orders {
-            if let NameNoteState::Sent { expiry } = *state {
-                if tip >= expiry {
-                    *state = NameNoteState::Authorized;
-                }
-            }
-        }
-    }
-
-    pub fn note_pending(&self, name: &Name) -> bool {
+    pub fn unlanded(&self, registry: &Registry) -> Vec<(NameNote, BlockHeight, Confirmation)> {
         self.orders
             .iter()
-            .any(|(note, _, state, _)| *state != NameNoteState::Seen && note.name() == name)
-    }
-
-    pub fn authorized_notes(&self) -> Vec<(NameNote, Confirmation)> {
-        self.orders
-            .iter()
-            .filter(|(_, _, state, _)| *state == NameNoteState::Authorized)
-            .map(|(note, _, _, confirmation)| (note.clone(), confirmation.clone()))
+            .filter(|(note, origin, _)| landed(registry, note, *origin).is_none())
+            .cloned()
             .collect()
     }
 
-    pub fn authorized_names(&self) -> impl Iterator<Item = &Name> {
+    pub fn unlanded_names<'a>(&'a self, registry: &'a Registry) -> impl Iterator<Item = &'a Name> {
         self.orders
             .iter()
-            .filter(|(_, _, state, _)| *state != NameNoteState::Seen)
-            .map(|(note, _, _, _)| note.name())
+            .filter(|(note, origin, _)| landed(registry, note, *origin).is_none())
+            .map(|(note, _, _)| note.name())
     }
 
-    pub fn drop_note(&mut self, name: &Name) {
-        let index = self
-            .orders
-            .iter()
-            .position(|(note, _, state, _)| *state != NameNoteState::Seen && note.name() == name)
-            .expect("FATAL: no unresolved order owns this name");
-        self.orders.remove(index);
+    pub fn drop_note(&mut self, dropped: &NameNote) {
+        self.orders.retain(|(note, _, _)| note != dropped);
     }
 }

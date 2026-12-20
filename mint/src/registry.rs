@@ -11,6 +11,7 @@ use listing::{listable, AuctionTerms, BuyRefusal, BuyTerms};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use blake2b_simd::Params;
 use orchard::note::Nullifier;
 use time::Timestamp;
 use transparent::address::TransparentAddress;
@@ -20,6 +21,8 @@ use zcash_protocol::value::Zatoshis;
 
 use crate::note::request::Request;
 use crate::note::{DecryptedNameNote, Expiry, Name, NameCommitment, NameNote, Term};
+
+pub const CLAIM_ANCHOR_PERSONALIZATION: &[u8; 16] = b"ZNS_Claim_Anchor";
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct NameRecord {
@@ -511,11 +514,22 @@ impl Registry {
         self.anchors.live()
     }
 
-    pub fn spendable_claim_anchor(
-        &self,
-        mut spendable: impl FnMut(Nullifier) -> bool,
-    ) -> Option<Nullifier> {
-        self.anchor_pool().iter().copied().find(|&nf| spendable(nf))
+    pub fn claim_anchor(&self, name: &Name, origin: BlockHeight) -> Option<Nullifier> {
+        self.anchors
+            .at(origin)?
+            .iter()
+            .copied()
+            .filter(|nf| self.anchors.contains(nf))
+            .max_by_key(|nf| {
+                *Params::new()
+                    .hash_length(32)
+                    .personal(CLAIM_ANCHOR_PERSONALIZATION)
+                    .to_state()
+                    .update(name.as_str().as_bytes())
+                    .update(&nf.to_bytes())
+                    .finalize()
+                    .as_array()
+            })
     }
 
     pub fn anchors_adopted(&self) -> bool {
