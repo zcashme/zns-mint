@@ -287,10 +287,10 @@ pub fn prepare(
         let f = fee(&fee_rule, target_height, action_count)?;
         let needed = (f + confirmation.value)
             .expect("a fee and a refund are each far below the money supply");
-        let selected = wallet
-            .select_spendable_notes(
+        let single = wallet
+            .select_single_spendable_note(
                 TREASURY_ACCOUNT,
-                TargetValue::AtLeast(needed),
+                needed,
                 &[ShieldedPool::Ironwood],
                 TargetHeight::from(target_height),
                 CONFIRMATIONS,
@@ -299,11 +299,27 @@ pub fn prepare(
             )
             .expect("FATAL: the wallet holds the Treasury account")
             .take_ironwood();
+        let selected = if single.is_empty() {
+            wallet
+                .select_spendable_notes(
+                    TREASURY_ACCOUNT,
+                    TargetValue::AtLeast(needed),
+                    &[ShieldedPool::Ironwood],
+                    TargetHeight::from(target_height),
+                    CONFIRMATIONS,
+                    &excluded,
+                    LockFilter::Policy(&LockedInputPolicy::default()),
+                )
+                .expect("FATAL: the wallet holds the Treasury account")
+                .take_ironwood()
+        } else {
+            single
+        };
         let funding: Option<Zatoshis> = selected.iter().map(zatoshis).sum();
         let Some(funding) = funding.filter(|funding| *funding >= needed) else {
             return Err(PrepareError::FeeUnfunded);
         };
-        if selected.len() <= inputs {
+        if selected.len() == inputs {
             break (selected, funding, f);
         }
         inputs = selected.len();
