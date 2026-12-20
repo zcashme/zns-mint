@@ -1,5 +1,11 @@
 # Changelog
 
+## A Name Note's fee and change come from upstream's change strategy (#814)
+
+2026-12-20
+
+A Name Note was priced with the mint's own formula, which always counted a Treasury change output, while the change output was only built when the change was above zero. It is now priced by upstream's `SingleOutputChangeStrategy`, as refunds already are, which decides the fee and the change output for one shape and keeps a zero-value change output when the fee notes cover the fee exactly. Change below the dust threshold makes the mint select more input instead of building a change note worth less than an action.
+
 ## A Name Note's fee is one covering note when the Treasury has one (#812)
 
 2026-12-20
