@@ -4,16 +4,12 @@ use std::str::Split;
 
 use transparent::address::TransparentAddress;
 use zcash_address::unified;
-use zcash_client_backend::data_api::DecryptedTransaction;
 use zcash_client_backend::{decrypt_transaction, TransferType};
 use zcash_keys::address::Address;
-use zcash_keys::keys::UnifiedFullViewingKey;
-use zcash_primitives::block::Block;
-use zcash_primitives::transaction::{Transaction, TxId};
+use zcash_primitives::transaction::Transaction;
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::{Memo, MemoBytes};
 use zcash_protocol::value::{Zatoshis, COIN};
-use zip32::AccountId;
 
 use super::{decode_controller_ua, Name, Term};
 use crate::registry::listing::AuctionTerms;
@@ -236,44 +232,13 @@ impl MintInbound {
     }
 }
 
-pub fn decrypt_treasury_memos(
-    block: &Block,
-    height: BlockHeight,
-    treasury_keys: &TreasuryKeys,
-) -> Vec<(TxId, Zatoshis, MemoBytes)> {
-    let ufvks = treasury_ufvk(treasury_keys);
-    let mut memos = Vec::new();
-    for tx in block.vtx() {
-        let decrypted = decrypt_transaction(&NETWORK, Some(height), None, tx, &ufvks);
-        for (paid, memo) in treasury_payments(&decrypted) {
-            memos.push((tx.txid(), paid, memo));
-        }
-    }
-    memos
-}
-
 pub fn decrypt_treasury_transaction(
     tx: &Transaction,
     tip_height: BlockHeight,
     treasury_keys: &TreasuryKeys,
 ) -> Vec<(Zatoshis, MemoBytes)> {
-    let ufvks = treasury_ufvk(treasury_keys);
-    treasury_payments(&decrypt_transaction(
-        &NETWORK,
-        None,
-        Some(tip_height),
-        tx,
-        &ufvks,
-    ))
-}
-
-fn treasury_ufvk(treasury_keys: &TreasuryKeys) -> HashMap<AccountId, UnifiedFullViewingKey> {
-    HashMap::from([(TREASURY_ACCOUNT, treasury_keys.fvk())])
-}
-
-fn treasury_payments(
-    decrypted: &DecryptedTransaction<Transaction, AccountId>,
-) -> Vec<(Zatoshis, MemoBytes)> {
+    let ufvks = HashMap::from([(TREASURY_ACCOUNT, treasury_keys.fvk())]);
+    let decrypted = decrypt_transaction(&NETWORK, None, Some(tip_height), tx, &ufvks);
     let mut payments = Vec::new();
     for output in decrypted.ironwood_outputs() {
         if output.transfer_type() == TransferType::Incoming {

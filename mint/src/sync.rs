@@ -1,22 +1,30 @@
 use std::convert::Infallible;
 
-use orchard::note::Nullifier;
+use orchard::bundle::BundleVersion;
+use orchard::keys::Scope;
+use orchard::note::{ExtractedNoteCommitment, Nullifier};
+use orchard::value::NoteValue;
 use time::Timestamp;
+use zcash_client_backend::data_api::wallet::decrypt_and_store_transaction;
+use zcash_client_backend::data_api::WalletRead as _;
 use zcash_client_backend::scanning::full::{decrypt_block, scan_block};
 use zcash_client_backend::scanning::SpendIdentifiers;
+use zcash_client_backend::wallet::NoteId;
 use zcash_keys::keys::transparent::TransparentKeyScope;
 use zcash_primitives::block::Block;
-use zcash_primitives::transaction::TxId;
+use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::BlockHeight;
+use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
+use zcash_protocol::ShieldedPool;
 use zip32::AccountId;
 
-use crate::note::decrypt_name_notes;
-use crate::note::request::{decrypt_treasury_memos, MintInbound};
+use crate::note::request::MintInbound;
+use crate::note::{DecryptedNameNote, NameNote};
 use crate::registry::{Registry, RegistryOutput};
 use crate::wallet::{Wallet, WalletError};
 use crate::zcash::mtp::MtpTracker;
-use crate::{MintKeys, Network, NETWORK, REGISTRY_ACCOUNT};
+use crate::{MintKeys, Network, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 pub fn apply(
     keys: &MintKeys,
@@ -41,8 +49,12 @@ pub fn apply(
     let block_mtp = mtp
         .admit(height, block.header().time)
         .unwrap_or_else(|reason| panic!("FATAL: {reason} at height {}", u32::from(height)));
-    let candidates = decrypt_name_notes(&block, &keys.registry);
-    let treasury_memos = decrypt_treasury_memos(&block, height, &keys.treasury);
+    let registry_address = keys
+        .registry
+        .orchard_fvk()
+        .to_ivk(Scope::External)
+        .address_at(0u32);
+    let vtx: Vec<Transaction> = block.vtx().iter().cloned().collect();
 
     let (header, batches) = decrypt_block(&NETWORK, block, wallet.scanning_keys());
     let spend_identifiers = SpendIdentifiers::unspent(wallet)
@@ -59,8 +71,22 @@ pub fn apply(
     )
     .expect("FATAL: a canonical block failed deterministic wallet scanning");
 
+    let mut arrivals = Vec::new();
     for wtx in scanned.transactions() {
         let txid = wtx.txid();
+        let tx = vtx
+            .iter()
+            .find(|tx| tx.txid() == txid)
+            .expect("FATAL: a scanned transaction is in its block");
+        decrypt_and_store_transaction(&NETWORK, wallet, tx, Some(height))
+            .expect("FATAL: wallet could not store a received transaction");
+        let memo = |index: usize| {
+            let index = u16::try_from(index).expect("Ironwood action index fits in u16");
+            wallet
+                .get_memo(NoteId::new(txid, ShieldedPool::Ironwood, index))
+                .expect("FATAL: wallet could not read a stored memo")
+                .map(MemoBytes::from)
+        };
         let nfs: Vec<Nullifier> = wtx
             .ironwood_spends()
             .iter()
@@ -76,11 +102,47 @@ pub fn apply(
                 nullifier: output.nf().copied(),
             })
             .collect();
-        let notes: Vec<_> = candidates
+        let name_note_bundle = tx.ironwood_bundle().is_some_and(|bundle| {
+            bundle.bundle_version() == BundleVersion::ironwood_v3()
+                && bundle.flags().outputs_enabled()
+        });
+        let notes: Vec<DecryptedNameNote> = wtx
+            .ironwood_outputs()
             .iter()
-            .filter(|candidate| candidate.txid == txid)
+            .filter(|output| name_note_bundle && *output.account_id() == REGISTRY_ACCOUNT)
+            .filter_map(|output| {
+                let (note, _) = output.note();
+                let payload = NameNote::decode(&NETWORK, memo(output.index())?.as_array())?;
+                let nullifier = *output.nf()?;
+                (note.rseed().as_bytes() == &payload.rseed(&NETWORK)
+                    && note.value() == NoteValue::ZERO
+                    && note.recipient() == registry_address)
+                    .then(|| DecryptedNameNote {
+                        txid,
+                        action_index: output.index(),
+                        cmx: ExtractedNoteCommitment::from(note.commitment()),
+                        nullifier,
+                        payload,
+                    })
+            })
             .collect();
         registry.apply_transaction(height, &nfs, &outputs, &notes);
+        arrivals.extend(
+            wtx.ironwood_outputs()
+                .iter()
+                .filter(|output| {
+                    *output.account_id() == TREASURY_ACCOUNT
+                        && output.recipient_key_scope() == Some(Scope::External)
+                })
+                .map(|output| {
+                    let paid = Zatoshis::from_u64(output.note().0.value().inner())
+                        .expect("Ironwood note value is validated by consensus");
+                    let inbound = memo(output.index()).map_or(MintInbound::Unrecognized, |memo| {
+                        MintInbound::decode(&NETWORK, &memo)
+                    });
+                    (txid, inbound, paid)
+                }),
+        );
     }
 
     if let Err(error) = wallet.put_blocks_after(&cursor, vec![scanned]) {
@@ -91,10 +153,6 @@ pub fn apply(
             error => panic!("FATAL: wallet block commit failed: {error}"),
         }
     }
-    let arrivals = treasury_memos
-        .into_iter()
-        .map(|(txid, paid, memo)| (txid, MintInbound::decode(&NETWORK, &memo), paid))
-        .collect();
     let applied_tip = wallet.tip();
     tracing::debug!(
         height = u32::from(applied_tip.block_height()),

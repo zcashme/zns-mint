@@ -1,5 +1,11 @@
 # Changelog
 
+## A received transaction enters the wallet with its memos (#808)
+
+2026-12-20
+
+Each block was decrypted twice more beside the wallet's scan, once for Name Notes and once for Treasury requests, and the memos were used once and dropped. Each transaction the scan finds the wallet in now goes through upstream's `decrypt_and_store_transaction`, and the mint reads Name Notes and requests back from the wallet's stored memos under the same rules as before. The mempool still decrypts its own transactions.
+
 ## A Name Note's fee notes come from the wallet's note selection (#806)
 
 2026-12-20
