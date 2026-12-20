@@ -337,7 +337,7 @@ impl Registry {
         height: BlockHeight,
         nfs: &[Nullifier],
         outputs: &[RegistryOutput],
-        notes: &[&DecryptedNameNote],
+        notes: &[DecryptedNameNote],
     ) {
         let ceremony: Vec<_> = outputs
             .iter()

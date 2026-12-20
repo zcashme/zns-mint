@@ -1,17 +1,12 @@
 use std::str;
 
 use blake2b_simd::Params;
-use orchard::bundle::BundleVersion;
-use orchard::keys::Scope;
 use orchard::note::{ExtractedNoteCommitment, Nullifier};
-use orchard::note_encryption::IronwoodDomain;
-use orchard::value::NoteValue;
 use time::{Duration, Timestamp};
 use transparent::address::TransparentAddress;
 use zcash_address::unified::{Address, Container as _, Encoding};
 use zcash_keys::address::UnifiedAddress;
 use zcash_keys::encoding::encode_transparent_address_p;
-use zcash_primitives::block::Block;
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::value::{Zatoshis, COIN};
@@ -21,7 +16,6 @@ pub mod request;
 
 use crate::registry::listing::AuctionTerms;
 use crate::registry::Registry;
-use crate::{RegistryKeys, NETWORK};
 use assemble::Confirmation;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -563,49 +557,6 @@ pub struct DecryptedNameNote {
     pub cmx: ExtractedNoteCommitment,
     pub nullifier: Nullifier,
     pub payload: NameNote,
-}
-
-pub fn decrypt_name_notes(block: &Block, registry_keys: &RegistryKeys) -> Vec<DecryptedNameNote> {
-    let registry_fvk = registry_keys.orchard_fvk();
-    let registry_ivk = registry_fvk.to_ivk(Scope::External);
-    let registry_recipient = registry_ivk.address_at(0u32);
-    let registry_ivk = registry_ivk.prepare();
-
-    let mut candidates = Vec::new();
-    for tx in block.vtx() {
-        let Some(bundle) = tx.ironwood_bundle() else {
-            continue;
-        };
-        if bundle.bundle_version() != BundleVersion::ironwood_v3()
-            || !bundle.flags().outputs_enabled()
-        {
-            continue;
-        }
-        for (action_index, action) in bundle.actions().iter().enumerate() {
-            let domain = IronwoodDomain::for_action(action);
-            let Some((note, recipient, memo)) =
-                zcash_note_encryption::try_note_decryption(&domain, &registry_ivk, action)
-            else {
-                continue;
-            };
-            let Some(payload) = NameNote::decode(&NETWORK, &memo) else {
-                continue;
-            };
-            if note.rseed().as_bytes() == &payload.rseed(&NETWORK)
-                && note.value() == NoteValue::ZERO
-                && recipient == registry_recipient
-            {
-                candidates.push(DecryptedNameNote {
-                    txid: tx.txid(),
-                    action_index,
-                    cmx: *action.cmx(),
-                    nullifier: note.nullifier(&registry_fvk),
-                    payload,
-                });
-            }
-        }
-    }
-    candidates
 }
 
 #[derive(Clone, Debug, Default)]
