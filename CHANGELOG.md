@@ -1,5 +1,11 @@
 # Changelog
 
+## A Name Note order keeps no record of its transaction (#804)
+
+2026-12-20
+
+A Name Note order kept its own state, `Authorized`, `Sent` or `Seen`, and its transaction reached the wallet only once Zebra accepted it; `Seen` orders were never removed. Now every Name Note is stored in the wallet when it is built, the wallet says whether its transaction is live, the registry says whether its note landed, and an order leaves the queue once its note is deeper than the wallet can rewind. A claim's anchor follows its name, so a second claim for one name can no longer be built while the first can still be mined.
+
 ## The run loop keeps each code it sent (#801)
 
 2026-12-19
