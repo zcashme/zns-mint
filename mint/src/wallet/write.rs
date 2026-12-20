@@ -10,6 +10,7 @@ use shardtree::store::memory::MemoryShardStore;
 use shardtree::store::ShardStore;
 use shardtree::ShardTree;
 use transparent::address::TransparentAddress;
+use transparent::bundle::pq::bonsai;
 use transparent::bundle::OutPoint;
 use zcash_address::unified::PqP2shReceiver;
 use zcash_client_backend::data_api::chain::ChainState;
@@ -737,6 +738,16 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
         } else {
             Err(WalletError::FixedAccountsOnly)
         }
+    }
+
+    fn register_pq_spending_key(
+        &mut self,
+        _account: AccountId,
+        _index: PqKeyIndex,
+        _public_key: bonsai::PublicKey,
+        _mode: bonsai::KeyMode,
+    ) -> Result<(), WalletError> {
+        Err(WalletError::FixedAccountsOnly)
     }
 
     fn notify_address_checked(

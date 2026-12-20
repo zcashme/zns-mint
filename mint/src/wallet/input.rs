@@ -7,7 +7,7 @@ use orchard::ValuePool;
 use shardtree::store::ShardStore;
 use transparent::bundle::OutPoint;
 use zcash_client_backend::data_api::wallet::input_selection::LockFilter;
-use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, TargetHeight};
+use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, SpendPurpose, TargetHeight};
 use zcash_client_backend::data_api::{
     AccountMeta, ChangeReceivers, CoinbaseFilter, InputSource, MaxSpendMode, NoteFilter, PoolMeta,
     ReceivedNotes, TargetValue, TransactionStatus,
@@ -551,6 +551,7 @@ impl<P: Parameters> InputSource for Wallet<P> {
         _address: &TransparentReceiver,
         _target_height: TargetHeight,
         _confirmations_policy: ConfirmationsPolicy,
+        _spend_purpose: SpendPurpose,
         _output_filter: CoinbaseFilter,
         _lock_filter: LockFilter<'_>,
     ) -> Result<Vec<WalletTransparentOutput<Self::AccountId>>, Self::Error> {
