@@ -1,5 +1,7 @@
+use std::convert::Infallible;
 use std::iter;
 
+use orchard::bundle::BundleVersion;
 use orchard::keys::Scope;
 use orchard::note::{Note, Nullifier, RandomSeedBytes};
 use orchard::tree::MerklePath;
@@ -8,19 +10,23 @@ use rand::rngs::SysRng;
 use thiserror::Error;
 use time::OffsetDateTime;
 use transparent::builder::NoPqKeys;
+use transparent::bundle::TxOut;
 use zcash_address::unified::{self, Encoding as _};
 use zcash_client_backend::data_api::locking::{LockFilter, LockedInputPolicy};
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::{
-    InputSource as _, SentTransaction, TargetValue, WalletWrite as _,
+    InputSource as _, SentTransaction, TargetValue, WalletRead as _, WalletWrite as _,
+};
+use zcash_client_backend::fees::zip317::SingleOutputChangeStrategy;
+use zcash_client_backend::fees::{
+    orchard as orchard_fees, sapling as sapling_fees, ChangeError, ChangeStrategy as _,
+    DustOutputPolicy,
 };
 use zcash_client_backend::wallet::{NoteId, ReceivedNote};
 use zcash_keys::address::UnifiedAddress;
 use zcash_primitives::transaction::builder::{self, BuildConfig, Builder, BundlePadding};
-use zcash_primitives::transaction::fees::transparent::InputSize;
-use zcash_primitives::transaction::fees::zip317::{FeeError, FeeRule};
-use zcash_primitives::transaction::fees::FeeRule as _;
-use zcash_primitives::transaction::{Transaction, TxId};
+use zcash_primitives::transaction::fees::zip317::FeeError;
+use zcash_primitives::transaction::{Transaction, TxId, TxVersion};
 use zcash_proofs::prover::LocalTxProver;
 use zcash_protocol::consensus::{BlockHeight, Parameters as _};
 use zcash_protocol::memo::MemoBytes;
@@ -248,8 +254,8 @@ pub enum PrepareError {
     AnchorUnavailable,
     #[error("note commitment tree error: {0}")]
     Tree(#[source] TreeError),
-    #[error("ZIP-317 fee calculation failed: {0}")]
-    Fee(FeeError),
+    #[error("Name Note fee and change failed: {0:?}")]
+    Balance(ChangeError<FeeError, NoteId>),
     #[error("Name Note transaction build failed: {0}")]
     Builder(#[source] builder::Error<FeeError>),
 }
@@ -275,18 +281,30 @@ pub fn prepare(
         .ok_or(PrepareError::AuthorityUnavailable)?;
 
     let excluded = [*authority.internal_note_id()];
-    let fixed_spends = 1;
-    let fixed_outputs = match note.prev() {
-        None => 4,
-        Some(_) => 3,
+    let strategy = SingleOutputChangeStrategy::<_, Wallet<Network>>::new(
+        fee_rule.clone(),
+        None,
+        ShieldedPool::Ironwood,
+        DustOutputPolicy::default(),
+    );
+    let change_receivers = strategy
+        .fetch_wallet_meta(
+            &NETWORK,
+            wallet,
+            TREASURY_ACCOUNT,
+            TargetHeight::from(target_height),
+            &excluded,
+        )
+        .expect("FATAL: the wallet holds the Treasury account");
+    let zip318 = wallet.pool_migration_params(&NETWORK);
+    let tx_version = TxVersion::suggested_for_height(&NETWORK, target_height);
+    let outputs = match note.prev() {
+        None => vec![Zatoshis::ZERO, Zatoshis::ZERO, confirmation.value],
+        Some(_) => vec![Zatoshis::ZERO, confirmation.value],
     };
 
-    let mut inputs = 0;
-    let (selected, fee_funding, transaction_fee) = loop {
-        let action_count = (fixed_spends + inputs).max(fixed_outputs).max(2);
-        let f = fee(&fee_rule, target_height, action_count)?;
-        let needed = (f + confirmation.value)
-            .expect("a fee and a refund are each far below the money supply");
+    let mut needed = confirmation.value;
+    let (selected, balance) = loop {
         let single = wallet
             .select_single_spendable_note(
                 TREASURY_ACCOUNT,
@@ -316,22 +334,45 @@ pub fn prepare(
             single
         };
         let funding: Option<Zatoshis> = selected.iter().map(zatoshis).sum();
-        let Some(funding) = funding.filter(|funding| *funding >= needed) else {
+        if funding.is_none_or(|funding| funding < needed) {
             return Err(PrepareError::FeeUnfunded);
-        };
-        if selected.len() == inputs {
-            break (selected, funding, f);
         }
-        inputs = selected.len();
+        let inputs: Vec<_> = iter::once(authority.clone())
+            .chain(selected.iter().cloned())
+            .collect();
+        match strategy.compute_balance(
+            &NETWORK,
+            TargetHeight::from(target_height),
+            tx_version,
+            tip,
+            &zip318,
+            &[] as &[Infallible],
+            &[] as &[TxOut<Zatoshis>],
+            &sapling_fees::EmptyBundleView,
+            &orchard_fees::EmptyBundleView,
+            &(BundleVersion::ironwood_v3(), &inputs[..], &outputs[..]),
+            None,
+            &change_receivers,
+        ) {
+            Ok(balance) => break (selected, balance),
+            Err(ChangeError::InsufficientFunds { required, .. }) if required > needed => {
+                needed = required;
+            }
+            Err(ChangeError::InsufficientFunds { .. } | ChangeError::DustInputs { .. }) => {
+                return Err(PrepareError::FeeUnfunded);
+            }
+            Err(error) => return Err(PrepareError::Balance(error)),
+        }
+    };
+    let transaction_fee = balance.fee_required();
+    let [treasury_change] = balance.proposed_change() else {
+        panic!("FATAL: a single-output change strategy proposes one Ironwood change output");
     };
 
     let mut fee_notes = Vec::new();
     for candidate in &selected {
         fee_notes.push((*candidate.note(), witness_at(wallet, candidate, tip)?));
     }
-
-    let treasury_change = (fee_funding - transaction_fee - confirmation.value)
-        .expect("fee funding covers the fee and the refund because the loop stopped there");
 
     let anchor = wallet
         .ironwood_anchor(tip)
@@ -401,16 +442,14 @@ pub fn prepare(
         )
         .map_err(PrepareError::Builder)?;
 
-    if treasury_change > Zatoshis::ZERO {
-        builder
-            .add_ironwood_output::<FeeError>(
-                Some(treasury_fvk.to_ovk(Scope::Internal)),
-                treasury_fvk.address_at(0u32, Scope::Internal),
-                treasury_change,
-                MemoBytes::empty(),
-            )
-            .map_err(PrepareError::Builder)?;
-    }
+    builder
+        .add_ironwood_output::<FeeError>(
+            Some(treasury_fvk.to_ovk(Scope::Internal)),
+            treasury_fvk.address_at(0u32, Scope::Internal),
+            treasury_change.value(),
+            MemoBytes::empty(),
+        )
+        .map_err(PrepareError::Builder)?;
 
     let built = builder
         .build(
@@ -462,23 +501,4 @@ fn witness_at(
 fn zatoshis(note: &ReceivedNote<NoteId, Note>) -> Zatoshis {
     Zatoshis::from_u64(note.note().value().inner())
         .expect("note values fit in the Zcash monetary range")
-}
-
-fn fee(
-    fee_rule: &FeeRule,
-    target_height: BlockHeight,
-    ironwood_actions: usize,
-) -> Result<Zatoshis, PrepareError> {
-    fee_rule
-        .fee_required(
-            &NETWORK,
-            target_height,
-            iter::empty::<InputSize>(),
-            iter::empty::<usize>(),
-            0,
-            0,
-            0,
-            ironwood_actions,
-        )
-        .map_err(PrepareError::Fee)
 }
