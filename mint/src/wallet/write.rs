@@ -75,7 +75,7 @@ impl<P: Parameters> Wallet<P> {
         }
     }
 
-    fn retained_floor(&self) -> Option<BlockHeight> {
+    pub fn retained_floor(&self) -> Option<BlockHeight> {
         let floors = [
             super::from_infallible(self.sapling_tree.store().min_checkpoint_id()),
             super::from_infallible(self.orchard_tree.store().min_checkpoint_id()),
