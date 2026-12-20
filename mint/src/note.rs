@@ -636,10 +636,7 @@ impl NameNoteQueue {
         true
     }
 
-    pub fn settle(&mut self, registry: &Registry, floor: Option<BlockHeight>) {
-        let Some(floor) = floor else {
-            return;
-        };
+    pub fn settle(&mut self, registry: &Registry, floor: BlockHeight) {
         self.orders.retain(|(note, origin, _)| {
             landed(registry, note, *origin).is_none_or(|height| height > floor)
         });
@@ -673,11 +670,8 @@ impl NameNoteQueue {
             .collect()
     }
 
-    pub fn unlanded_names<'a>(&'a self, registry: &'a Registry) -> impl Iterator<Item = &'a Name> {
-        self.orders
-            .iter()
-            .filter(|(note, origin, _)| landed(registry, note, *origin).is_none())
-            .map(|(note, _, _)| note.name())
+    pub fn holds(&self, held: &NameNote) -> bool {
+        self.orders.iter().any(|(note, _, _)| note == held)
     }
 
     pub fn drop_note(&mut self, dropped: &NameNote) {

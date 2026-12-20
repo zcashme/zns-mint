@@ -2,15 +2,16 @@ use futures_util::{stream, StreamExt};
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 use zcash_address::unified::Encoding as _;
+use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
 use zcash_primitives::transaction::TxId;
-use zcash_protocol::consensus::{target_time_between, BlockHeight, BranchId, Parameters as _};
+use zcash_protocol::consensus::{target_time_between, BranchId, Parameters as _};
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::note::assemble::{self, Confirmation};
 use zns_mint::note::request::{self, MintInbound, Request};
-use zns_mint::note::{NameNote, Term};
+use zns_mint::note::{Name, NameNote, Term};
 use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::{fetch_round, Oracle};
@@ -18,7 +19,7 @@ use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue, 
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
 use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
-use zns_mint::{metrics, sync, NETWORK, TREASURY_ACCOUNT};
+use zns_mint::{metrics, sync, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 #[tokio::main]
 async fn main() {
@@ -77,8 +78,9 @@ async fn main() {
     let (table_tx, protected_names) = watch::channel(protected_names);
     let mut refunds_sent: Vec<(TxId, RefundRequest)> = Vec::new();
     let mut codes_sent: Vec<(TxId, MemoBytes)> = Vec::new();
-    let mut notes_sent: Vec<(TxId, NameNote, BlockHeight)> = Vec::new();
+    let mut notes_sent: Vec<(TxId, NameNote)> = Vec::new();
     'run: loop {
+        let unlanded = name_notes.unlanded(&registry);
         metrics::requests_in_flight(
             requests
                 .names()
@@ -92,7 +94,7 @@ async fn main() {
                         .map(|challenge| challenge.request.name()),
                 )
                 .chain(market.names())
-                .chain(name_notes.unlanded_names(&registry)),
+                .chain(unlanded.iter().map(|(note, _, _)| note.name())),
             challenges
                 .iter()
                 .filter(|challenge| {
@@ -268,7 +270,6 @@ async fn main() {
             codes_sent.clear();
             market = Market::new();
             name_notes.rewind_to(rewound);
-            notes_sent.retain(|(_, _, origin)| *origin <= rewound);
             name_notes.drop_predecessor_spent(&registry);
             requests.truncate_to(rewound);
             refunds.truncate_to(rewound);
@@ -1003,26 +1004,21 @@ async fn main() {
             }
         }
 
-        name_notes.settle(&registry, wallet.retained_floor());
+        if let Some(floor) = wallet.retained_floor() {
+            name_notes.settle(&registry, floor);
+        }
 
-        let unlanded = name_notes.unlanded(&registry);
         let mut unmined_notes = Vec::new();
-        notes_sent.retain(|(note_txid, note, origin)| {
-            if !unlanded
-                .iter()
-                .any(|(order, order_origin, _)| order == note && order_origin == origin)
-            {
+        notes_sent.retain(|(note_txid, note)| {
+            let Ok(Some(tx)) = wallet.get_transaction(*note_txid) else {
                 return false;
-            }
+            };
             if wallet
                 .get_tx_height(*note_txid)
                 .is_ok_and(|height| height.is_some())
             {
-                return true;
+                return name_notes.holds(note);
             }
-            let Ok(Some(tx)) = wallet.get_transaction(*note_txid) else {
-                return false;
-            };
             let expiry = tx.expiry_height();
             if u32::from(expiry) != 0 && expiry <= tip {
                 return false;
@@ -1030,6 +1026,7 @@ async fn main() {
             unmined_notes.push((tx, note.name().clone()));
             true
         });
+        let live: Vec<Name> = unmined_notes.iter().map(|(_, name)| name.clone()).collect();
         for (tx, name) in unmined_notes {
             if source.submit(&tx, "NameNote").await {
                 tracing::info!(
@@ -1051,7 +1048,10 @@ async fn main() {
             }
         }
 
-        for (note, origin, confirmation) in name_notes.unlanded(&registry) {
+        for (note, _, confirmation) in name_notes.unlanded(&registry) {
+            if live.contains(note.name()) {
+                continue;
+            }
             let authority_nf = match note.prev() {
                 None => {
                     if !registry.is_available(note.name()) {
@@ -1062,7 +1062,15 @@ async fn main() {
                         name_notes.drop_note(&note);
                         continue;
                     }
-                    match registry.claim_anchor(note.name(), origin) {
+                    match registry.spendable_claim_anchor(|nf| {
+                        wallet
+                            .unspent_ironwood_note_by_nullifier(
+                                REGISTRY_ACCOUNT,
+                                nf,
+                                TargetHeight::from(target_height),
+                            )
+                            .is_some()
+                    }) {
                         Some(nf) => nf,
                         None => {
                             tracing::warn!(
@@ -1125,7 +1133,7 @@ async fn main() {
             };
 
             assemble::record_sent(&mut wallet, &transaction, target_height, fee);
-            notes_sent.push((transaction.txid(), note.clone(), origin));
+            notes_sent.push((transaction.txid(), note.clone()));
             if source.submit(&transaction, "NameNote").await {
                 tracing::info!(
                     txid = %transaction.txid(),
@@ -1136,7 +1144,7 @@ async fn main() {
                 tracing::error!(
                     txid = %transaction.txid(),
                     name = %note.name().as_str(),
-                    "NameNote submission rejected — order will retry"
+                    "NameNote submission refused; sent again each block until it expires"
                 );
             }
         }

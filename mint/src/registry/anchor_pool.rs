@@ -24,13 +24,6 @@ impl AnchorPool {
         &self.live
     }
 
-    pub fn at(&self, height: BlockHeight) -> Option<&BTreeSet<Nullifier>> {
-        self.checkpoints
-            .range(..=height)
-            .next_back()
-            .map(|(_, pool)| pool)
-    }
-
     pub fn adopted(&self) -> bool {
         !self.checkpoints.is_empty()
     }
