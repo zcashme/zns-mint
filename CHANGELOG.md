@@ -1,5 +1,11 @@
 # Changelog
 
+## The mint builds on the NU8 releases of librustzcash (#810)
+
+2026-12-20
+
+The librustzcash crates come from crates.io again, `zcash_client_backend` 0.26.0 and its siblings, instead of the git commit #783 pinned before they were released, and `zcash_primitives` is the ZNS fork at `zns-zcash_primitives-v0.32.1`, which 0.26.0 requires. Both forks are patched in from git commits that keep the upstream package names, since a Cargo patch replaces a crate only with one of the same name. The wallet answers 0.26.0's new post-quantum methods with no keys, and every proposal is bounded at upstream's default transaction size.
+
 ## A received transaction enters the wallet with its memos (#808)
 
 2026-12-20

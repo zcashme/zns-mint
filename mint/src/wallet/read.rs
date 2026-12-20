@@ -9,11 +9,13 @@ use shardtree::error::ShardTreeError;
 use shardtree::store::ShardStore;
 use thiserror::Error;
 use transparent::address::TransparentAddress;
+use transparent::bundle::pq::bonsai;
 use transparent::bundle::OutPoint;
+use zcash_address::unified::PqP2shReceiver;
 use zcash_client_backend::data_api::error::FindAccountForAddressError;
 use zcash_client_backend::data_api::locking::{LockFilter, LockedInputPolicy};
 use zcash_client_backend::data_api::scanning::ScanRange;
-use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, TargetHeight};
+use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, SpendPurpose, TargetHeight};
 use zcash_client_backend::data_api::{
     defaults, Account as UpstreamAccount, AccountBalance, AccountPurpose, AccountSource,
     AddressInfo, Balance, BlockMetadata, NullifierQuery, PqReceiverRequest, Progress, Ratio,
@@ -23,6 +25,7 @@ use zcash_client_backend::data_api::{
 use zcash_client_backend::scanning::ScanError;
 use zcash_client_backend::wallet::{NoteId, OutputRef, ReceivedNote, TransparentAddressMetadata};
 use zcash_keys::address::{Address, TransparentReceiver, UnifiedAddress};
+use zcash_keys::keys::transparent::pq::{PqKeyIndex, PqKeyOrigin};
 use zcash_keys::keys::transparent::TransparentKeyScope;
 use zcash_keys::keys::{UnifiedAddressRequest, UnifiedFullViewingKey, UnifiedIncomingViewingKey};
 use zcash_primitives::block::BlockHash;
@@ -539,6 +542,25 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         Ok(None)
     }
 
+    fn get_pq_receiver_for_index(
+        &self,
+        _account: Self::AccountId,
+        _index: PqKeyIndex,
+    ) -> Result<Option<PqP2shReceiver>, Self::Error> {
+        Ok(None)
+    }
+
+    fn get_pq_spending_key_origins(
+        &self,
+        account: Self::AccountId,
+    ) -> Result<Vec<(bonsai::PublicKey, PqKeyOrigin)>, Self::Error> {
+        if self.ufvks.contains_key(&account) {
+            Ok(Vec::new())
+        } else {
+            Err(WalletError::AccountUnknown(account))
+        }
+    }
+
     fn utxo_query_height(&self, account: Self::AccountId) -> Result<BlockHeight, Self::Error> {
         self.birthday_of(account)
             .ok_or(WalletError::AccountUnknown(account))
@@ -553,6 +575,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         txid: TxId,
         target_height: TargetHeight,
         confirmations_policy: ConfirmationsPolicy,
+        _spend_purpose: SpendPurpose,
     ) -> Result<Vec<ReceivedTransactionOutput>, Self::Error> {
         let remaining = |is_change: bool, scope: Option<Scope>| {
             let required = self.required_confirmations(

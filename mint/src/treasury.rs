@@ -26,7 +26,7 @@ use zcash_client_backend::data_api::wallet::{
 use zcash_client_backend::data_api::{error, MaxSpendMode, WalletRead as _};
 use zcash_client_backend::fees::zip317::SingleOutputChangeStrategy;
 use zcash_client_backend::fees::DustOutputPolicy;
-use zcash_client_backend::proposal::Proposal;
+use zcash_client_backend::proposal::{MaxTransactionSize, Proposal};
 use zcash_client_backend::util::SystemClock;
 use zcash_client_backend::wallet::{NoteId, OvkPolicy};
 use zcash_keys::address::Address;
@@ -129,6 +129,7 @@ pub fn issue_refund(
         request,
         CONFIRMATIONS,
         &SpendPolicy::shielded_pools([ShieldedPool::Ironwood]),
+        MaxTransactionSize::ZIP_273_DEFAULT,
         None,
         None,
     ) {
@@ -186,6 +187,7 @@ fn propose_vault_sweep(
         MaxSpendMode::MaxSpendable,
         CONFIRMATIONS,
         &LockedInputPolicy::Exclude,
+        MaxTransactionSize::ZIP_273_DEFAULT,
         None,
     ) {
         Ok(max) => max.steps().first().transaction_request().total(),
@@ -223,6 +225,7 @@ fn propose_vault_sweep(
         request,
         CONFIRMATIONS,
         &SpendPolicy::shielded_pools([ShieldedPool::Ironwood]),
+        MaxTransactionSize::ZIP_273_DEFAULT,
         None,
         None,
     )
@@ -298,6 +301,7 @@ fn challenge(
         request,
         CONFIRMATIONS,
         &SpendPolicy::shielded_pools([ShieldedPool::Ironwood]),
+        MaxTransactionSize::ZIP_273_DEFAULT,
         None,
         None,
     )
