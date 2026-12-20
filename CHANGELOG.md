@@ -1,5 +1,11 @@
 # Changelog
 
+## A Name Note's fee is one covering note when the Treasury has one (#812)
+
+2026-12-20
+
+A Name Note piled up the Treasury's notes oldest first to pay its fee, so notes worth just over the marginal fee, paid to the Treasury by anyone, were spent first and each raised the fee by as much as it paid. The wallet now implements upstream's `select_single_spendable_note` with a direct search, and a Name Note spends the oldest note that covers its fee alone, piling notes up only when no single note does.
+
 ## The mint builds on the NU8 releases of librustzcash (#810)
 
 2026-12-20
