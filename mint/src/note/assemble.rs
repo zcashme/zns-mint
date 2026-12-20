@@ -1,4 +1,3 @@
-use std::cmp::Reverse;
 use std::iter;
 
 use orchard::keys::Scope;
@@ -10,8 +9,11 @@ use thiserror::Error;
 use time::OffsetDateTime;
 use transparent::builder::NoPqKeys;
 use zcash_address::unified::{self, Encoding as _};
+use zcash_client_backend::data_api::locking::{LockFilter, LockedInputPolicy};
 use zcash_client_backend::data_api::wallet::TargetHeight;
-use zcash_client_backend::data_api::{SentTransaction, WalletWrite as _};
+use zcash_client_backend::data_api::{
+    InputSource as _, SentTransaction, TargetValue, WalletWrite as _,
+};
 use zcash_client_backend::wallet::{NoteId, ReceivedNote};
 use zcash_keys::address::UnifiedAddress;
 use zcash_primitives::transaction::builder::{self, BuildConfig, Builder, BundlePadding};
@@ -23,9 +25,10 @@ use zcash_proofs::prover::LocalTxProver;
 use zcash_protocol::consensus::{BlockHeight, Parameters as _};
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::{Zatoshis, COIN};
+use zcash_protocol::ShieldedPool;
 
 use super::{Expiry, Name, NameNote, Term};
-use crate::wallet::{TreeError, Wallet};
+use crate::wallet::{TreeError, Wallet, CONFIRMATIONS};
 use crate::{treasury, MintKeys, Network, EXPLORER, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -278,28 +281,38 @@ pub fn prepare(
         Some(_) => 3,
     };
 
-    let mut candidates =
-        wallet.unspent_ironwood_notes(TREASURY_ACCOUNT, TargetHeight::from(target_height));
-    candidates.retain(|n| !excluded.contains(n.internal_note_id()));
-    candidates.sort_by_key(|n| Reverse(n.note().value().inner()));
-
-    let mut fee_notes = Vec::new();
-    let mut fee_funding = Zatoshis::ZERO;
-    let transaction_fee = loop {
-        let action_count = (fixed_spends + fee_notes.len()).max(fixed_outputs).max(2);
+    let mut inputs = 0;
+    let (selected, fee_funding, transaction_fee) = loop {
+        let action_count = (fixed_spends + inputs).max(fixed_outputs).max(2);
         let f = fee(&fee_rule, target_height, action_count)?;
         let needed = (f + confirmation.value)
             .expect("a fee and a refund are each far below the money supply");
-        if fee_funding >= needed {
-            break f;
-        }
-        let Some(candidate) = candidates.get(fee_notes.len()) else {
+        let selected = wallet
+            .select_spendable_notes(
+                TREASURY_ACCOUNT,
+                TargetValue::AtLeast(needed),
+                &[ShieldedPool::Ironwood],
+                TargetHeight::from(target_height),
+                CONFIRMATIONS,
+                &excluded,
+                LockFilter::Policy(&LockedInputPolicy::default()),
+            )
+            .expect("FATAL: the wallet holds the Treasury account")
+            .take_ironwood();
+        let funding: Option<Zatoshis> = selected.iter().map(zatoshis).sum();
+        let Some(funding) = funding.filter(|funding| *funding >= needed) else {
             return Err(PrepareError::FeeUnfunded);
         };
-        fee_funding = (fee_funding + zatoshis(candidate))
-            .expect("Treasury balance fits in the Zcash monetary range");
-        fee_notes.push((*candidate.note(), witness_at(wallet, candidate, tip)?));
+        if selected.len() <= inputs {
+            break (selected, funding, f);
+        }
+        inputs = selected.len();
     };
+
+    let mut fee_notes = Vec::new();
+    for candidate in &selected {
+        fee_notes.push((*candidate.note(), witness_at(wallet, candidate, tip)?));
+    }
 
     let treasury_change = (fee_funding - transaction_fee - confirmation.value)
         .expect("fee funding covers the fee and the refund because the loop stopped there");
