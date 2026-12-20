@@ -465,6 +465,45 @@ impl<P: Parameters> InputSource for Wallet<P> {
         Ok(ReceivedNotes::new(Vec::new(), Vec::new(), ironwood))
     }
 
+    fn select_single_spendable_note(
+        &self,
+        account: Self::AccountId,
+        value: Zatoshis,
+        sources: &[ShieldedPool],
+        target_height: TargetHeight,
+        confirmations_policy: ConfirmationsPolicy,
+        exclude: &[Self::NoteRef],
+        lock_filter: LockFilter<'_>,
+    ) -> Result<ReceivedNotes<Self::NoteRef>, Self::Error> {
+        if !self.ufvks.contains_key(&account) {
+            return Err(WalletError::AccountUnknown(account));
+        }
+        if !sources.contains(&ShieldedPool::Ironwood) {
+            return Ok(ReceivedNotes::empty());
+        }
+        let marginal_fee = fee_rule().marginal_fee(&self.network, target_height.into());
+        let covering = self
+            .eligible_ironwood(
+                account,
+                target_height,
+                Some(confirmations_policy),
+                exclude,
+                lock_filter,
+            )
+            .into_iter()
+            .find(|note| {
+                let note_value = note
+                    .note_value()
+                    .expect("Ironwood note values are within valid ZEC bounds by consensus");
+                note_value > marginal_fee && note_value >= value
+            });
+        Ok(ReceivedNotes::new(
+            Vec::new(),
+            Vec::new(),
+            covering.into_iter().collect(),
+        ))
+    }
+
     fn select_unspent_notes(
         &self,
         account: Self::AccountId,
