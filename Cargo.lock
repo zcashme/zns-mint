@@ -1260,7 +1260,7 @@ dependencies = [
  "ff 0.14.0",
  "group 0.14.0",
  "pairing",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rand_core 0.10.1",
  "rayon",
 ]
@@ -1320,7 +1320,7 @@ dependencies = [
  "halo2_poseidon",
  "halo2_proofs",
  "pasta_curves",
- "rand 0.10.3",
+ "rand 0.10.5",
  "sinsemilla",
  "subtle",
  "uint",
@@ -1357,7 +1357,7 @@ dependencies = [
  "indexmap",
  "maybe-rayon",
  "pasta_curves",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rand_core 0.10.1",
  "tracing",
 ]
@@ -2249,7 +2249,7 @@ dependencies = [
  "memuse",
  "nonempty",
  "pasta_curves",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rand_core 0.10.1",
  "rayon",
  "reddsa",
@@ -2308,7 +2308,7 @@ dependencies = [
  "ff 0.14.0",
  "group 0.14.0",
  "lazy_static",
- "rand 0.10.3",
+ "rand 0.10.5",
  "static_assertions",
  "subtle",
  "zeroize",
@@ -2622,7 +2622,7 @@ dependencies = [
  "bytes",
  "getrandom 0.4.3",
  "lru-slab",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rand_pcg",
  "ring",
  "rustc-hash",
@@ -2699,9 +2699,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.3"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
  "getrandom 0.4.3",
@@ -3159,7 +3159,7 @@ dependencies = [
  "jubjub",
  "lazy_static",
  "memuse",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rand_core 0.10.1",
  "rayon",
  "redjubjub",
@@ -5042,7 +5042,7 @@ dependencies = [
  "hmac 0.13.0",
  "p384 0.14.0",
  "postcard",
- "rand 0.10.3",
+ "rand 0.10.5",
  "secrecy",
  "serde",
  "serde_json",
@@ -5067,7 +5067,7 @@ dependencies = [
  "blake2b_simd",
  "hex",
  "orchard",
- "rand 0.10.3",
+ "rand 0.10.5",
  "sapling-crypto",
  "secp256k1",
  "secrecy",
@@ -5094,7 +5094,7 @@ dependencies = [
  "blake2b_simd",
  "hex",
  "libc",
- "rand 0.10.3",
+ "rand 0.10.5",
  "secrecy",
  "serde",
  "thiserror 1.0.69",
@@ -5119,7 +5119,7 @@ dependencies = [
  "metrics",
  "metrics-exporter-prometheus",
  "orchard",
- "rand 0.10.3",
+ "rand 0.10.5",
  "rust_decimal",
  "sapling-crypto",
  "secrecy",
