@@ -1,5 +1,11 @@
 # Changelog
 
+## A Name Note's fee notes come from the wallet's note selection (#806)
+
+2026-12-20
+
+A Name Note took every unspent Treasury note, sorted them all by value and walked the list to pay its fee, with no value threshold, so every small output paid to the Treasury added to each build's work. It now asks the wallet's `select_spendable_notes`, the selection refunds, codes and the sweep use through upstream's `propose_transfer`, which skips notes worth no more than the marginal fee and stops once the fee and the confirmation are covered. Notes are taken in the wallet's selection order rather than largest first, so a build may spend more fee notes than before.
+
 ## A Name Note order keeps no record of its transaction (#804)
 
 2026-12-20
