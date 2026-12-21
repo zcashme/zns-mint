@@ -1,5 +1,11 @@
 # Changelog
 
+## The run loop's select! only waits (#824)
+
+2026-12-21
+
+The whole mempool path was written inside the `select!` arm that waits for the next tip or mempool transaction, where rustfmt leaves code unformatted. The `select!` now gives back the mempool item and the path that handles it follows as ordinary code, in the same order and with the same `continue`s. Nothing about what the mint does or when it does it changes.
+
 ## The chain tip is a stream the zcash module keeps (#822)
 
 2026-12-21

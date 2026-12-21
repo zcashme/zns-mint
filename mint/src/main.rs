@@ -96,7 +96,7 @@ async fn main() {
                 .map(|challenge| challenge.request.name()),
         );
         let best_height = loop {
-            tokio::select! {
+            let event = tokio::select! {
                 biased;
                 tip = chain_tip.next() => {
                     break tip
@@ -105,37 +105,34 @@ async fn main() {
                             panic!("FATAL: Zebra refused the tip stream: {error}")
                         });
                 }
-                event = mempool.next() => {
-                let raw = match event {
-                    Some(Ok(raw)) => raw,
-                    Some(Err(error)) => panic!("FATAL: Zebra refused the mempool stream: {error}"),
-                    None => unreachable!("the mempool stream never ends"),
-                };
-                let tip = wallet.tip().block_height();
-                let Ok(tx) = Transaction::read(&raw.data[..], BranchId::for_height(&NETWORK, tip))
-                else {
-                    tracing::warn!("Zebra mempool transaction unreadable; skipped");
-                    continue;
-                };
-                let txid = tx.txid();
-                if challenged.iter().any(|(sent, _)| *sent == txid) {
-                    continue;
-                }
-                if tx
-                    .transparent_bundle()
-                    .is_some_and(|bundle| bundle.has_inputs())
-                {
-                    continue;
-                }
-                let mtp_now = mtp
-                    .next()
-                    .expect("FATAL: MTP unavailable before a mempool relay");
-                let target_height = tip + 1;
-                let candidate = request::decrypt_treasury_transaction(
-                    &tx,
-                    tip,
-                    &keys.treasury,
-                )
+                event = mempool.next() => event,
+            };
+            let raw = match event {
+                Some(Ok(raw)) => raw,
+                Some(Err(error)) => panic!("FATAL: Zebra refused the mempool stream: {error}"),
+                None => unreachable!("the mempool stream never ends"),
+            };
+            let tip = wallet.tip().block_height();
+            let Ok(tx) = Transaction::read(&raw.data[..], BranchId::for_height(&NETWORK, tip))
+            else {
+                tracing::warn!("Zebra mempool transaction unreadable; skipped");
+                continue;
+            };
+            let txid = tx.txid();
+            if challenged.iter().any(|(sent, _)| *sent == txid) {
+                continue;
+            }
+            if tx
+                .transparent_bundle()
+                .is_some_and(|bundle| bundle.has_inputs())
+            {
+                continue;
+            }
+            let mtp_now = mtp
+                .next()
+                .expect("FATAL: MTP unavailable before a mempool relay");
+            let target_height = tip + 1;
+            let candidate = request::decrypt_treasury_transaction(&tx, tip, &keys.treasury)
                 .into_iter()
                 .filter_map(|(paid, memo)| match MintInbound::decode(&NETWORK, &memo) {
                     MintInbound::Request(
@@ -159,27 +156,25 @@ async fn main() {
                         .allows_challenge(&request, target_height, mtp_now)
                         .then_some((request, ua))
                 });
-                let Some((request, ua)) = candidate else {
-                    continue;
-                };
-                let challenge = challenges.open(request, txid, ua.clone(), mtp_now);
-                challenged.push((txid, challenge.request.name().clone()));
-                let memo = challenge.encode(&NETWORK);
-                if let Some(code_txid) = relay(
-                    &mut wallet,
-                    &keys.treasury,
-                    &sapling_prover,
-                    &source,
-                    &ua,
-                    memo.clone(),
-                    challenge.request.name(),
-                )
-                .await
-                {
-                    challenges.sent_to(&challenge.request, &ua);
-                    codes_sent.push((code_txid, memo));
-                }
-            }
+            let Some((request, ua)) = candidate else {
+                continue;
+            };
+            let challenge = challenges.open(request, txid, ua.clone(), mtp_now);
+            challenged.push((txid, challenge.request.name().clone()));
+            let memo = challenge.encode(&NETWORK);
+            if let Some(code_txid) = relay(
+                &mut wallet,
+                &keys.treasury,
+                &sapling_prover,
+                &source,
+                &ua,
+                memo.clone(),
+                challenge.request.name(),
+            )
+            .await
+            {
+                challenges.sent_to(&challenge.request, &ua);
+                codes_sent.push((code_txid, memo));
             }
         };
         tokio::spawn({
