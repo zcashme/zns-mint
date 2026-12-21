@@ -1,10 +1,10 @@
-use futures_util::{stream, StreamExt};
+use futures_util::StreamExt;
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 use zcash_address::unified::Encoding as _;
 use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
-use zcash_primitives::transaction::TxId;
+use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::{target_time_between, BranchId, Parameters as _};
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
@@ -18,7 +18,7 @@ use zns_mint::treasury::pricing::{fetch_round, Oracle};
 use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue, RefundRequest};
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
-use zns_mint::zcash::{MempoolChangeKind, MempoolSession, TipSession, TransportError};
+use zns_mint::zcash::{TipSession, TransportError};
 use zns_mint::{metrics, sync, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 #[tokio::main]
@@ -64,16 +64,10 @@ async fn main() {
         "mint awaiting Zebra tips"
     );
 
-    let mut connection = TipSession::open(chain.clone())
+    let mut connection = TipSession::open(chain)
         .await
         .unwrap_or_else(|error| panic!("FATAL: Zebra refused the tip stream: {error}"));
-    let mempool = MempoolSession::open(chain)
-        .await
-        .unwrap_or_else(|error| panic!("FATAL: Zebra refused the mempool stream: {error}"));
-    let mut mempool = std::pin::pin!(stream::unfold(mempool, |mut session| async move {
-        let change = session.next().await;
-        Some((change, session))
-    }));
+    let mut mempool = std::pin::pin!(source.mempool());
     let (oracle_tx, oracle) = watch::channel(oracle);
     let (table_tx, protected_names) = watch::channel(protected_names);
     let mut refunds_sent: Vec<(TxId, RefundRequest)> = Vec::new();
@@ -115,26 +109,18 @@ async fn main() {
                         .0;
                 }
                 event = mempool.next() => {
-                let (kind, txid) = match event {
-                    Some(Ok(change)) => change,
+                let raw = match event {
+                    Some(Ok(raw)) => raw,
                     Some(Err(error)) => panic!("FATAL: Zebra refused the mempool stream: {error}"),
                     None => unreachable!("the mempool stream never ends"),
                 };
-                if kind != MempoolChangeKind::Added {
-                    continue;
-                }
                 let tip = wallet.tip().block_height();
-                let tx = match source
-                    .get_raw_transaction(BranchId::for_height(&NETWORK, tip), txid)
-                    .await
-                {
-                    Ok(Some(tx)) => tx,
-                    Ok(None) => continue,
-                    Err(error) => {
-                        tracing::warn!(%error, %txid, "mempool transaction not fetched");
-                        continue;
-                    }
+                let Ok(tx) = Transaction::read(&raw.data[..], BranchId::for_height(&NETWORK, tip))
+                else {
+                    tracing::warn!("Zebra mempool transaction unreadable; skipped");
+                    continue;
                 };
+                let txid = tx.txid();
                 if tx
                     .transparent_bundle()
                     .is_some_and(|bundle| bundle.has_inputs())
