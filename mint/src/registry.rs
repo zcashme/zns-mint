@@ -85,7 +85,9 @@ impl NameRecord {
             | Request::Delist { ua, .. }
             | Request::List { ua, .. }
             | Request::Auction { ua, .. } => ua == self.ua(),
-            Request::Claim { .. } | Request::Buy { .. } => false,
+            Request::Claim { .. } | Request::Buy { .. } => {
+                unreachable!("a claim or a buy never has a challenge")
+            }
         }
     }
 
