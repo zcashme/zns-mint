@@ -1,5 +1,11 @@
 # Changelog
 
+## Every registry rule refuses a request with a RequestRefusal (#838)
+
+2026-12-22
+
+The registry's rules refused a request with an `Option`, a `ListRefusal` or a `BuyRefusal`, so a refused update, release or claim gave no reason. All seven now return `Result` with one `RequestRefusal` (`Unavailable`, `NotController`, `InvalidTerms`, `NotStarted`), and the buy and claim arms no longer check for a record themselves before asking the rule. Every refund and kept fee is the same as before; only log lines change wording.
+
 ## A list, an auction or a delist is judged by the registry's rule when it arrives (#836)
 
 2026-12-21
