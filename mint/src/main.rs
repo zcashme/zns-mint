@@ -582,15 +582,15 @@ async fn main() {
                     ) => {
                         requests.record(txid, request, paid, next_height);
                     }
-                    MintInbound::Response { name, ua, memo } => {
-                        if !market.allows_transition(&name) {
-                            challenges.remove(&name);
-                            refunds.buy_in_progress(txid, &ua, &name, next_height, paid);
+                    MintInbound::Response(response) => {
+                        let (name, ua) = (response.name(), response.ua());
+                        if !market.allows_transition(name) {
+                            challenges.remove(name);
+                            refunds.buy_in_progress(txid, ua, name, next_height, paid);
                             continue;
                         }
                         let Some(sent) = challenges.answer(
-                            &NETWORK,
-                            &memo,
+                            &response,
                             |challenge| {
                                 let memo = challenge.encode(&NETWORK);
                                 codes_sent.iter().any(|(_, sent)| *sent == memo)
@@ -601,7 +601,7 @@ async fn main() {
                                     .is_ok_and(|height| height.is_some())
                             },
                         ) else {
-                            refunds.code_not_matched(txid, &ua, &name, next_height, paid);
+                            refunds.code_not_matched(txid, ua, name, next_height, paid);
                             continue;
                         };
                         let name = sent.request.name();

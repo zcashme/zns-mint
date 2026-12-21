@@ -14,6 +14,7 @@ use zcash_protocol::value::{Zatoshis, COIN};
 use super::{decode_controller_ua, Name, Term};
 use crate::registry::listing::AuctionTerms;
 use crate::registry::protection::AccessCode;
+use crate::treasury::Response;
 use crate::{treasury, TreasuryKeys, NETWORK, TREASURY_ACCOUNT};
 
 pub(crate) fn decode_name_and_ua<P: Parameters>(
@@ -208,22 +209,14 @@ impl Request {
 #[derive(Clone, Debug)]
 pub enum MintInbound {
     Request(Request),
-    Response {
-        name: Name,
-        ua: unified::Address,
-        memo: MemoBytes,
-    },
+    Response(Response),
     Unrecognized,
 }
 
 impl MintInbound {
     pub fn decode<P: Parameters>(network: &P, memo: &MemoBytes) -> Self {
-        if let Some((_, response)) = treasury::read_response(network, memo) {
-            Self::Response {
-                name: response.name().clone(),
-                ua: response.ua().clone(),
-                memo: memo.clone(),
-            }
+        if let Some(response) = treasury::read_response(network, memo) {
+            Self::Response(response)
         } else if let Some(request) = Request::decode(network, memo) {
             Self::Request(request)
         } else {

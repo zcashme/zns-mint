@@ -48,30 +48,36 @@ impl OtpCode {
     }
 }
 
+#[derive(Clone, Debug)]
 pub enum Response {
     Update {
         name: Name,
         ua: unified::Address,
+        code: OtpCode,
     },
     Release {
         name: Name,
         ua: unified::Address,
+        code: OtpCode,
     },
     List {
         name: Name,
         ua: unified::Address,
         pay_to: TransparentAddress,
         price: Zatoshis,
+        code: OtpCode,
     },
     Auction {
         name: Name,
         ua: unified::Address,
         pay_to: TransparentAddress,
         terms: AuctionTerms,
+        code: OtpCode,
     },
     Delist {
         name: Name,
         ua: unified::Address,
+        code: OtpCode,
     },
 }
 
@@ -95,9 +101,19 @@ impl Response {
             | Response::Delist { ua, .. } => ua,
         }
     }
+
+    pub fn code(&self) -> &OtpCode {
+        match self {
+            Response::Update { code, .. }
+            | Response::Release { code, .. }
+            | Response::List { code, .. }
+            | Response::Auction { code, .. }
+            | Response::Delist { code, .. } => code,
+        }
+    }
 }
 
-pub fn read_response<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<(OtpCode, Response)> {
+pub fn read_response<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Response> {
     let text = match Memo::try_from(memo).ok()? {
         Memo::Text(text) => text,
         _ => return None,
@@ -130,14 +146,17 @@ pub fn read_response<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<(Ot
         "update" => Response::Update {
             name,
             ua: controller()?,
+            code,
         },
         "release" => Response::Release {
             name,
             ua: controller()?,
+            code,
         },
         "delist" => Response::Delist {
             name,
             ua: controller()?,
+            code,
         },
         "list" => {
             let [_, _, _, _, _, ua, pay_to, price] = parts[..] else {
@@ -176,6 +195,7 @@ pub fn read_response<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<(Ot
                 ua,
                 pay_to,
                 price,
+                code,
             }
         }
         "auction" => {
@@ -196,12 +216,13 @@ pub fn read_response<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<(Ot
                 ua,
                 pay_to,
                 terms: AuctionTerms::decode(&mut terms.iter().copied())?,
+                code,
             }
         }
         _ => return None,
     };
 
-    Some((code, response))
+    Some(response)
 }
 
 #[derive(Clone)]
@@ -258,9 +279,9 @@ impl OtpChallenge {
 
     fn answered_as(&self, response: &Response) -> bool {
         match (&self.request, response) {
-            (Request::Update { name, ua, .. }, Response::Update { name: n, ua: u })
-            | (Request::Release { name, ua }, Response::Release { name: n, ua: u })
-            | (Request::Delist { name, ua }, Response::Delist { name: n, ua: u }) => {
+            (Request::Update { name, ua, .. }, Response::Update { name: n, ua: u, .. })
+            | (Request::Release { name, ua }, Response::Release { name: n, ua: u, .. })
+            | (Request::Delist { name, ua }, Response::Delist { name: n, ua: u, .. }) => {
                 name == n && ua == u
             }
             (
@@ -275,6 +296,7 @@ impl OtpChallenge {
                     ua: u,
                     pay_to: p,
                     price: q,
+                    ..
                 },
             ) => name == n && ua == u && pay_to == p && price == q,
             (
@@ -289,6 +311,7 @@ impl OtpChallenge {
                     ua: u,
                     pay_to: p,
                     terms: t,
+                    ..
                 },
             ) => name == n && ua == u && pay_to == p && terms == t,
             _ => false,
@@ -366,20 +389,18 @@ impl OtpQueue {
         self.challenges.iter()
     }
 
-    pub fn answer<P: Parameters>(
+    pub fn answer(
         &mut self,
-        network: &P,
-        memo: &MemoBytes,
+        response: &Response,
         sent: impl Fn(&OtpChallenge) -> bool,
         mined: impl FnOnce(TxId) -> bool,
     ) -> Option<OtpChallenge> {
-        let (code, response) = read_response(network, memo)?;
         let index = self
             .challenges
             .iter()
-            .position(|challenge| sent(challenge) && challenge.answered_as(&response))?;
+            .position(|challenge| sent(challenge) && challenge.answered_as(response))?;
         let challenge = &mut self.challenges[index];
-        if bool::from(challenge.code.0.ct_eq(&code.0)) {
+        if bool::from(challenge.code.0.ct_eq(&response.code().0)) {
             return mined(challenge.txid).then(|| self.challenges.remove(index));
         }
         challenge.attempts += 1;
