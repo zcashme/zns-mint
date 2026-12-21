@@ -77,33 +77,6 @@ impl NameRecord {
         }
     }
 
-    fn is_challengeable(&self, trigger_height: BlockHeight, mtp_now: Timestamp) -> bool {
-        !self.is_release_due(mtp_now) && trigger_height > self.confirmed_height
-    }
-
-    pub fn allows_challenge(
-        &self,
-        request: &Request,
-        trigger_height: BlockHeight,
-        mtp_now: Timestamp,
-    ) -> bool {
-        if !self.is_challengeable(trigger_height, mtp_now) {
-            return false;
-        }
-        match request {
-            Request::Update { term, .. } => {
-                !(self.expires_at() == Expiry::Never && *term != Term::Existing)
-            }
-            Request::Release { ua, .. }
-            | Request::Delist { ua, .. }
-            | Request::List { ua, .. }
-            | Request::Auction { ua, .. } => ua == self.ua(),
-            Request::Claim { .. } | Request::Buy { .. } => {
-                unreachable!("a claim or a buy never has a challenge")
-            }
-        }
-    }
-
     pub fn nullifier(&self, note: &NameNote) -> Option<Nullifier> {
         (Some(self.commitment) == note.prev()).then_some(self.predecessor_nullifier)
     }
@@ -308,8 +281,12 @@ impl Registry {
         &self,
         name: &Name,
         ua: &unified::Address,
+        mtp: Timestamp,
     ) -> Result<NameNote, RequestRefusal> {
         let record = self.record(name).ok_or(RequestRefusal::Unavailable)?;
+        if record.is_release_due(mtp) {
+            return Err(RequestRefusal::Unavailable);
+        }
         if record.ua() != ua {
             return Err(RequestRefusal::NotController);
         }
@@ -318,6 +295,35 @@ impl Registry {
             ua: ua.clone(),
             prev: record.commitment,
         })
+    }
+
+    pub fn allows_challenge(
+        &self,
+        request: &Request,
+        height: BlockHeight,
+        mtp: Timestamp,
+    ) -> Result<(), RequestRefusal> {
+        match request {
+            Request::Update { name, ua, term } => self.authorize_update(name, ua, *term, mtp),
+            Request::Release { name, ua } => self.authorize_release(name, ua, mtp),
+            Request::List {
+                name,
+                ua,
+                pay_to,
+                price,
+            } => self.authorize_list(name, ua, *pay_to, *price, mtp),
+            Request::Auction {
+                name,
+                ua,
+                pay_to,
+                terms,
+            } => self.authorize_auction(name, ua, *pay_to, terms, mtp, height),
+            Request::Delist { name, ua } => self.authorize_delist(name, ua, mtp),
+            Request::Claim { .. } | Request::Buy { .. } => {
+                unreachable!("a claim or a buy never has a challenge")
+            }
+        }
+        .map(|_| ())
     }
 
     pub fn sale_transfer(
