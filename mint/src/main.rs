@@ -12,7 +12,7 @@ use zns_mint::boot::Boot;
 use zns_mint::note::assemble::{self, Confirmation};
 use zns_mint::note::request::{self, MintInbound, Request};
 use zns_mint::note::{Name, NameNote, Term};
-use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
+use zns_mint::registry::listing::BuyRefusal;
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::fetch_round;
 use zns_mint::treasury::{
@@ -349,75 +349,84 @@ async fn main() {
                         request @ (Request::List { .. } | Request::Auction { .. }),
                     ) => {
                         let name = request.name();
-                        let Some(record) = registry.record(name) else {
+                        let listing = match &request {
+                            Request::List {
+                                name,
+                                ua,
+                                pay_to,
+                                price,
+                            } => registry.authorize_list(name, ua, *pay_to, *price, trigger_mtp),
+                            Request::Auction {
+                                name,
+                                ua,
+                                pay_to,
+                                terms,
+                            } => registry.authorize_auction(
+                                name,
+                                ua,
+                                *pay_to,
+                                terms,
+                                trigger_mtp,
+                                next_height,
+                            ),
+                            Request::Claim { .. }
+                            | Request::Update { .. }
+                            | Request::Release { .. }
+                            | Request::Delist { .. }
+                            | Request::Buy { .. } => {
+                                unreachable!("only a list or an auction reaches this arm")
+                            }
+                        };
+                        if let Err(refusal) = listing {
                             tracing::info!(
                                 %txid,
                                 name = %name.as_str(),
-                                "list fee kept: name is not live"
+                                "list fee kept: {refusal}"
                             );
                             continue;
-                        };
-                        let refused = if paid < CHALLENGE_FEE
-                            || record.is_release_due(trigger_mtp)
-                            || name_notes.note_pending(name, &registry)
-                        {
-                            Some("list fee kept: listing not opened")
-                        } else {
-                            let terms = match &request {
-                                Request::Auction { terms, .. } => listable(terms, next_height),
-                                Request::List { .. }
-                                | Request::Claim { .. }
-                                | Request::Update { .. }
-                                | Request::Release { .. }
-                                | Request::Delist { .. }
-                                | Request::Buy { .. } => Ok(()),
-                            };
-                            match terms {
-                                Err(ListRefusal::BadTerms) => {
-                                    Some("list fee kept: bad auction terms")
-                                }
-                                Err(ListRefusal::Ended) => {
-                                    Some("list fee kept: the auction has ended")
-                                }
-                                Err(ListRefusal::TooFarAhead) => {
-                                    Some("list fee kept: the auction starts too far ahead")
-                                }
-                                Ok(()) if request.ua() != record.ua() => {
-                                    Some("list fee kept: lister is not the owner")
-                                }
-                                Ok(()) if !market.allows_transition(name) => {
-                                    Some("list fee kept: a buy is open")
-                                }
-                                Ok(()) => None,
-                            }
-                        };
-                        if let Some(reason) = refused {
-                            tracing::info!(%txid, name = %name.as_str(), "{reason}");
+                        }
+                        if paid < CHALLENGE_FEE || name_notes.note_pending(name, &registry) {
+                            tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                "list fee kept: listing not opened"
+                            );
                             continue;
                         }
-                        challenges.open(request.clone(), txid, record.ua().clone(), trigger_mtp);
+                        if !market.allows_transition(name) {
+                            tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                "list fee kept: a buy is open"
+                            );
+                            continue;
+                        }
+                        challenges.open(request.clone(), txid, request.ua().clone(), trigger_mtp);
                         challenges.paid_by(&request, txid);
                     }
                     MintInbound::Request(Request::Delist { name, ua }) => {
-                        let refused = if paid < CHALLENGE_FEE
-                            || name_notes.note_pending(&name, &registry)
-                            || registry
-                                .record(&name)
-                                .is_none_or(|record| *record.ua() != ua)
-                        {
-                            Some("delist fee kept: listing unchanged")
-                        } else if !market.allows_transition(&name) {
-                            Some("delist fee kept: a buy is open")
-                        } else if !registry
-                            .record(&name)
-                            .is_some_and(|record| record.is_listed())
-                        {
-                            Some("delist fee kept: listing unchanged")
-                        } else {
-                            None
-                        };
-                        if let Some(reason) = refused {
-                            tracing::info!(%txid, name = %name.as_str(), "{reason}");
+                        if let Err(refusal) = registry.authorize_delist(&name, &ua, trigger_mtp) {
+                            tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                "delist fee kept: {refusal}"
+                            );
+                            continue;
+                        }
+                        if paid < CHALLENGE_FEE || name_notes.note_pending(&name, &registry) {
+                            tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                "delist fee kept: listing unchanged"
+                            );
+                            continue;
+                        }
+                        if !market.allows_transition(&name) {
+                            tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                "delist fee kept: a buy is open"
+                            );
                             continue;
                         }
                         let controller = ua.clone();
@@ -781,6 +790,7 @@ async fn main() {
                                 price,
                             } => registry
                                 .authorize_list(name, ua, *pay_to, *price, block_mtp)
+                                .ok()
                                 .map(|note| {
                                     let confirmation = Confirmation::listed(
                                         &note,
@@ -797,6 +807,7 @@ async fn main() {
                                 terms,
                             } => registry
                                 .authorize_auction(name, ua, *pay_to, terms, block_mtp, next_height)
+                                .ok()
                                 .map(|note| {
                                     let confirmation = Confirmation::listed(
                                         &note,
@@ -806,8 +817,10 @@ async fn main() {
                                     );
                                     (note, confirmation)
                                 }),
-                            Request::Delist { name, ua } => {
-                                registry.authorize_delist(name, ua, block_mtp).map(|note| {
+                            Request::Delist { name, ua } => registry
+                                .authorize_delist(name, ua, block_mtp)
+                                .ok()
+                                .map(|note| {
                                     let confirmation = Confirmation::delisted(
                                         &note,
                                         controller,
@@ -815,8 +828,7 @@ async fn main() {
                                         refund_amount,
                                     );
                                     (note, confirmation)
-                                })
-                            }
+                                }),
                             Request::Claim { .. } | Request::Buy { .. } => {
                                 unreachable!("a claim or a buy never has a challenge")
                             }
