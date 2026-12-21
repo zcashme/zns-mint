@@ -14,7 +14,7 @@ use zns_mint::note::request::{self, MintInbound, Request};
 use zns_mint::note::{Name, NameNote, Term};
 use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
 use zns_mint::registry::protection;
-use zns_mint::treasury::pricing::{fetch_round, Oracle};
+use zns_mint::treasury::pricing::fetch_round;
 use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue, RefundRequest};
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
@@ -43,7 +43,6 @@ async fn main() {
         https_client,
         mut registry,
         mut name_notes,
-        mut requests,
         mut refunds,
         mut market,
         identity,
@@ -74,17 +73,13 @@ async fn main() {
     'run: loop {
         let unlanded = name_notes.unlanded(&registry);
         metrics::requests_in_flight(
-            requests
-                .names()
-                .chain(
-                    challenges
-                        .iter()
-                        .filter(|challenge| {
-                            let memo = challenge.encode(&NETWORK);
-                            !codes_sent.iter().any(|(_, sent)| *sent == memo)
-                        })
-                        .map(|challenge| challenge.request.name()),
-                )
+            challenges
+                .iter()
+                .filter(|challenge| {
+                    let memo = challenge.encode(&NETWORK);
+                    !codes_sent.iter().any(|(_, sent)| *sent == memo)
+                })
+                .map(|challenge| challenge.request.name())
                 .chain(market.names())
                 .chain(unlanded.iter().map(|(note, _, _)| note.name())),
             challenges
@@ -254,7 +249,6 @@ async fn main() {
             market = Market::new();
             name_notes.rewind_to(rewound);
             name_notes.drop_predecessor_spent(&registry);
-            requests.truncate_to(rewound);
             refunds.truncate_to(rewound);
             refunds_sent.retain(|(_, refund)| refund.height() <= rewound);
             tracing::warn!(
@@ -575,8 +569,74 @@ async fn main() {
                             ),
                         }
                     }
-                    MintInbound::Request(request @ Request::Claim { .. }) => {
-                        requests.record(txid, request, paid, next_height);
+                    MintInbound::Request(Request::Claim {
+                        name,
+                        ua,
+                        term,
+                        code,
+                    }) => {
+                        if keys.registry.receives(&ua) {
+                            tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                paid = paid.into_u64(),
+                                "claim to a Registry address; payment kept"
+                            );
+                            continue;
+                        }
+                        let protected = protected_names.borrow().is_protected(&name, trigger_mtp);
+                        if protected && code.is_none() {
+                            refunds.needs_access_code(txid, &ua, &name, next_height, paid);
+                            continue;
+                        }
+                        let Some(price) = oracle.borrow().quote(&name, term) else {
+                            tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                paid = paid.into_u64(),
+                                "quote above the money supply; payment kept"
+                            );
+                            continue;
+                        };
+                        if !registry.is_available(&name) {
+                            refunds.already_registered(txid, &ua, &name, next_height, paid);
+                            continue;
+                        }
+                        if name_notes.note_pending(&name, &registry) {
+                            refunds.claim_came_first(txid, &ua, &name, next_height, paid);
+                            continue;
+                        }
+                        if paid < price {
+                            refunds.claim_underpaid(txid, &ua, &name, next_height, paid, price);
+                            continue;
+                        }
+                        if protected && !access_code_key.accepts(&name, code.as_ref()) {
+                            tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                paid = paid.into_u64(),
+                                ua = %ua.encode(&NETWORK.network_type()),
+                                "access code refused; payment kept"
+                            );
+                            continue;
+                        }
+                        let Some(claim_note) =
+                            registry.authorize_claim(name.clone(), ua.clone(), term, trigger_mtp)
+                        else {
+                            tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                paid = paid.into_u64(),
+                                "claim not authorized; payment kept"
+                            );
+                            continue;
+                        };
+                        let confirmation = Confirmation::claimed(&claim_note, txid, paid);
+                        if name_notes.admit(next_height, claim_note, confirmation, &registry) {
+                            challenges.remove(&name);
+                        } else {
+                            refunds.claim_came_first(txid, &ua, &name, next_height, paid);
+                        }
                     }
                     MintInbound::Request(
                         request @ (Request::Update { .. } | Request::Release { .. }),
@@ -799,7 +859,6 @@ async fn main() {
             .expect("FATAL: MTP unavailable at the applied tip");
 
         let today = (mtp_now - birthday).whole_days();
-        let rate = oracle.borrow().current();
         let exact_tip = source
             .canonical_tip()
             .await
@@ -825,86 +884,6 @@ async fn main() {
             .into_u64();
         metrics::snapshot(tip, treasury_zats, oracle.borrow().current().into_u64());
 
-        for (txid, request, paid, note_height) in requests.pending() {
-            requests.resolved(txid);
-            match &request {
-                Request::Claim {
-                    name,
-                    ua,
-                    term,
-                    code,
-                } => {
-                    if keys.registry.receives(ua) {
-                        tracing::info!(
-                            %txid,
-                            name = %name.as_str(),
-                            paid = paid.into_u64(),
-                            "claim to a Registry address; payment kept"
-                        );
-                        continue;
-                    }
-                    let protected = protected_names.borrow().is_protected(name, mtp_now);
-                    if protected && code.is_none() {
-                        refunds.needs_access_code(txid, ua, name, note_height, paid);
-                        continue;
-                    }
-                    let Some(price) = Oracle::quote_at(rate, name, *term) else {
-                        tracing::info!(
-                            %txid,
-                            name = %name.as_str(),
-                            paid = paid.into_u64(),
-                            "quote above the money supply; payment kept"
-                        );
-                        continue;
-                    };
-                    if !registry.is_available(name) {
-                        refunds.already_registered(txid, ua, name, note_height, paid);
-                        continue;
-                    }
-                    if name_notes.note_pending(name, &registry) {
-                        refunds.claim_came_first(txid, ua, name, note_height, paid);
-                        continue;
-                    }
-                    if paid < price {
-                        refunds.claim_underpaid(txid, ua, name, note_height, paid, price);
-                        continue;
-                    }
-                    if protected && !access_code_key.accepts(name, code.as_ref()) {
-                        tracing::info!(
-                            %txid,
-                            name = %name.as_str(),
-                            paid = paid.into_u64(),
-                            ua = %ua.encode(&NETWORK.network_type()),
-                            "access code refused; payment kept"
-                        );
-                        continue;
-                    }
-                    let Some(claim_note) =
-                        registry.authorize_claim(name.clone(), ua.clone(), *term, mtp_now)
-                    else {
-                        tracing::info!(
-                            %txid,
-                            name = %name.as_str(),
-                            paid = paid.into_u64(),
-                            "claim not authorized; payment kept"
-                        );
-                        continue;
-                    };
-                    let confirmation = Confirmation::claimed(&claim_note, txid, paid);
-                    if name_notes.admit(note_height, claim_note, confirmation, &registry) {
-                        challenges.remove(name);
-                    } else {
-                        refunds.claim_came_first(txid, ua, name, note_height, paid);
-                    }
-                }
-                Request::Update { .. }
-                | Request::Release { .. }
-                | Request::List { .. }
-                | Request::Auction { .. }
-                | Request::Delist { .. }
-                | Request::Buy { .. } => {}
-            }
-        }
         challenged.retain(|(txid, _)| {
             !wallet
                 .get_tx_height(*txid)

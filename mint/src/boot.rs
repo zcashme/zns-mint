@@ -40,7 +40,7 @@ use crate::note::NameNoteQueue;
 use crate::registry::protection::{self, AccessCodeDerivationKey, ProtectedNames};
 use crate::registry::Registry;
 use crate::treasury::pricing::{self, Oracle};
-use crate::treasury::{Market, OtpQueue, RefundQueue, RequestQueue, MIN_TREASURY_BALANCE};
+use crate::treasury::{Market, OtpQueue, RefundQueue, MIN_TREASURY_BALANCE};
 use crate::wallet::{Wallet, CONFIRMATIONS};
 use crate::zcash::mtp::MtpTracker;
 use crate::zcash::{self, CanonicalBlockSource, ChainClient};
@@ -71,7 +71,6 @@ pub struct Boot {
     pub https_client: HttpsClient,
     pub registry: Registry,
     pub name_notes: NameNoteQueue,
-    pub requests: RequestQueue,
     pub refunds: RefundQueue,
     pub market: Market,
     pub identity: metrics::Identity,
@@ -253,7 +252,6 @@ impl Boot {
         };
 
         let name_notes = NameNoteQueue::default();
-        let requests = RequestQueue::default();
         let refunds = RefundQueue::default();
         let challenges = OtpQueue::default();
         let market = Market::default();
@@ -310,7 +308,6 @@ impl Boot {
             https_client,
             registry,
             name_notes,
-            requests,
             refunds,
             market,
             identity: metrics::Identity {

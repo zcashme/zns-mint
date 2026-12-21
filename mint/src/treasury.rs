@@ -35,13 +35,12 @@ use zcash_primitives::transaction::fees::zip317::{
 };
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_proofs::prover::LocalTxProver;
-use zcash_protocol::consensus::{BlockHeight, MainNetwork, NetworkType, Parameters, TestNetwork};
+use zcash_protocol::consensus::{MainNetwork, NetworkType, Parameters, TestNetwork};
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::{BalanceError, Zatoshis, COIN};
 use zcash_protocol::ShieldedPool;
 use zip321::{Payment, TransactionRequest};
 
-use crate::note::request::Request;
 use crate::note::Name;
 use crate::wallet::{Wallet, CONFIRMATIONS};
 use crate::zcash::CanonicalBlockSource;
@@ -359,34 +358,4 @@ pub async fn relay(
         );
     }
     Some(transaction.txid())
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct RequestQueue {
-    requests: Vec<(TxId, Request, Zatoshis, BlockHeight)>,
-}
-
-impl RequestQueue {
-    pub fn record(&mut self, txid: TxId, request: Request, paid: Zatoshis, height: BlockHeight) {
-        self.requests.push((txid, request, paid, height));
-    }
-
-    pub fn pending(&self) -> Vec<(TxId, Request, Zatoshis, BlockHeight)> {
-        self.requests.clone()
-    }
-
-    pub fn names(&self) -> impl Iterator<Item = &Name> {
-        self.requests
-            .iter()
-            .map(|(_, request, _, _)| request.name())
-    }
-
-    pub fn resolved(&mut self, txid: TxId) {
-        self.requests.retain(|(queued, _, _, _)| *queued != txid);
-    }
-
-    pub fn truncate_to(&mut self, ancestor: BlockHeight) {
-        self.requests
-            .retain(|(_, _, _, height)| *height <= ancestor);
-    }
 }
