@@ -1,5 +1,11 @@
 # Changelog
 
+## One rule decides whether a controller's request gets a code (#840)
+
+2026-12-22
+
+The mempool, the block and the relay loop asked `NameRecord::allows_challenge` whether to send a code, while the Respond asked the `authorize_*` rules, so an update past the 99-year horizon got a code and was refused only once it was answered. `Registry::allows_challenge` now asks the verb's `authorize_*` rule, and `authorize_release` refuses a name due for release as the old rule did. With one rule, a list, an auction or a delist gets its code from the mempool too, before it is mined.
+
 ## Every registry rule refuses a request with a RequestRefusal (#838)
 
 2026-12-22
