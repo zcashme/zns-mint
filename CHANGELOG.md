@@ -1,5 +1,11 @@
 # Changelog
 
+## The mempool comes from Zebra's mempool stream, which starts with what the mempool holds (#816)
+
+2026-12-21
+
+The mint read the mempool from the indexer's `mempool_change` stream, which carried only txids, and a request that entered the mempool while the stream was being reopened was never seen there. It now reads lightwalletd's `GetMempoolStream`, which sends every transaction in the mempool when it opens, then each new one in full, and ends at each block; the zcash module reopens it after a 5-second pause, so main reads one stream that never ends. A request still in the mempool when its challenge expires is now challenged again, and regtest runs Zebra 8.0.0.
+
 ## A Name Note's fee and change come from upstream's change strategy (#814)
 
 2026-12-20
