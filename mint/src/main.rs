@@ -12,8 +12,7 @@ use zns_mint::boot::Boot;
 use zns_mint::note::assemble::{self, Confirmation};
 use zns_mint::note::request::{self, MintInbound, Request};
 use zns_mint::note::{Name, NameNote, Term};
-use zns_mint::registry::listing::BuyRefusal;
-use zns_mint::registry::protection;
+use zns_mint::registry::{protection, RequestRefusal};
 use zns_mint::treasury::pricing::fetch_round;
 use zns_mint::treasury::{
     issue_refund, refund_output, relay, sweep_to_vault, transparent_payments, Market,
@@ -444,15 +443,6 @@ async fn main() {
                             );
                             continue;
                         }
-                        if registry.record(&name).is_none() {
-                            tracing::info!(
-                                %txid,
-                                name = %name.as_str(),
-                                paid = paid.into_u64(),
-                                "buy fee kept: name is not live"
-                            );
-                            continue;
-                        }
                         if paid < CHALLENGE_FEE {
                             tracing::info!(
                                 %txid,
@@ -470,7 +460,7 @@ async fn main() {
                                         Ok(terms) if !name_notes.note_pending(&name, &registry) => {
                                             terms
                                         }
-                                        Err(BuyRefusal::Early { start }) => {
+                                        Err(RequestRefusal::NotStarted { start }) => {
                                             tracing::info!(
                                                 %txid,
                                                 name = %name.as_str(),
@@ -495,15 +485,16 @@ async fn main() {
                                             );
                                             continue;
                                         }
-                                        Err(BuyRefusal::NotListed) => {
+                                        Err(refusal) => {
                                             tracing::info!(
                                                 %txid,
                                                 name = %name.as_str(),
-                                                "buy fee kept: name is not listed"
+                                                paid = paid.into_u64(),
+                                                "buy fee kept: {refusal}"
                                             );
                                             continue;
                                         }
-                                        Ok(_) | Err(BuyRefusal::ReleaseDue) => {
+                                        Ok(_) => {
                                             tracing::info!(
                                                 %txid,
                                                 name = %name.as_str(),
@@ -610,10 +601,27 @@ async fn main() {
                             );
                             continue;
                         };
-                        if !registry.is_available(&name) {
-                            refunds.already_registered(txid, &ua, &name, next_height, paid);
-                            continue;
-                        }
+                        let claim_note = match registry.authorize_claim(
+                            name.clone(),
+                            ua.clone(),
+                            term,
+                            trigger_mtp,
+                        ) {
+                            Ok(claim_note) => claim_note,
+                            Err(RequestRefusal::Unavailable) => {
+                                refunds.already_registered(txid, &ua, &name, next_height, paid);
+                                continue;
+                            }
+                            Err(refusal) => {
+                                tracing::info!(
+                                    %txid,
+                                    name = %name.as_str(),
+                                    paid = paid.into_u64(),
+                                    "claim fee kept: {refusal}"
+                                );
+                                continue;
+                            }
+                        };
                         if name_notes.note_pending(&name, &registry) {
                             refunds.claim_came_first(txid, &ua, &name, next_height, paid);
                             continue;
@@ -632,17 +640,6 @@ async fn main() {
                             );
                             continue;
                         }
-                        let Some(claim_note) =
-                            registry.authorize_claim(name.clone(), ua.clone(), term, trigger_mtp)
-                        else {
-                            tracing::info!(
-                                %txid,
-                                name = %name.as_str(),
-                                paid = paid.into_u64(),
-                                "claim not authorized; payment kept"
-                            );
-                            continue;
-                        };
                         let confirmation = Confirmation::claimed(&claim_note, txid, paid);
                         if name_notes.admit(next_height, claim_note, confirmation, &registry) {
                             challenges.remove(&name);
@@ -790,7 +787,6 @@ async fn main() {
                                 price,
                             } => registry
                                 .authorize_list(name, ua, *pay_to, *price, block_mtp)
-                                .ok()
                                 .map(|note| {
                                     let confirmation = Confirmation::listed(
                                         &note,
@@ -807,7 +803,6 @@ async fn main() {
                                 terms,
                             } => registry
                                 .authorize_auction(name, ua, *pay_to, terms, block_mtp, next_height)
-                                .ok()
                                 .map(|note| {
                                     let confirmation = Confirmation::listed(
                                         &note,
@@ -817,10 +812,8 @@ async fn main() {
                                     );
                                     (note, confirmation)
                                 }),
-                            Request::Delist { name, ua } => registry
-                                .authorize_delist(name, ua, block_mtp)
-                                .ok()
-                                .map(|note| {
+                            Request::Delist { name, ua } => {
+                                registry.authorize_delist(name, ua, block_mtp).map(|note| {
                                     let confirmation = Confirmation::delisted(
                                         &note,
                                         controller,
@@ -828,12 +821,13 @@ async fn main() {
                                         refund_amount,
                                     );
                                     (note, confirmation)
-                                }),
+                                })
+                            }
                             Request::Claim { .. } | Request::Buy { .. } => {
                                 unreachable!("a claim or a buy never has a challenge")
                             }
                         };
-                        let Some((note, confirmation)) = authorized_name_note else {
+                        let Ok((note, confirmation)) = authorized_name_note else {
                             tracing::debug!(
                                 %txid,
                                 name = %name.as_str(),

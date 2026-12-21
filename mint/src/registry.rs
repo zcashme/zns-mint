@@ -6,12 +6,13 @@ mod anchor_pool;
 use anchor_pool::AnchorPool;
 
 pub use anchor_pool::{is_ceremony_fill, ANCHOR_POOL_SIZE};
-use listing::{listable, AuctionTerms, BuyRefusal, BuyTerms, ListRefusal};
+use listing::{listable, AuctionTerms, BuyTerms};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use orchard::note::Nullifier;
+use thiserror::Error;
 use time::Timestamp;
 use transparent::address::TransparentAddress;
 use zcash_address::unified;
@@ -20,6 +21,18 @@ use zcash_protocol::value::Zatoshis;
 
 use crate::note::request::Request;
 use crate::note::{DecryptedNameNote, Expiry, Name, NameCommitment, NameNote, Term};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum RequestRefusal {
+    #[error("name is unavailable")]
+    Unavailable,
+    #[error("sender is not the controller")]
+    NotController,
+    #[error("invalid terms")]
+    InvalidTerms,
+    #[error("auction starts at height {start}")]
+    NotStarted { start: BlockHeight },
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct NameRecord {
@@ -144,25 +157,25 @@ impl Registry {
         name: &Name,
         height: BlockHeight,
         mtp: Timestamp,
-    ) -> Result<BuyTerms, BuyRefusal> {
-        let record = self.record(name).ok_or(BuyRefusal::NotListed)?;
+    ) -> Result<BuyTerms, RequestRefusal> {
+        let record = self.record(name).ok_or(RequestRefusal::Unavailable)?;
         let (pay_to, price, dutch) = match &record.note {
             NameNote::List { pay_to, price, .. } => (*pay_to, *price, false),
             NameNote::Auction { pay_to, terms, .. } => {
                 if height < terms.start {
-                    return Err(BuyRefusal::Early { start: terms.start });
+                    return Err(RequestRefusal::NotStarted { start: terms.start });
                 }
-                let price = terms.price_at(height).ok_or(BuyRefusal::NotListed)?;
+                let price = terms.price_at(height).ok_or(RequestRefusal::Unavailable)?;
                 (*pay_to, price, true)
             }
             NameNote::Claim { .. }
             | NameNote::Update { .. }
             | NameNote::Release { .. }
             | NameNote::Sale { .. }
-            | NameNote::Delist { .. } => return Err(BuyRefusal::NotListed),
+            | NameNote::Delist { .. } => return Err(RequestRefusal::Unavailable),
         };
         if record.is_release_due(mtp) {
-            return Err(BuyRefusal::ReleaseDue);
+            return Err(RequestRefusal::Unavailable);
         }
         Ok(BuyTerms {
             seller: record.ua().clone(),
@@ -181,13 +194,13 @@ impl Registry {
         pay_to: TransparentAddress,
         price: Zatoshis,
         mtp: Timestamp,
-    ) -> Result<NameNote, ListRefusal> {
-        let record = self.record(name).ok_or(ListRefusal::NotOwner)?;
+    ) -> Result<NameNote, RequestRefusal> {
+        let record = self.record(name).ok_or(RequestRefusal::Unavailable)?;
         if record.is_release_due(mtp) {
-            return Err(ListRefusal::ReleaseDue);
+            return Err(RequestRefusal::Unavailable);
         }
         if ua != record.ua() {
-            return Err(ListRefusal::NotOwner);
+            return Err(RequestRefusal::NotController);
         }
         Ok(NameNote::List {
             name: name.clone(),
@@ -207,14 +220,14 @@ impl Registry {
         terms: &AuctionTerms,
         mtp: Timestamp,
         height: BlockHeight,
-    ) -> Result<NameNote, ListRefusal> {
-        let record = self.record(name).ok_or(ListRefusal::NotOwner)?;
+    ) -> Result<NameNote, RequestRefusal> {
+        let record = self.record(name).ok_or(RequestRefusal::Unavailable)?;
         if record.is_release_due(mtp) {
-            return Err(ListRefusal::ReleaseDue);
+            return Err(RequestRefusal::Unavailable);
         }
         listable(terms, height)?;
         if ua != record.ua() {
-            return Err(ListRefusal::NotOwner);
+            return Err(RequestRefusal::NotController);
         }
         Ok(NameNote::Auction {
             name: name.clone(),
@@ -231,16 +244,16 @@ impl Registry {
         name: &Name,
         ua: &unified::Address,
         mtp: Timestamp,
-    ) -> Result<NameNote, ListRefusal> {
-        let record = self.record(name).ok_or(ListRefusal::NotOwner)?;
+    ) -> Result<NameNote, RequestRefusal> {
+        let record = self.record(name).ok_or(RequestRefusal::Unavailable)?;
         if record.is_release_due(mtp) {
-            return Err(ListRefusal::ReleaseDue);
+            return Err(RequestRefusal::Unavailable);
         }
         if record.ua() != ua {
-            return Err(ListRefusal::NotOwner);
+            return Err(RequestRefusal::NotController);
         }
         if !record.is_listed() {
-            return Err(ListRefusal::NotListed);
+            return Err(RequestRefusal::Unavailable);
         }
         Ok(NameNote::Delist {
             name: name.clone(),
@@ -256,12 +269,12 @@ impl Registry {
         ua: unified::Address,
         term: Term,
         mtp: Timestamp,
-    ) -> Option<NameNote> {
+    ) -> Result<NameNote, RequestRefusal> {
         if !self.is_available(&name) {
-            return None;
+            return Err(RequestRefusal::Unavailable);
         }
-        let expires_at = term.claim_expiry(mtp)?;
-        Some(NameNote::Claim {
+        let expires_at = term.claim_expiry(mtp).ok_or(RequestRefusal::InvalidTerms)?;
+        Ok(NameNote::Claim {
             name,
             ua,
             expires_at,
@@ -274,13 +287,16 @@ impl Registry {
         ua: &unified::Address,
         term: Term,
         mtp: Timestamp,
-    ) -> Option<NameNote> {
-        let record = self.record(name)?;
+    ) -> Result<NameNote, RequestRefusal> {
+        let record = self.record(name).ok_or(RequestRefusal::Unavailable)?;
         if record.is_release_due(mtp) {
-            return None;
+            return Err(RequestRefusal::Unavailable);
         }
-        let expires_at = record.expires_at().extend(term, mtp)?;
-        Some(NameNote::Update {
+        let expires_at = record
+            .expires_at()
+            .extend(term, mtp)
+            .ok_or(RequestRefusal::InvalidTerms)?;
+        Ok(NameNote::Update {
             name: name.clone(),
             ua: ua.clone(),
             expires_at,
@@ -288,12 +304,16 @@ impl Registry {
         })
     }
 
-    pub fn authorize_release(&self, name: &Name, ua: &unified::Address) -> Option<NameNote> {
-        let record = self.record(name)?;
+    pub fn authorize_release(
+        &self,
+        name: &Name,
+        ua: &unified::Address,
+    ) -> Result<NameNote, RequestRefusal> {
+        let record = self.record(name).ok_or(RequestRefusal::Unavailable)?;
         if record.ua() != ua {
-            return None;
+            return Err(RequestRefusal::NotController);
         }
-        Some(NameNote::Release {
+        Ok(NameNote::Release {
             name: name.clone(),
             ua: ua.clone(),
             prev: record.commitment,
