@@ -1,10 +1,10 @@
-use thiserror::Error;
 use transparent::address::TransparentAddress;
 use zcash_address::unified;
 use zcash_protocol::consensus::{target_time_between, BlockHeight};
 use zcash_protocol::value::{Zatoshis, COIN};
 
 use crate::note::{Expiry, NameCommitment, JULIAN_YEAR, MAX_TERM_YEARS};
+use crate::registry::RequestRefusal;
 use crate::NETWORK;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,36 +109,17 @@ pub struct BuyTerms {
     pub held: NameCommitment,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BuyRefusal {
-    NotListed,
-    Early { start: BlockHeight },
-    ReleaseDue,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-pub enum ListRefusal {
-    #[error("sender is not the owner")]
-    NotOwner,
-    #[error("name is due for release")]
-    ReleaseDue,
-    #[error("name is not listed")]
-    NotListed,
-    #[error("bad auction terms")]
-    BadTerms,
-}
-
-pub fn listable(terms: &AuctionTerms, height: BlockHeight) -> Result<(), ListRefusal> {
+pub fn listable(terms: &AuctionTerms, height: BlockHeight) -> Result<(), RequestRefusal> {
     if !terms.is_valid() {
-        return Err(ListRefusal::BadTerms);
+        return Err(RequestRefusal::InvalidTerms);
     }
     if height > terms.end {
-        return Err(ListRefusal::BadTerms);
+        return Err(RequestRefusal::InvalidTerms);
     }
     if target_time_between(&NETWORK, height, terms.start).as_secs()
         > MAX_TERM_YEARS * JULIAN_YEAR.unsigned_abs()
     {
-        return Err(ListRefusal::BadTerms);
+        return Err(RequestRefusal::InvalidTerms);
     }
     Ok(())
 }
