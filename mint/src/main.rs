@@ -72,6 +72,7 @@ async fn main() {
     let (table_tx, protected_names) = watch::channel(protected_names);
     let mut refunds_sent: Vec<(TxId, RefundRequest)> = Vec::new();
     let mut codes_sent: Vec<(TxId, MemoBytes)> = Vec::new();
+    let mut challenged: Vec<(TxId, Name)> = Vec::new();
     let mut notes_sent: Vec<(TxId, NameNote)> = Vec::new();
     'run: loop {
         let unlanded = name_notes.unlanded(&registry);
@@ -121,6 +122,9 @@ async fn main() {
                     continue;
                 };
                 let txid = tx.txid();
+                if challenged.iter().any(|(sent, _)| *sent == txid) {
+                    continue;
+                }
                 if tx
                     .transparent_bundle()
                     .is_some_and(|bundle| bundle.has_inputs())
@@ -163,6 +167,7 @@ async fn main() {
                     continue;
                 };
                 let challenge = challenges.open(request, txid, ua.clone(), mtp_now);
+                challenged.push((txid, challenge.request.name().clone()));
                 let memo = challenge.encode(&NETWORK);
                 if let Some(code_txid) = relay(
                     &mut wallet,
@@ -254,6 +259,7 @@ async fn main() {
             .expect("FATAL: MTP reconstruction after reorg failed");
             challenges = OtpQueue::default();
             codes_sent.clear();
+            challenged.clear();
             market = Market::new();
             name_notes.rewind_to(rewound);
             name_notes.drop_predecessor_spent(&registry);
@@ -270,7 +276,6 @@ async fn main() {
         let previous_day =
             (mtp.next().expect("FATAL: MTP unavailable before catch-up") - birthday).whole_days();
 
-        let mut answered: Vec<Request> = Vec::new();
         while wallet.tip().block_height() < best_height {
             let next_height = wallet.tip().block_height() + 1;
             let block = match connecting.take() {
@@ -339,6 +344,12 @@ async fn main() {
                     || *paid < treasury::CHALLENGE_FEE
                 {
                     continue;
+                }
+                if challenges
+                    .iter()
+                    .any(|challenge| challenge.request.same_challenge(request))
+                {
+                    challenged.push((*txid, request.name().clone()));
                 }
                 challenges.paid_by(request, *txid);
             }
@@ -716,7 +727,6 @@ async fn main() {
                             );
                         }
                         challenges.remove(name);
-                        answered.push(sent.request.clone());
                     }
                     MintInbound::Unrecognized => {
                         tracing::info!(
@@ -847,7 +857,10 @@ async fn main() {
                     }
                 }
                 Request::Update { .. } | Request::Release { .. } => {
-                    if answered.iter().any(|done| done.same_challenge(&request)) {
+                    if challenged
+                        .iter()
+                        .any(|(sent, name)| *sent == txid && name == request.name())
+                    {
                         continue;
                     }
                     if let Request::Update { ua, .. } = &request {
@@ -893,6 +906,7 @@ async fn main() {
                     }
                     challenges.open(request.clone(), txid, record.ua().clone(), mtp_now);
                     challenges.paid_by(&request, txid);
+                    challenged.push((txid, request.name().clone()));
                 }
                 Request::List { .. }
                 | Request::Auction { .. }
@@ -900,6 +914,11 @@ async fn main() {
                 | Request::Buy { .. } => {}
             }
         }
+        challenged.retain(|(txid, _)| {
+            !wallet
+                .get_tx_height(*txid)
+                .is_ok_and(|height| height.is_some())
+        });
 
         let buy_codes = market.codes();
         let mut unmined_codes = Vec::new();
