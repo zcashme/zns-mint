@@ -133,7 +133,11 @@ async fn main() {
                 .into_iter()
                 .filter_map(|(paid, memo)| match MintInbound::decode(&NETWORK, &memo) {
                     MintInbound::Request(
-                        request @ (Request::Update { .. } | Request::Release { .. }),
+                        request @ (Request::Update { .. }
+                        | Request::Release { .. }
+                        | Request::List { .. }
+                        | Request::Auction { .. }
+                        | Request::Delist { .. }),
                     ) => Some((request, paid)),
                     _ => None,
                 })
@@ -147,10 +151,10 @@ async fn main() {
                     {
                         return None;
                     }
-                    let record = registry.record(name)?;
-                    let ua = record.ua().clone();
-                    record
+                    let ua = registry.record(name)?.ua().clone();
+                    registry
                         .allows_challenge(&request, target_height, mtp_now)
+                        .is_ok()
                         .then_some((request, ua))
                 });
             let Some((request, ua)) = candidate else {
@@ -325,9 +329,9 @@ async fn main() {
                 let name = request.name();
                 if !market.allows_transition(name)
                     || name_notes.note_pending(name, &registry)
-                    || !registry.record(name).is_some_and(|record| {
-                        record.allows_challenge(request, trigger, trigger_mtp)
-                    })
+                    || registry
+                        .allows_challenge(request, trigger, trigger_mtp)
+                        .is_err()
                     || *paid < CHALLENGE_FEE
                 {
                     continue;
@@ -348,6 +352,12 @@ async fn main() {
                         request @ (Request::List { .. } | Request::Auction { .. }),
                     ) => {
                         let name = request.name();
+                        if challenged
+                            .iter()
+                            .any(|(sent, challenged)| *sent == txid && challenged == name)
+                        {
+                            continue;
+                        }
                         let listing = match &request {
                             Request::List {
                                 name,
@@ -402,8 +412,15 @@ async fn main() {
                         }
                         challenges.open(request.clone(), txid, request.ua().clone(), trigger_mtp);
                         challenges.paid_by(&request, txid);
+                        challenged.push((txid, name.clone()));
                     }
                     MintInbound::Request(Request::Delist { name, ua }) => {
+                        if challenged
+                            .iter()
+                            .any(|(sent, challenged)| *sent == txid && *challenged == name)
+                        {
+                            continue;
+                        }
                         if let Err(refusal) = registry.authorize_delist(&name, &ua, trigger_mtp) {
                             tracing::info!(
                                 %txid,
@@ -432,6 +449,7 @@ async fn main() {
                         let request = Request::Delist { name, ua };
                         challenges.open(request.clone(), txid, controller, trigger_mtp);
                         challenges.paid_by(&request, txid);
+                        challenged.push((txid, request.name().clone()));
                     }
                     MintInbound::Request(Request::Buy { name, ua: buyer }) => {
                         if keys.registry.receives(&buyer) {
@@ -676,9 +694,11 @@ async fn main() {
                             continue;
                         }
                         let name = request.name();
-                        let Some(record) = registry.record(name).filter(|record| {
+                        let Some(record) = registry.record(name).filter(|_| {
                             !name_notes.note_pending(name, &registry)
-                                && record.allows_challenge(&request, trigger, trigger_mtp)
+                                && registry
+                                    .allows_challenge(&request, trigger, trigger_mtp)
+                                    .is_ok()
                         }) else {
                             tracing::info!(
                                 %txid,
@@ -770,7 +790,7 @@ async fn main() {
                                     (note, confirmation)
                                 }),
                             Request::Release { name, ua } => {
-                                registry.authorize_release(name, ua).map(|note| {
+                                registry.authorize_release(name, ua, block_mtp).map(|note| {
                                     let confirmation = Confirmation::released(
                                         &note,
                                         controller,
@@ -967,10 +987,11 @@ async fn main() {
             if !market.allows_transition(name) || name_notes.note_pending(name, &registry) {
                 continue;
             }
-            let Some(record) = registry
-                .record(name)
-                .filter(|record| record.allows_challenge(&request, target_height, mtp_now))
-            else {
+            let Some(record) = registry.record(name).filter(|_| {
+                registry
+                    .allows_challenge(&request, target_height, mtp_now)
+                    .is_ok()
+            }) else {
                 continue;
             };
             if let Some(code_txid) = relay(
