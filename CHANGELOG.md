@@ -1,5 +1,11 @@
 # Changelog
 
+## The chain tip is a stream the zcash module keeps (#822)
+
+2026-12-21
+
+Main owned the tip session and pinned a new wait on every pass so a mempool event could not drop a reconnect, while the mempool already kept its own retry in a stream. `CanonicalBlockSource::chain_tip` is now a stream like `mempool`, yielding the tip height, so main waits on both the same way, and `Boot` no longer hands main a `ChainClient`. After a tip stream failure the tip read from lightwalletd is applied at once and the stream resubscribes after `RETRY_PAUSE`, which also delays the first subscription at boot by that pause; Zebra sends the current tip to a new subscriber, so no block is missed.
+
 ## A Name Note order is built only on its name's last Name Note (#820)
 
 2026-12-21

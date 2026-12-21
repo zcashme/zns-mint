@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use futures_util::{FutureExt as _, StreamExt as _};
+use futures_util::{stream, FutureExt as _, Stream, StreamExt as _};
 use tokio::time::sleep;
 use tonic::codec::Streaming;
 use tonic::transport::{Endpoint, Error as TonicError};
@@ -89,95 +89,64 @@ impl ChainClient {
 
 pub(crate) type TipStream = Streaming<BlockHashAndHeight>;
 
-pub(crate) fn tip_height_hash(
-    tip: &BlockHashAndHeight,
-) -> Result<(BlockHeight, BlockHash), TransportError> {
-    let hash = tip
-        .hash_display_order()
-        .map(block_hash_from_display)
-        .ok_or(TransportError::BadNodeData("tip hash length"))?;
-    Ok((BlockHeight::from_u32(tip.height), hash))
-}
-
-pub struct TipSession {
-    client: ChainClient,
-    stream: TipStream,
-}
-
-impl TipSession {
-    pub async fn open(client: ChainClient) -> Result<Self, TransportError> {
-        let stream = Self::subscribe(client.clone()).await?;
-        Ok(Self { client, stream })
-    }
-
-    pub async fn next_tip(
-        &mut self,
-        source: &CanonicalBlockSource,
-    ) -> Result<(BlockHeight, BlockHash), TransportError> {
-        let mut next = self.stream.next().await;
-        while let Some(Ok(_)) = next {
-            match self.stream.next().now_or_never() {
-                Some(queued) => next = queued,
-                None => break,
-            }
-        }
-        match next {
-            Some(Ok(notification)) => match tip_height_hash(&notification) {
-                Ok(tip) => {
-                    tracing::info!(height = u32::from(tip.0), "tip notification received");
-                    Ok(tip)
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "Zebra tip announcement malformed; using canonical tip");
-                    source.canonical_tip().await
+impl CanonicalBlockSource {
+    pub fn chain_tip(&self) -> impl Stream<Item = Result<BlockHeight, TransportError>> {
+        stream::unfold(
+            (self.clone(), None),
+            |(source, mut open): (Self, Option<TipStream>)| async move {
+                loop {
+                    let stream = match &mut open {
+                        Some(stream) => stream,
+                        None => {
+                            sleep(RETRY_PAUSE).await;
+                            match source.chain.clone().chain_tip_change_stream().await {
+                                Ok(stream) => open.insert(stream),
+                                Err(error) if error.is_retryable() => {
+                                    tracing::warn!(
+                                        %error,
+                                        "Zebra tip stream unavailable; reconnecting"
+                                    );
+                                    continue;
+                                }
+                                Err(error) => return Some((Err(error), (source, None))),
+                            }
+                        }
+                    };
+                    let mut next = stream.next().await;
+                    while let Some(Ok(_)) = next {
+                        match stream.next().now_or_never() {
+                            Some(queued) => next = queued,
+                            None => break,
+                        }
+                    }
+                    match next {
+                        Some(Ok(change)) => {
+                            let height = BlockHeight::from_u32(change.height);
+                            tracing::info!(height = u32::from(height), "tip notification received");
+                            return Some((Ok(height), (source, open)));
+                        }
+                        Some(Err(status)) => {
+                            let error = TransportError::from(status);
+                            if !error.is_retryable() {
+                                return Some((Err(error), (source, None)));
+                            }
+                            tracing::warn!(
+                                %error,
+                                "Zebra tip stream failed; reading the tip, then repairing"
+                            );
+                        }
+                        None => {
+                            tracing::warn!(
+                                "Zebra tip stream ended; reading the tip, then repairing"
+                            )
+                        }
+                    }
+                    let best = source.canonical_tip().await.map(|(height, _)| height);
+                    return Some((best, (source, None)));
                 }
             },
-            Some(Err(status)) => {
-                let error = TransportError::from(status);
-                if !error.is_retryable() {
-                    tracing::error!(%error, "Zebra refused the tip stream");
-                    return Err(error);
-                }
-                tracing::warn!(%error, "Zebra tip stream failed; reading the tip, then repairing");
-                let best = source.canonical_tip().await?;
-                self.repair().await?;
-                Ok(best)
-            }
-            None => {
-                tracing::warn!("Zebra tip stream ended; reading the tip, then repairing");
-                let best = source.canonical_tip().await?;
-                self.repair().await?;
-                Ok(best)
-            }
-        }
+        )
     }
-
-    async fn repair(&mut self) -> Result<(), TransportError> {
-        sleep(RETRY_PAUSE).await;
-        self.stream = Self::subscribe(self.client.clone())
-            .await
-            .inspect_err(|error| tracing::error!(%error, "Zebra refused the tip stream"))?;
-        Ok(())
-    }
-
-    async fn subscribe(mut client: ChainClient) -> Result<TipStream, TransportError> {
-        loop {
-            match client.chain_tip_change_stream().await {
-                Ok(stream) => return Ok(stream),
-                Err(error) if error.is_retryable() => {
-                    tracing::warn!(%error, "Zebra tip stream unavailable; reconnecting");
-                    sleep(RETRY_PAUSE).await;
-                }
-                Err(error) => return Err(error),
-            }
-        }
-    }
-}
-
-pub(crate) fn block_hash_from_display(bytes: &[u8; 32]) -> BlockHash {
-    let mut arr = *bytes;
-    arr.reverse();
-    BlockHash(arr)
 }
 
 fn block_from_wire<P: Parameters>(

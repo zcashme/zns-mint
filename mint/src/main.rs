@@ -18,7 +18,7 @@ use zns_mint::treasury::pricing::{fetch_round, Oracle};
 use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue, RefundRequest};
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
-use zns_mint::zcash::{TipSession, TransportError};
+use zns_mint::zcash::TransportError;
 use zns_mint::{metrics, sync, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
 #[tokio::main]
@@ -30,7 +30,6 @@ async fn main() {
         .init();
 
     let Boot {
-        chain,
         source,
         mut wallet,
         keys,
@@ -64,9 +63,7 @@ async fn main() {
         "mint awaiting Zebra tips"
     );
 
-    let mut connection = TipSession::open(chain)
-        .await
-        .unwrap_or_else(|error| panic!("FATAL: Zebra refused the tip stream: {error}"));
+    let mut chain_tip = std::pin::pin!(source.chain_tip());
     let mut mempool = std::pin::pin!(source.mempool());
     let (oracle_tx, oracle) = watch::channel(oracle);
     let (table_tx, protected_names) = watch::channel(protected_names);
@@ -98,16 +95,15 @@ async fn main() {
                 })
                 .map(|challenge| challenge.request.name()),
         );
-        let mut tip_wait = std::pin::pin!(connection.next_tip(&source));
         let best_height = loop {
             tokio::select! {
                 biased;
-                tip = &mut tip_wait => {
+                tip = chain_tip.next() => {
                     break tip
+                        .expect("FATAL: the tip stream never ends")
                         .unwrap_or_else(|error| {
-                            panic!("FATAL: Zebra could not answer its tip: {error}")
-                        })
-                        .0;
+                            panic!("FATAL: Zebra refused the tip stream: {error}")
+                        });
                 }
                 event = mempool.next() => {
                 let raw = match event {
