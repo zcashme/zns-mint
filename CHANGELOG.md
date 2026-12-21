@@ -1,5 +1,11 @@
 # Changelog
 
+## A Respond is parsed once (#826)
+
+2026-12-21
+
+`MintInbound::decode` parsed a Respond, kept its name, address and raw memo, and `OtpQueue::answer` parsed the same memo again for its code. Each `treasury::Response` now carries its code with its name and address, `read_response` returns that one value, and `MintInbound::Response` holds it, so `answer` takes the parsed Respond and no longer needs the network. Nothing about which Responds are accepted, how the code is compared or where refunds go changes.
+
 ## The run loop's select! only waits (#824)
 
 2026-12-21
