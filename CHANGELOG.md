@@ -1,5 +1,11 @@
 # Changelog
 
+## A challenge's claim and buy arms say they never run (#832)
+
+2026-12-21
+
+A challenge is only opened for an update, a release, a list, an auction or a delist, but `OtpChallenge` holds a `Request`, so `encode` wrote a claim and a sale Relay that were never sent, `allows_challenge` answered `false` and the Respond arm skipped them with `continue`. Each of those arms is now an `unreachable!` that says a claim or a buy never has a challenge. Nothing the mint does changes.
+
 ## A claim is decided at its block, and RequestQueue is gone (#830)
 
 2026-12-21
