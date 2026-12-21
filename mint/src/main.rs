@@ -1087,20 +1087,12 @@ async fn main() {
                         }
                     }
                 }
-                Some(_) => match registry
+                Some(_) => registry
                     .record(note.name())
                     .and_then(|record| record.nullifier(&note))
-                {
-                    Some(nf) => nf,
-                    None => {
-                        tracing::debug!(
-                            name = %note.name().as_str(),
-                            "order dropped: its predecessor is no longer current"
-                        );
-                        name_notes.drop_note(&note);
-                        continue;
-                    }
-                },
+                    .expect(
+                        "FATAL: A Name Note order tried to spend a Name Note that is already spent",
+                    ),
             };
             let (transaction, fee) = match assemble::prepare(
                 &mut wallet,
