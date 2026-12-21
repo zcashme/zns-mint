@@ -4,9 +4,7 @@ pub mod mtp;
 pub mod submit;
 
 pub use chain::{ChainClient, TipSession};
-pub use mempool::MempoolSession;
 pub use submit::SubmitOutcome;
-pub use zebra_indexer_proto::MempoolChangeKind;
 
 use std::time::Duration;
 
