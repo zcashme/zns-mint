@@ -1,5 +1,11 @@
 # Changelog
 
+## A claim is decided at its block, and RequestQueue is gone (#830)
+
+2026-12-21
+
+Since #828 every request but a claim was decided when its block was applied, and a claim waited in `RequestQueue`, the queue's only content, to be decided at the tip with the tip's time and a rate read there. A claim is now decided when its block is applied, under the same checks, refunds and log lines, with that block's median time and the oracle's current rate, the same rate its block's Responds are priced at. `RequestQueue`, `Boot::requests` and the tip loop over it are gone; with one block per pass nothing changes.
+
 ## A mined update or release is decided at its block (#828)
 
 2026-12-21
