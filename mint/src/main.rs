@@ -772,7 +772,9 @@ async fn main() {
                             Request::Delist { name, ua } => {
                                 registry.authorize_delist(name, ua, block_mtp)
                             }
-                            Request::Claim { .. } | Request::Buy { .. } => continue,
+                            Request::Claim { .. } | Request::Buy { .. } => {
+                                unreachable!("a claim or a buy never has a challenge")
+                            }
                         };
                         let Some(note) = authorized else {
                             tracing::debug!(
@@ -808,7 +810,9 @@ async fn main() {
                             Request::Delist { .. } => {
                                 Confirmation::delisted(&note, controller, txid, value)
                             }
-                            Request::Claim { .. } | Request::Buy { .. } => continue,
+                            Request::Claim { .. } | Request::Buy { .. } => {
+                                unreachable!("a claim or a buy never has a challenge")
+                            }
                         };
                         if !name_notes.admit(next_height, note, confirmation, &registry) {
                             tracing::debug!(

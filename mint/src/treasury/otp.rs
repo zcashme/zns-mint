@@ -241,7 +241,6 @@ impl OtpChallenge {
         let name = self.request.name().as_str();
         let ua = self.request.ua().encode(&network.network_type());
         let text = match &self.request {
-            Request::Claim { .. } => format!("ZNS:otp:{otp}:{name}:claim:{ua}"),
             Request::Update { .. } => format!("ZNS:otp:{otp}:{name}:update:{ua}"),
             Request::Release { .. } => format!("ZNS:otp:{otp}:{name}:release:{ua}"),
             Request::List { pay_to, price, .. } => format!(
@@ -264,7 +263,9 @@ impl OtpChallenge {
                 terms.encode(),
             ),
             Request::Delist { .. } => format!("ZNS:otp:{otp}:{name}:delist:{ua}"),
-            Request::Buy { .. } => format!("ZNS:otp:{otp}:{name}:sale:{ua}"),
+            Request::Claim { .. } | Request::Buy { .. } => {
+                unreachable!("a claim or a buy never has a challenge")
+            }
         };
         MemoBytes::from_bytes(text.as_bytes()).expect("a Relay is shorter than its Name Note")
     }
