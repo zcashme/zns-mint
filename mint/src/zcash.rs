@@ -3,7 +3,7 @@ pub mod mempool;
 pub mod mtp;
 pub mod submit;
 
-pub use chain::{ChainClient, TipSession};
+pub use chain::ChainClient;
 pub use submit::SubmitOutcome;
 
 use std::time::Duration;

@@ -58,7 +58,6 @@ fn sealing_key() -> Result<SealingKey, TeeError> {
 }
 
 pub struct Boot {
-    pub chain: ChainClient,
     pub source: CanonicalBlockSource,
     pub wallet: Wallet<Network>,
     pub keys: MintKeys,
@@ -93,7 +92,7 @@ impl Boot {
              never point at production"
         );
 
-        let (chain_client, source) = connect_zebra().await;
+        let source = connect_zebra().await;
 
         let manifest = load_manifest();
 
@@ -298,7 +297,6 @@ impl Boot {
         );
 
         Boot {
-            chain: chain_client,
             source,
             wallet,
             keys,
@@ -329,7 +327,7 @@ impl Boot {
     }
 }
 
-async fn connect_zebra() -> (ChainClient, CanonicalBlockSource) {
+async fn connect_zebra() -> CanonicalBlockSource {
     let mut chain = ChainClient::connect()
         .await
         .expect("FATAL: Zebra gRPC unreachable or timed out");
@@ -342,7 +340,7 @@ async fn connect_zebra() -> (ChainClient, CanonicalBlockSource) {
     let lightwalletd = zcash::chain::connect_lightwalletd()
         .await
         .expect("FATAL: Zebra CompactTxStreamer gRPC unreachable or timed out");
-    let source = CanonicalBlockSource::new(chain.clone(), lightwalletd);
+    let source = CanonicalBlockSource::new(chain, lightwalletd);
     let (height, hash) = source
         .exact_tip()
         .await
@@ -353,7 +351,7 @@ async fn connect_zebra() -> (ChainClient, CanonicalBlockSource) {
         "boot: zebra CompactTxStreamer liveness ok"
     );
 
-    (chain, source)
+    source
 }
 
 async fn origin_checkpoint(source: &CanonicalBlockSource, birthday: BlockHeight) -> ChainState {
