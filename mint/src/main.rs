@@ -15,7 +15,10 @@ use zns_mint::note::{Name, NameNote, Term};
 use zns_mint::registry::listing::{listable, BuyRefusal, ListRefusal};
 use zns_mint::registry::protection;
 use zns_mint::treasury::pricing::fetch_round;
-use zns_mint::treasury::{self, relay, Market, MarketRefusal, OtpCode, OtpQueue, RefundRequest};
+use zns_mint::treasury::{
+    issue_refund, refund_output, relay, sweep_to_vault, transparent_payments, Market,
+    MarketRefusal, OtpCode, OtpQueue, RefundRequest, CHALLENGE_FEE,
+};
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
 use zns_mint::zcash::TransportError;
@@ -140,7 +143,7 @@ async fn main() {
                     if challenges.holds_name(name)
                         || !market.allows_transition(name)
                         || name_notes.note_pending(name, &registry)
-                        || paid < treasury::CHALLENGE_FEE
+                        || paid < CHALLENGE_FEE
                         || matches!(&request, Request::Update { ua, .. } if keys.registry.receives(ua))
                     {
                         return None;
@@ -286,7 +289,7 @@ async fn main() {
                 );
                 continue 'run;
             }
-            let payments = treasury::transparent_payments(&block);
+            let payments = transparent_payments(&block);
             let (arrivals, block_mtp) = sync::apply(
                 &keys,
                 block,
@@ -326,7 +329,7 @@ async fn main() {
                     || !registry.record(name).is_some_and(|record| {
                         record.allows_challenge(request, trigger, trigger_mtp)
                     })
-                    || *paid < treasury::CHALLENGE_FEE
+                    || *paid < CHALLENGE_FEE
                 {
                     continue;
                 }
@@ -354,7 +357,7 @@ async fn main() {
                             );
                             continue;
                         };
-                        let refused = if paid < treasury::CHALLENGE_FEE
+                        let refused = if paid < CHALLENGE_FEE
                             || record.is_release_due(trigger_mtp)
                             || name_notes.note_pending(name, &registry)
                         {
@@ -396,7 +399,7 @@ async fn main() {
                         challenges.paid_by(&request, txid);
                     }
                     MintInbound::Request(Request::Delist { name, ua }) => {
-                        let refused = if paid < treasury::CHALLENGE_FEE
+                        let refused = if paid < CHALLENGE_FEE
                             || name_notes.note_pending(&name, &registry)
                             || registry
                                 .record(&name)
@@ -441,7 +444,7 @@ async fn main() {
                             );
                             continue;
                         }
-                        if paid < treasury::CHALLENGE_FEE {
+                        if paid < CHALLENGE_FEE {
                             tracing::info!(
                                 %txid,
                                 name = %name.as_str(),
@@ -679,7 +682,7 @@ async fn main() {
                             );
                             continue;
                         };
-                        if paid < treasury::CHALLENGE_FEE {
+                        if paid < CHALLENGE_FEE {
                             tracing::info!(
                                 %txid,
                                 name = %request.name().as_str(),
@@ -745,38 +748,80 @@ async fn main() {
                             }
                             _ => paid,
                         };
-                        let authorized = match &sent.request {
-                            Request::Update { name, ua, term } => {
-                                registry.authorize_update(name, ua, *term, block_mtp)
+                        let refund_amount = refund_output(rest).unwrap_or(Zatoshis::ZERO);
+                        let authorized_name_note = match &sent.request {
+                            Request::Update { name, ua, term } => registry
+                                .authorize_update(name, ua, *term, block_mtp)
+                                .map(|note| {
+                                    let confirmation = Confirmation::updated(
+                                        &note,
+                                        controller,
+                                        *term,
+                                        txid,
+                                        paid,
+                                        refund_amount,
+                                    );
+                                    (note, confirmation)
+                                }),
+                            Request::Release { name, ua } => {
+                                registry.authorize_release(name, ua).map(|note| {
+                                    let confirmation = Confirmation::released(
+                                        &note,
+                                        controller,
+                                        txid,
+                                        refund_amount,
+                                    );
+                                    (note, confirmation)
+                                })
                             }
-                            Request::Release { name, ua } => registry.authorize_release(name, ua),
                             Request::List {
                                 name,
                                 ua,
                                 pay_to,
                                 price,
-                            } => registry.authorize_list(name, ua, *pay_to, *price, block_mtp),
+                            } => registry
+                                .authorize_list(name, ua, *pay_to, *price, block_mtp)
+                                .map(|note| {
+                                    let confirmation = Confirmation::listed(
+                                        &note,
+                                        controller,
+                                        txid,
+                                        refund_amount,
+                                    );
+                                    (note, confirmation)
+                                }),
                             Request::Auction {
                                 name,
                                 ua,
                                 pay_to,
                                 terms,
-                            } => registry.authorize_auction(
-                                name,
-                                ua,
-                                *pay_to,
-                                terms,
-                                block_mtp,
-                                next_height,
-                            ),
+                            } => registry
+                                .authorize_auction(name, ua, *pay_to, terms, block_mtp, next_height)
+                                .map(|note| {
+                                    let confirmation = Confirmation::listed(
+                                        &note,
+                                        controller,
+                                        txid,
+                                        refund_amount,
+                                    );
+                                    (note, confirmation)
+                                }),
                             Request::Delist { name, ua } => {
-                                registry.authorize_delist(name, ua, block_mtp)
+                                registry.authorize_delist(name, ua, block_mtp).map(|note| {
+                                    let confirmation = Confirmation::delisted(
+                                        &note,
+                                        controller,
+                                        txid,
+                                        refund_amount,
+                                    );
+                                    (note, confirmation)
+                                })
                             }
                             Request::Claim { .. } | Request::Buy { .. } => {
                                 unreachable!("a claim or a buy never has a challenge")
                             }
                         };
-                        let Some(note) = authorized else {
+                        let Some((note, confirmation)) = authorized_name_note else {
                             tracing::debug!(
                                 %txid,
                                 name = %name.as_str(),
@@ -795,24 +840,6 @@ async fn main() {
                                 refunds.not_authorized(txid, controller, name, next_height, paid);
                             }
                             continue;
-                        };
-                        let value = treasury::refund_output(rest).unwrap_or(Zatoshis::ZERO);
-                        let confirmation = match &sent.request {
-                            Request::Update { term, .. } => {
-                                Confirmation::updated(&note, controller, *term, txid, paid, value)
-                            }
-                            Request::Release { .. } => {
-                                Confirmation::released(&note, controller, txid, value)
-                            }
-                            Request::List { .. } | Request::Auction { .. } => {
-                                Confirmation::listed(&note, controller, txid, value)
-                            }
-                            Request::Delist { .. } => {
-                                Confirmation::delisted(&note, controller, txid, value)
-                            }
-                            Request::Claim { .. } | Request::Buy { .. } => {
-                                unreachable!("a claim or a buy never has a challenge")
-                            }
                         };
                         if !name_notes.admit(next_height, note, confirmation, &registry) {
                             tracing::debug!(
@@ -1150,7 +1177,7 @@ async fn main() {
         });
 
         for refund in refunds.due(tip) {
-            match treasury::issue_refund(&mut wallet, &keys.treasury, &sapling_prover, &refund) {
+            match issue_refund(&mut wallet, &keys.treasury, &sapling_prover, &refund) {
                 Ok(Some(tx)) => {
                     refunds.paid(&refund);
                     refunds_sent.push((tx.txid(), refund));
@@ -1169,7 +1196,7 @@ async fn main() {
         }
 
         if today > previous_day && refunds.is_empty() && refunds_sent.is_empty() {
-            match treasury::sweep_to_vault(&mut wallet, &keys.treasury, &sapling_prover) {
+            match sweep_to_vault(&mut wallet, &keys.treasury, &sapling_prover) {
                 Ok(Some(tx)) => {
                     source.submit(&tx, "vault sweep").await;
                 }

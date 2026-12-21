@@ -1,5 +1,11 @@
 # Changelog
 
+## The Respond arm matches a challenge's verb once (#834)
+
+2026-12-21
+
+When a Respond's code was right, the Respond arm matched the challenge's request on its five verbs twice, once for the `authorize_*` rule that builds the Name Note and once for the `Confirmation` that goes with it, with the refusal handling between them. One match now builds both for each verb, so a verb's rule and its wording sit together, and the amount the thank-you note hands back is worked out before it as `refund_amount`. The same Name Notes, wording and refusals come out in the same order.
+
 ## A challenge's claim and buy arms say they never run (#832)
 
 2026-12-21
