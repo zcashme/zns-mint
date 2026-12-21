@@ -1,5 +1,11 @@
 # Changelog
 
+## A send is challenged once (#818)
+
+2026-12-21
+
+A challenge left the OTP queue as soon as it ended, so a request seen again was challenged again: since #816 every `D_OTP` while it stayed in the mempool, and once more when it was mined after its mempool challenge expired. The run loop now keeps the txid of each send it challenges until the wallet holds it mined, skips a mempool transaction it already challenged before decrypting it, and no longer opens a challenge for that send when it is mined, which replaces the list of requests answered during one pass. A transaction gets at most one challenge for each name it carries, and a request whose challenge ended unanswered is not challenged again: its controller sends a new one.
+
 ## The mempool comes from Zebra's mempool stream, which starts with what the mempool holds (#816)
 
 2026-12-21
