@@ -1,5 +1,11 @@
 # Changelog
 
+## A Name Note order is built only on its name's last Name Note (#820)
+
+2026-12-21
+
+The build loop dropped a Name Note order whose predecessor was no longer the name's record, but `drop_predecessor_spent` already drops those after every block and rewind, and every order is built on the record of its moment, so the drop never ran. It is now an `expect`: an order that tried to spend a Name Note that is already spent stops the mint instead of vanishing with a `debug` line.
+
 ## A send is challenged once (#818)
 
 2026-12-21
