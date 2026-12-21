@@ -6,7 +6,7 @@ mod anchor_pool;
 use anchor_pool::AnchorPool;
 
 pub use anchor_pool::{is_ceremony_fill, ANCHOR_POOL_SIZE};
-use listing::{listable, AuctionTerms, BuyRefusal, BuyTerms};
+use listing::{listable, AuctionTerms, BuyRefusal, BuyTerms, ListRefusal};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -181,12 +181,15 @@ impl Registry {
         pay_to: TransparentAddress,
         price: Zatoshis,
         mtp: Timestamp,
-    ) -> Option<NameNote> {
-        let record = self.record(name)?;
-        if record.is_release_due(mtp) || ua != record.ua() {
-            return None;
+    ) -> Result<NameNote, ListRefusal> {
+        let record = self.record(name).ok_or(ListRefusal::NotOwner)?;
+        if record.is_release_due(mtp) {
+            return Err(ListRefusal::ReleaseDue);
         }
-        Some(NameNote::List {
+        if ua != record.ua() {
+            return Err(ListRefusal::NotOwner);
+        }
+        Ok(NameNote::List {
             name: name.clone(),
             ua: ua.clone(),
             pay_to,
@@ -204,12 +207,16 @@ impl Registry {
         terms: &AuctionTerms,
         mtp: Timestamp,
         height: BlockHeight,
-    ) -> Option<NameNote> {
-        let record = self.record(name)?;
-        if record.is_release_due(mtp) || ua != record.ua() || listable(terms, height).is_err() {
-            return None;
+    ) -> Result<NameNote, ListRefusal> {
+        let record = self.record(name).ok_or(ListRefusal::NotOwner)?;
+        if record.is_release_due(mtp) {
+            return Err(ListRefusal::ReleaseDue);
         }
-        Some(NameNote::Auction {
+        listable(terms, height)?;
+        if ua != record.ua() {
+            return Err(ListRefusal::NotOwner);
+        }
+        Ok(NameNote::Auction {
             name: name.clone(),
             ua: ua.clone(),
             pay_to,
@@ -224,12 +231,18 @@ impl Registry {
         name: &Name,
         ua: &unified::Address,
         mtp: Timestamp,
-    ) -> Option<NameNote> {
-        let record = self.record(name)?;
-        if record.is_release_due(mtp) || record.ua() != ua || !record.is_listed() {
-            return None;
+    ) -> Result<NameNote, ListRefusal> {
+        let record = self.record(name).ok_or(ListRefusal::NotOwner)?;
+        if record.is_release_due(mtp) {
+            return Err(ListRefusal::ReleaseDue);
         }
-        Some(NameNote::Delist {
+        if record.ua() != ua {
+            return Err(ListRefusal::NotOwner);
+        }
+        if !record.is_listed() {
+            return Err(ListRefusal::NotListed);
+        }
+        Ok(NameNote::Delist {
             name: name.clone(),
             ua: ua.clone(),
             expires_at: record.expires_at(),

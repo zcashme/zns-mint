@@ -1,3 +1,4 @@
+use thiserror::Error;
 use transparent::address::TransparentAddress;
 use zcash_address::unified;
 use zcash_protocol::consensus::{target_time_between, BlockHeight};
@@ -115,11 +116,16 @@ pub enum BuyRefusal {
     ReleaseDue,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum ListRefusal {
+    #[error("sender is not the owner")]
+    NotOwner,
+    #[error("name is due for release")]
+    ReleaseDue,
+    #[error("name is not listed")]
+    NotListed,
+    #[error("bad auction terms")]
     BadTerms,
-    Ended,
-    TooFarAhead,
 }
 
 pub fn listable(terms: &AuctionTerms, height: BlockHeight) -> Result<(), ListRefusal> {
@@ -127,12 +133,12 @@ pub fn listable(terms: &AuctionTerms, height: BlockHeight) -> Result<(), ListRef
         return Err(ListRefusal::BadTerms);
     }
     if height > terms.end {
-        return Err(ListRefusal::Ended);
+        return Err(ListRefusal::BadTerms);
     }
     if target_time_between(&NETWORK, height, terms.start).as_secs()
         > MAX_TERM_YEARS * JULIAN_YEAR.unsigned_abs()
     {
-        return Err(ListRefusal::TooFarAhead);
+        return Err(ListRefusal::BadTerms);
     }
     Ok(())
 }

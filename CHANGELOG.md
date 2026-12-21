@@ -1,5 +1,11 @@
 # Changelog
 
+## A list, an auction or a delist is judged by the registry's rule when it arrives (#836)
+
+2026-12-21
+
+Main checked inline, when a list, an auction or a delist arrived, the owner, release and terms rules that `authorize_list`, `authorize_auction` and `authorize_delist` apply again at the Respond, and the delist copy left out the release-due check. The three rules now return `Result` with a `ListRefusal` that reads as its reason (`NotOwner`, `ReleaseDue`, `NotListed`, `BadTerms`), and both arms ask them first, so a delist for a name due for release keeps its fee when it arrives instead of after its code is answered. The log lines name the registry's reason; the fee is kept for the same requests as before.
+
 ## The Respond arm matches a challenge's verb once (#834)
 
 2026-12-21
