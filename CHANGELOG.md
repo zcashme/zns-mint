@@ -1,5 +1,11 @@
 # Changelog
 
+## A mined update or release is decided at its block (#828)
+
+2026-12-21
+
+A mined update or release waited in `RequestQueue` until the tip rules, where its challenge was decided with the tip's height and time, while a list, an auction or a delist was decided when its block was applied. It is now decided when its block is applied, with that block's height and median time, under the same checks and log lines, so `RequestQueue` holds only claims. With one block per pass nothing changes; across a catch-up, the request is judged as of its own block and its 30 minutes start from that block's time.
+
 ## A Respond is parsed once (#826)
 
 2026-12-21

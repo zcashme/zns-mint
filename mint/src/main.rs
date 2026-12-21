@@ -575,12 +575,62 @@ async fn main() {
                             ),
                         }
                     }
-                    MintInbound::Request(
-                        request @ (Request::Claim { .. }
-                        | Request::Update { .. }
-                        | Request::Release { .. }),
-                    ) => {
+                    MintInbound::Request(request @ Request::Claim { .. }) => {
                         requests.record(txid, request, paid, next_height);
+                    }
+                    MintInbound::Request(
+                        request @ (Request::Update { .. } | Request::Release { .. }),
+                    ) => {
+                        if challenged
+                            .iter()
+                            .any(|(sent, name)| *sent == txid && name == request.name())
+                        {
+                            continue;
+                        }
+                        if let Request::Update { ua, .. } = &request {
+                            if keys.registry.receives(ua) {
+                                tracing::info!(
+                                    %txid,
+                                    name = %request.name().as_str(),
+                                    paid = paid.into_u64(),
+                                    "update to a Registry address; payment kept"
+                                );
+                                continue;
+                            }
+                        }
+                        if !market.allows_transition(request.name()) {
+                            tracing::info!(
+                                %txid,
+                                name = %request.name().as_str(),
+                                "challenge kept: a buy is open"
+                            );
+                            continue;
+                        }
+                        let name = request.name();
+                        let Some(record) = registry.record(name).filter(|record| {
+                            !name_notes.note_pending(name, &registry)
+                                && record.allows_challenge(&request, trigger, trigger_mtp)
+                        }) else {
+                            tracing::info!(
+                                %txid,
+                                name = %request.name().as_str(),
+                                paid = paid.into_u64(),
+                                "challenge not authorized"
+                            );
+                            continue;
+                        };
+                        if paid < treasury::CHALLENGE_FEE {
+                            tracing::info!(
+                                %txid,
+                                name = %request.name().as_str(),
+                                paid = paid.into_u64(),
+                                "below the challenge fee"
+                            );
+                            continue;
+                        }
+                        challenges.open(request.clone(), txid, record.ua().clone(), trigger_mtp);
+                        challenges.paid_by(&request, txid);
+                        challenged.push((txid, request.name().clone()));
                     }
                     MintInbound::Response(response) => {
                         let (name, ua) = (response.name(), response.ua());
@@ -847,59 +897,9 @@ async fn main() {
                         refunds.claim_came_first(txid, ua, name, note_height, paid);
                     }
                 }
-                Request::Update { .. } | Request::Release { .. } => {
-                    if challenged
-                        .iter()
-                        .any(|(sent, name)| *sent == txid && name == request.name())
-                    {
-                        continue;
-                    }
-                    if let Request::Update { ua, .. } = &request {
-                        if keys.registry.receives(ua) {
-                            tracing::info!(
-                                %txid,
-                                name = %request.name().as_str(),
-                                paid = paid.into_u64(),
-                                "update to a Registry address; payment kept"
-                            );
-                            continue;
-                        }
-                    }
-                    if !market.allows_transition(request.name()) {
-                        tracing::info!(
-                            %txid,
-                            name = %request.name().as_str(),
-                            "challenge kept: a buy is open"
-                        );
-                        continue;
-                    }
-                    let name = request.name();
-                    let Some(record) = registry.record(name).filter(|record| {
-                        !name_notes.note_pending(name, &registry)
-                            && record.allows_challenge(&request, target_height, mtp_now)
-                    }) else {
-                        tracing::info!(
-                            %txid,
-                            name = %request.name().as_str(),
-                            paid = paid.into_u64(),
-                            "challenge not authorized"
-                        );
-                        continue;
-                    };
-                    if paid < treasury::CHALLENGE_FEE {
-                        tracing::info!(
-                            %txid,
-                            name = %request.name().as_str(),
-                            paid = paid.into_u64(),
-                            "below the challenge fee"
-                        );
-                        continue;
-                    }
-                    challenges.open(request.clone(), txid, record.ua().clone(), mtp_now);
-                    challenges.paid_by(&request, txid);
-                    challenged.push((txid, request.name().clone()));
-                }
-                Request::List { .. }
+                Request::Update { .. }
+                | Request::Release { .. }
+                | Request::List { .. }
                 | Request::Auction { .. }
                 | Request::Delist { .. }
                 | Request::Buy { .. } => {}
