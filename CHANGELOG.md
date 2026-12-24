@@ -1,5 +1,11 @@
 # Changelog
 
+## A reorg no longer strands a paid name, a paid sale or a refund (#854)
+
+2026-12-24
+
+After a rewind, a Name Note sent for a cancelled order still held its name against any later order, a sale the buyer had already paid for was wiped, and the run loop forgot a refund as soon as it was mined, so a paid name waited for an old transaction to expire, a buyer could pay and get no name, and a refund undone by a reorg was never sent again. A sent Name Note now counts only while an order asks for that note and that payment, and the rewind keeps a sale whose payment is still on the chain, with the sale's order dated from the payment's block. A refund is remembered until it is deeper than the wallet can rewind and is sent again on each tip while unmined.
+
 ## One rule decides whether a controller's request gets a code (#840)
 
 2026-12-22

@@ -182,16 +182,25 @@ impl Market {
         });
     }
 
-    pub fn poll(&self, registry: &Registry, tip: BlockHeight) -> Vec<(NameNote, Confirmation)> {
+    pub fn poll(
+        &self,
+        registry: &Registry,
+        tip: BlockHeight,
+    ) -> Vec<(NameNote, BlockHeight, Confirmation)> {
         self.sales
             .iter()
-            .filter(|sale| sale.paid_at.is_some_and(|height| height < tip))
             .filter_map(|sale| {
+                let paid_at = sale.paid_at.filter(|height| *height < tip)?;
                 let note = registry.sale_transfer(&sale.name, &sale.buyer, sale.term, sale.held)?;
                 let confirmation = Confirmation::sold(&note, sale.request, sale.price);
-                Some((note, confirmation))
+                Some((note, paid_at, confirmation))
             })
             .collect()
+    }
+
+    pub fn rewind_to(&mut self, ancestor: BlockHeight) {
+        self.sales
+            .retain(|sale| sale.paid_at.is_some_and(|height| height <= ancestor));
     }
 
     pub fn allows_transition(&self, name: &Name) -> bool {
