@@ -15,8 +15,8 @@ use zns_mint::note::{Name, NameNote, Term};
 use zns_mint::registry::{protection, RequestRefusal};
 use zns_mint::treasury::pricing::fetch_round;
 use zns_mint::treasury::{
-    issue_refund, refund_output, relay, sweep_to_vault, transparent_payments, Market,
-    MarketRefusal, OtpCode, OtpQueue, RefundRequest, CHALLENGE_FEE,
+    issue_refund, refund_output, relay, sweep_to_vault, transparent_payments, MarketRefusal,
+    OtpCode, OtpQueue, RefundRequest, CHALLENGE_FEE,
 };
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
@@ -71,7 +71,7 @@ async fn main() {
     let mut refunds_sent: Vec<(TxId, RefundRequest)> = Vec::new();
     let mut codes_sent: Vec<(TxId, MemoBytes)> = Vec::new();
     let mut challenged: Vec<(TxId, Name)> = Vec::new();
-    let mut notes_sent: Vec<(TxId, NameNote)> = Vec::new();
+    let mut notes_sent: Vec<(TxId, NameNote, Confirmation)> = Vec::new();
     'run: loop {
         let unlanded = name_notes.unlanded(&registry);
         metrics::requests_in_flight(
@@ -252,7 +252,7 @@ async fn main() {
             challenges = OtpQueue::default();
             codes_sent.clear();
             challenged.clear();
-            market = Market::new();
+            market.rewind_to(rewound);
             name_notes.rewind_to(rewound);
             name_notes.drop_predecessor_spent(&registry);
             refunds.truncate_to(rewound);
@@ -1030,9 +1030,9 @@ async fn main() {
             }
         }
 
-        for (note, confirmation) in market.poll(&registry, tip) {
+        for (note, paid_at, confirmation) in market.poll(&registry, tip) {
             let name = note.name().clone();
-            if name_notes.admit(tip, note, confirmation, &registry) {
+            if name_notes.admit(paid_at, note, confirmation, &registry) {
                 challenges.remove(&name);
             }
         }
@@ -1042,7 +1042,7 @@ async fn main() {
         }
 
         let mut unmined_notes = Vec::new();
-        notes_sent.retain(|(note_txid, note)| {
+        notes_sent.retain(|(note_txid, note, confirmation)| {
             let Ok(Some(tx)) = wallet.get_transaction(*note_txid) else {
                 return false;
             };
@@ -1050,13 +1050,15 @@ async fn main() {
                 .get_tx_height(*note_txid)
                 .is_ok_and(|height| height.is_some())
             {
-                return name_notes.holds(note);
+                return name_notes.holds(note, confirmation);
             }
             let expiry = tx.expiry_height();
             if u32::from(expiry) != 0 && expiry <= tip {
                 return false;
             }
-            unmined_notes.push((tx, note.name().clone()));
+            if name_notes.holds(note, confirmation) {
+                unmined_notes.push((tx, note.name().clone()));
+            }
             true
         });
         let live: Vec<Name> = unmined_notes.iter().map(|(_, name)| name.clone()).collect();
@@ -1158,7 +1160,7 @@ async fn main() {
             };
 
             assemble::record_sent(&mut wallet, &transaction, target_height, fee);
-            notes_sent.push((transaction.txid(), note.clone()));
+            notes_sent.push((transaction.txid(), note.clone(), confirmation.clone()));
             if source.submit(&transaction, "NameNote").await {
                 tracing::info!(
                     txid = %transaction.txid(),
@@ -1174,12 +1176,13 @@ async fn main() {
             }
         }
 
+        let floor = wallet.retained_floor();
         refunds_sent.retain(|(txid, refund)| {
-            if wallet
-                .get_tx_height(*txid)
-                .is_ok_and(|height| height.is_some())
-            {
-                tracing::info!(%txid, payment = %refund.payment(), "refund mined");
+            if let Ok(Some(mined)) = wallet.get_tx_height(*txid) {
+                if floor.is_none_or(|floor| mined > floor) {
+                    return true;
+                }
+                tracing::info!(%txid, payment = %refund.payment(), "refund settled");
                 return false;
             }
             let Ok(Some(tx)) = wallet.get_transaction(*txid) else {
@@ -1202,6 +1205,16 @@ async fn main() {
             refunds.readmit(refund.clone());
             false
         });
+        for (txid, _) in &refunds_sent {
+            if wallet
+                .get_tx_height(*txid)
+                .is_ok_and(|mined| mined.is_none())
+            {
+                if let Ok(Some(tx)) = wallet.get_transaction(*txid) {
+                    source.submit(&tx, "refund").await;
+                }
+            }
+        }
 
         for refund in refunds.due(tip) {
             match issue_refund(&mut wallet, &keys.treasury, &sapling_prover, &refund) {

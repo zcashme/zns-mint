@@ -621,8 +621,10 @@ impl NameNoteQueue {
             .collect()
     }
 
-    pub fn holds(&self, held: &NameNote) -> bool {
-        self.orders.iter().any(|(note, _, _)| note == held)
+    pub fn holds(&self, held: &NameNote, confirmed: &Confirmation) -> bool {
+        self.orders
+            .iter()
+            .any(|(note, _, confirmation)| note == held && confirmation == confirmed)
     }
 
     pub fn drop_note(&mut self, dropped: &NameNote) {
