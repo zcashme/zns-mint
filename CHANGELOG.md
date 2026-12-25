@@ -1,5 +1,11 @@
 # Changelog
 
+## The registry hands over the Name Note it authorizes (#868)
+
+2026-12-25
+
+When a code came back, the run loop matched on the kind of request again to get a Name Note the registry had already worked out and thrown away. `allows_challenge` is now `authorize_challenge` and returns that Name Note, so only the registry decides which rule answers which request. The rules themselves are unchanged.
+
 ## The mint builds its transactions on MTP (#866)
 
 2026-12-25

@@ -157,7 +157,7 @@ async fn main() {
                     }
                     let ua = registry.record(name)?.ua().clone();
                     registry
-                        .allows_challenge(&request, target_height, mtp_now)
+                        .authorize_challenge(&request, target_height, mtp_now)
                         .is_ok()
                         .then_some((request, ua))
                 });
@@ -650,7 +650,7 @@ async fn main() {
                         let Some(record) = registry.record(name).filter(|_| {
                             !name_notes.note_pending(name, &registry)
                                 && registry
-                                    .allows_challenge(&request, trigger, trigger_mtp)
+                                    .authorize_challenge(&request, trigger, trigger_mtp)
                                     .is_ok()
                         }) else {
                             tracing::info!(
@@ -718,79 +718,9 @@ async fn main() {
                         } else {
                             Zatoshis::ZERO
                         };
-                        let authorized_name_note = match &sent.request {
-                            Request::Update { name, ua, term } => registry
-                                .authorize_update(name, ua, *term, block_mtp)
-                                .map(|note| {
-                                    let confirmation = Confirmation::updated(
-                                        &note,
-                                        controller,
-                                        *term,
-                                        txid,
-                                        paid,
-                                        refund_amount,
-                                    );
-                                    (note, confirmation)
-                                }),
-                            Request::Release { name, ua } => {
-                                registry.authorize_release(name, ua, block_mtp).map(|note| {
-                                    let confirmation = Confirmation::released(
-                                        &note,
-                                        controller,
-                                        txid,
-                                        refund_amount,
-                                    );
-                                    (note, confirmation)
-                                })
-                            }
-                            Request::List {
-                                name,
-                                ua,
-                                pay_to,
-                                price,
-                            } => registry
-                                .authorize_list(name, ua, *pay_to, *price, block_mtp)
-                                .map(|note| {
-                                    let confirmation = Confirmation::listed(
-                                        &note,
-                                        controller,
-                                        txid,
-                                        refund_amount,
-                                    );
-                                    (note, confirmation)
-                                }),
-                            Request::Auction {
-                                name,
-                                ua,
-                                pay_to,
-                                terms,
-                            } => registry
-                                .authorize_auction(name, ua, *pay_to, terms, block_mtp, next_height)
-                                .map(|note| {
-                                    let confirmation = Confirmation::listed(
-                                        &note,
-                                        controller,
-                                        txid,
-                                        refund_amount,
-                                    );
-                                    (note, confirmation)
-                                }),
-                            Request::Delist { name, ua } => {
-                                registry.authorize_delist(name, ua, block_mtp).map(|note| {
-                                    let confirmation = Confirmation::delisted(
-                                        &note,
-                                        controller,
-                                        txid,
-                                        refund_amount,
-                                    );
-                                    (note, confirmation)
-                                })
-                            }
-                            Request::Claim { .. } | Request::Buy { .. } => {
-                                unreachable!("a claim or a buy never has a challenge")
-                            }
-                        };
-                        let Ok((note, confirmation)) = authorized_name_note else {
+                        let Ok(note) =
+                            registry.authorize_challenge(&sent.request, next_height, block_mtp)
+                        else {
                             tracing::debug!(
                                 %txid,
                                 name = %name.as_str(),
@@ -809,6 +739,28 @@ async fn main() {
                                 refunds.not_authorized(txid, controller, name, next_height, paid);
                             }
                             continue;
+                        };
+                        let confirmation = match &sent.request {
+                            Request::Update { term, .. } => Confirmation::updated(
+                                &note,
+                                controller,
+                                *term,
+                                txid,
+                                paid,
+                                refund_amount,
+                            ),
+                            Request::Release { .. } => {
+                                Confirmation::released(&note, controller, txid, refund_amount)
+                            }
+                            Request::List { .. } | Request::Auction { .. } => {
+                                Confirmation::listed(&note, controller, txid, refund_amount)
+                            }
+                            Request::Delist { .. } => {
+                                Confirmation::delisted(&note, controller, txid, refund_amount)
+                            }
+                            Request::Claim { .. } | Request::Buy { .. } => {
+                                unreachable!("a claim or a buy never has a challenge")
+                            }
                         };
                         if !name_notes.admit(next_height, note, confirmation, &registry) {
                             tracing::debug!(
@@ -949,7 +901,7 @@ async fn main() {
                 .record(name)
                 .is_none_or(|record| record.ua() != challenge.controller())
                 || registry
-                    .allows_challenge(request, target_height, mtp_now)
+                    .authorize_challenge(request, target_height, mtp_now)
                     .is_err()
             {
                 continue;
