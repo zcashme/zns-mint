@@ -8,7 +8,7 @@ use rust_decimal::Decimal;
 use serde_json::Value;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
-use zcash_protocol::value::{Zatoshis, COIN};
+use zcash_protocol::value::{Zatoshis, COIN, MAX_MONEY};
 
 use crate::boot::HttpsClient;
 use crate::note::{Name, Term};
@@ -270,17 +270,12 @@ impl Oracle {
         }
     }
 
-    pub fn quote(&self, name: &Name, term: Term) -> Option<Zatoshis> {
-        Self::quote_at(self.current(), name, term)
-    }
-
-    pub fn quote_at(rate: Zatoshis, name: &Name, term: Term) -> Option<Zatoshis> {
+    pub fn quote(&self, name: &Name, term: Term) -> Zatoshis {
         let usd = match term {
             Term::Forever => forever_usd(name),
             Term::Years(years) => annual_usd(name) * years,
-            Term::Existing => return None,
+            Term::Existing => 0,
         };
-        let zats = usd.checked_mul(rate.into_u64())?;
-        Zatoshis::from_u64(zats).ok()
+        (self.current() * usd).unwrap_or(Zatoshis::const_from_u64(MAX_MONEY))
     }
 }
