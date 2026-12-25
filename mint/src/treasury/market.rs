@@ -118,19 +118,6 @@ impl Market {
         Self::default()
     }
 
-    pub fn codes(&self) -> Vec<BuyOtp> {
-        self.sales
-            .iter()
-            .filter(|sale| sale.paid_at.is_none())
-            .map(|sale| BuyOtp {
-                code: sale.code.clone(),
-                name: sale.name.clone(),
-                ua: sale.buyer.clone(),
-                dutch: sale.dutch.then_some((sale.price, sale.until)),
-            })
-            .collect()
-    }
-
     pub fn names(&self) -> impl Iterator<Item = &Name> {
         self.sales.iter().map(|sale| &sale.name)
     }

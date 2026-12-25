@@ -6,7 +6,6 @@ use zcash_client_backend::data_api::wallet::TargetHeight;
 use zcash_client_backend::data_api::WalletRead as _;
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::{target_time_between, BranchId, Parameters as _};
-use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::note::assemble::{self, Confirmation};
@@ -68,7 +67,7 @@ async fn main() {
     let mut mempool = std::pin::pin!(source.mempool());
     let (oracle_tx, oracle) = watch::channel(oracle);
     let (table_tx, protected_names) = watch::channel(protected_names);
-    let mut codes_sent: Vec<(TxId, MemoBytes)> = Vec::new();
+    let mut codes_sent: Vec<(TxId, OtpCode)> = Vec::new();
     let mut notes_sent: Vec<(TxId, NameNote, Confirmation)> = Vec::new();
     'run: loop {
         let unlanded = name_notes.unlanded(&registry);
@@ -77,9 +76,8 @@ async fn main() {
             challenges
                 .iter()
                 .filter(|challenge| {
-                    let memo = challenge.encode(&NETWORK);
                     challenge.is_active(mtp_now)
-                        && !codes_sent.iter().any(|(_, sent)| *sent == memo)
+                        && !codes_sent.iter().any(|(_, code)| *code == challenge.code)
                 })
                 .map(|challenge| challenge.request.name())
                 .chain(market.names())
@@ -87,8 +85,8 @@ async fn main() {
             challenges
                 .iter()
                 .filter(|challenge| {
-                    let memo = challenge.encode(&NETWORK);
-                    challenge.is_active(mtp_now) && codes_sent.iter().any(|(_, sent)| *sent == memo)
+                    challenge.is_active(mtp_now)
+                        && codes_sent.iter().any(|(_, code)| *code == challenge.code)
                 })
                 .map(|challenge| challenge.request.name()),
         );
@@ -169,19 +167,18 @@ async fn main() {
             let Some(challenge) = challenges.open(request, txid, ua.clone(), mtp_now) else {
                 continue;
             };
-            let memo = challenge.encode(&NETWORK);
             if let Some(code_txid) = relay(
                 &mut wallet,
                 &keys.treasury,
                 &sapling_prover,
                 &source,
                 &ua,
-                memo.clone(),
+                challenge.encode(&NETWORK),
                 challenge.request.name(),
             )
             .await
             {
-                codes_sent.push((code_txid, memo));
+                codes_sent.push((code_txid, challenge.code));
             }
         };
         tokio::spawn({
@@ -501,7 +498,19 @@ async fn main() {
                         ))
                         .expect("the MTP lag is a few minutes");
                         match opened {
-                            Ok(_) => challenges.close(&name, block_mtp),
+                            Ok(otp) => {
+                                challenges.close(&name, block_mtp);
+                                relay(
+                                    &mut wallet,
+                                    &keys.treasury,
+                                    &sapling_prover,
+                                    &source,
+                                    &otp.ua,
+                                    otp.encode(&NETWORK),
+                                    &otp.name,
+                                )
+                                .await;
+                            }
                             Err(MarketRefusal::Held { until }) => {
                                 tracing::info!(
                                     %txid,
@@ -677,9 +686,7 @@ async fn main() {
                         let paid_for = challenges.iter().any(|challenge| {
                             challenge.is_active(block_mtp)
                                 && challenge.answered_as(&response)
-                                && codes_sent
-                                    .iter()
-                                    .any(|(_, sent)| *sent == challenge.encode(&NETWORK))
+                                && codes_sent.iter().any(|(_, code)| *code == challenge.code)
                                 && challenge.txids().iter().any(|request| {
                                     wallet
                                         .get_tx_height(*request)
@@ -893,9 +900,7 @@ async fn main() {
             .iter()
             .filter(|challenge| {
                 !challenge.is_active(mtp_now)
-                    && codes_sent
-                        .iter()
-                        .any(|(_, sent)| *sent == challenge.encode(&NETWORK))
+                    && codes_sent.iter().any(|(_, code)| *code == challenge.code)
                     && !challenge.txids().iter().any(|txid| {
                         wallet
                             .get_tx_height(*txid)
@@ -905,12 +910,11 @@ async fn main() {
             .count();
         metrics::dead_relays(dead_relays);
 
-        let buy_codes = market.codes();
         let mut unmined_codes = Vec::new();
-        codes_sent.retain(|(code_txid, sent)| {
-            if !challenges.iter().any(|challenge| {
-                challenge.is_active(mtp_now) && challenge.encode(&NETWORK) == *sent
-            }) && !buy_codes.iter().any(|otp| otp.encode(&NETWORK) == *sent)
+        codes_sent.retain(|(code_txid, code)| {
+            if !challenges
+                .iter()
+                .any(|challenge| challenge.is_active(mtp_now) && challenge.code == *code)
             {
                 return false;
             }
@@ -935,8 +939,9 @@ async fn main() {
         }
 
         for challenge in challenges.iter() {
-            let memo = challenge.encode(&NETWORK);
-            if !challenge.is_active(mtp_now) || codes_sent.iter().any(|(_, sent)| *sent == memo) {
+            if !challenge.is_active(mtp_now)
+                || codes_sent.iter().any(|(_, code)| *code == challenge.code)
+            {
                 continue;
             }
             let request = &challenge.request;
@@ -959,32 +964,12 @@ async fn main() {
                 &sapling_prover,
                 &source,
                 challenge.controller(),
-                memo.clone(),
+                challenge.encode(&NETWORK),
                 name,
             )
             .await
             {
-                codes_sent.push((code_txid, memo));
-            }
-        }
-
-        for otp in buy_codes {
-            let memo = otp.encode(&NETWORK);
-            if codes_sent.iter().any(|(_, sent)| *sent == memo) {
-                continue;
-            }
-            if let Some(code_txid) = relay(
-                &mut wallet,
-                &keys.treasury,
-                &sapling_prover,
-                &source,
-                &otp.ua,
-                memo.clone(),
-                &otp.name,
-            )
-            .await
-            {
-                codes_sent.push((code_txid, memo));
+                codes_sent.push((code_txid, challenge.code.clone()));
             }
         }
 
