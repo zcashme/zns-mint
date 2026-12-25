@@ -16,7 +16,7 @@ use zns_mint::registry::{protection, RequestRefusal};
 use zns_mint::treasury::pricing::fetch_round;
 use zns_mint::treasury::{
     issue_refund, refund_output, relay, sweep_to_vault, transparent_payments, MarketRefusal,
-    OtpCode, OtpQueue, RefundRequest, CHALLENGE_FEE,
+    OtpCode, OtpQueue, CHALLENGE_FEE,
 };
 use zns_mint::wallet::CONFIRMATIONS;
 use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
@@ -68,7 +68,6 @@ async fn main() {
     let mut mempool = std::pin::pin!(source.mempool());
     let (oracle_tx, oracle) = watch::channel(oracle);
     let (table_tx, protected_names) = watch::channel(protected_names);
-    let mut refunds_sent: Vec<(TxId, RefundRequest)> = Vec::new();
     let mut codes_sent: Vec<(TxId, MemoBytes)> = Vec::new();
     let mut notes_sent: Vec<(TxId, NameNote, Confirmation)> = Vec::new();
     'run: loop {
@@ -262,7 +261,6 @@ async fn main() {
             name_notes.rewind_to(rewound);
             name_notes.drop_predecessor_spent(&registry);
             refunds.truncate_to(rewound);
-            refunds_sent.retain(|(_, refund)| refund.height() <= rewound);
             tracing::warn!(
                 height = u32::from(rewound),
                 hash = %wallet.tip().block_hash(),
@@ -1137,50 +1135,30 @@ async fn main() {
         }
 
         let floor = wallet.retained_floor();
-        refunds_sent.retain(|(txid, refund)| {
-            if let Ok(Some(mined)) = wallet.get_tx_height(*txid) {
-                if floor.is_none_or(|floor| mined > floor) {
-                    return true;
-                }
-                tracing::info!(%txid, payment = %refund.payment(), "refund settled");
-                return false;
-            }
-            let Ok(Some(tx)) = wallet.get_transaction(*txid) else {
-                tracing::error!(
-                    %txid,
-                    payment = %refund.payment(),
-                    "sent refund missing from the wallet; not built again"
-                );
-                return false;
-            };
-            let expiry = tx.expiry_height();
-            if u32::from(expiry) == 0 || expiry > tip {
-                return true;
-            }
-            tracing::warn!(
-                %txid,
-                payment = %refund.payment(),
-                "refund expired unmined; due again"
-            );
-            refunds.readmit(refund.clone());
-            false
-        });
-        for (txid, _) in &refunds_sent {
-            if wallet
-                .get_tx_height(*txid)
-                .is_ok_and(|mined| mined.is_none())
-            {
-                if let Ok(Some(tx)) = wallet.get_transaction(*txid) {
-                    source.submit(&tx, "refund").await;
-                }
-            }
-        }
-
         for refund in refunds.due(tip) {
+            let mined = refund
+                .txids()
+                .iter()
+                .find_map(|txid| wallet.get_tx_height(*txid).ok().flatten());
+            if let Some(mined) = mined {
+                if floor.is_some_and(|floor| mined <= floor) {
+                    tracing::info!(payment = %refund.payment(), "refund settled");
+                    refunds.remove(&refund);
+                }
+                continue;
+            }
+            let unexpired = refund
+                .txids()
+                .iter()
+                .filter_map(|txid| wallet.get_transaction(*txid).ok().flatten())
+                .find(|tx| u32::from(tx.expiry_height()) == 0 || tx.expiry_height() > tip);
+            if let Some(tx) = unexpired {
+                source.submit(&tx, "refund").await;
+                continue;
+            }
             match issue_refund(&mut wallet, &keys.treasury, &sapling_prover, &refund) {
                 Ok(Some(tx)) => {
-                    refunds.paid(&refund);
-                    refunds_sent.push((tx.txid(), refund));
+                    refunds.sent(&refund, tx.txid());
                     source.submit(&tx, "refund").await;
                 }
                 Ok(None) => {}
@@ -1195,7 +1173,7 @@ async fn main() {
             }
         }
 
-        if today > previous_day && refunds.is_empty() && refunds_sent.is_empty() {
+        if today > previous_day && refunds.is_empty() {
             match sweep_to_vault(&mut wallet, &keys.treasury, &sapling_prover) {
                 Ok(Some(tx)) => {
                     source.submit(&tx, "vault sweep").await;

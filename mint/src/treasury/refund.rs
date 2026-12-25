@@ -14,16 +14,17 @@ pub fn refund_output(paid: Zatoshis) -> Option<Zatoshis> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RefundRequest {
+pub struct Refund {
     payment: TxId,
     recipient: unified::Address,
     amount: Zatoshis,
     name: Name,
     height: BlockHeight,
     note: String,
+    txids: Vec<TxId>,
 }
 
-impl RefundRequest {
+impl Refund {
     pub fn payment(&self) -> TxId {
         self.payment
     }
@@ -40,57 +41,21 @@ impl RefundRequest {
         &self.name
     }
 
-    pub fn height(&self) -> BlockHeight {
-        self.height
-    }
-
     pub fn note(&self) -> &str {
         &self.note
+    }
+
+    pub fn txids(&self) -> &[TxId] {
+        &self.txids
     }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct RefundQueue {
-    refunds_due: Vec<RefundRequest>,
+    refunds: Vec<Refund>,
 }
 
 impl RefundQueue {
-    fn admit(
-        &mut self,
-        txid: TxId,
-        recipient: &unified::Address,
-        name: &Name,
-        height: BlockHeight,
-        refundable: Zatoshis,
-        note: String,
-    ) {
-        let Some(amount) = refund_output(refundable) else {
-            tracing::info!(
-                %txid,
-                name = %name.as_str(),
-                refundable = refundable.into_u64(),
-                note,
-                "payment kept"
-            );
-            return;
-        };
-        tracing::info!(
-            %txid,
-            name = %name.as_str(),
-            refundable = refundable.into_u64(),
-            refund = amount.into_u64(),
-            "payment refund"
-        );
-        self.refunds_due.push(RefundRequest {
-            payment: txid,
-            recipient: recipient.clone(),
-            amount,
-            name: name.clone(),
-            height,
-            note,
-        });
-    }
-
     pub fn needs_access_code(
         &mut self,
         txid: TxId,
@@ -427,18 +392,43 @@ impl RefundQueue {
         what: &str,
         head: String,
     ) {
-        let memo = format!(
+        let note = format!(
             "{head}\n\n\
              Your {what} TxID: {txid}\n\n\
              {EXPLORER}?name={}\n\n\
              ZNS never asks for payment or codes in a memo you didn't request.",
             name.as_str(),
         );
-        self.admit(txid, recipient, name, height, paid, memo);
+        let Some(amount) = refund_output(paid) else {
+            tracing::info!(
+                %txid,
+                name = %name.as_str(),
+                refundable = paid.into_u64(),
+                note,
+                "payment kept"
+            );
+            return;
+        };
+        tracing::info!(
+            %txid,
+            name = %name.as_str(),
+            refundable = paid.into_u64(),
+            refund = amount.into_u64(),
+            "payment refund"
+        );
+        self.refunds.push(Refund {
+            payment: txid,
+            recipient: recipient.clone(),
+            amount,
+            name: name.clone(),
+            height,
+            note,
+            txids: Vec::new(),
+        });
     }
 
-    pub fn due(&self, tip: BlockHeight) -> Vec<RefundRequest> {
-        self.refunds_due
+    pub fn due(&self, tip: BlockHeight) -> Vec<Refund> {
+        self.refunds
             .iter()
             .filter(|refund| refund.height < tip)
             .cloned()
@@ -446,21 +436,23 @@ impl RefundQueue {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.refunds_due.is_empty()
+        self.refunds.is_empty()
     }
 
-    pub fn paid(&mut self, built: &RefundRequest) {
-        if let Some(i) = self.refunds_due.iter().position(|refund| refund == built) {
-            self.refunds_due.remove(i);
+    pub fn sent(&mut self, sent: &Refund, txid: TxId) {
+        if let Some(refund) = self.refunds.iter_mut().find(|refund| *refund == sent) {
+            refund.txids.push(txid);
         }
     }
 
-    pub fn readmit(&mut self, refund: RefundRequest) {
-        self.refunds_due.push(refund);
+    pub fn remove(&mut self, settled: &Refund) {
+        if let Some(i) = self.refunds.iter().position(|refund| refund == settled) {
+            self.refunds.remove(i);
+        }
     }
 
     pub fn truncate_to(&mut self, ancestor: BlockHeight) {
-        self.refunds_due.retain(|refund| refund.height <= ancestor);
+        self.refunds.retain(|refund| refund.height <= ancestor);
     }
 }
 

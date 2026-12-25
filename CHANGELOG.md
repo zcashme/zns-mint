@@ -1,5 +1,11 @@
 # Changelog
 
+## A refund stays in one queue until it settles (#860)
+
+2026-12-25
+
+A refund left `RefundQueue` once it was built, so the run loop kept its own `refunds_sent` list to resend it, put it back if it expired and drop it after a reorg. The queue now holds each refund, with the transactions built to pay it, from the refusal until one of them settles, so `refunds_sent`, `paid` and `readmit` are gone and `RefundRequest` is now `Refund`. When a refund is sent, resent or built again is unchanged.
+
 ## A quote is always a price (#858)
 
 2026-12-25
