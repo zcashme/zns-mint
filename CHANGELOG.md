@@ -1,5 +1,11 @@
 # Changelog
 
+## Owners' codes and buyers' codes no longer share a list (#862)
+
+2026-12-25
+
+`codes_sent` held the codes owners send back to the mint and the codes buyers add to a seller's price, so every lookup compared whole memos and clearing it had to ask both `OtpQueue` and `Market`. It now holds only owners' codes, found by the code itself, and a buyer's code is sent as soon as its sale opens, so `Market::codes` is gone. A buyer's code is sent once: if it is lost or cannot be built, it is not sent again, and the buyer can ask again when the sale expires.
+
 ## A refund stays in one queue until it settles (#860)
 
 2026-12-25
