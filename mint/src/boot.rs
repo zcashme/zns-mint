@@ -187,7 +187,7 @@ impl Boot {
             let next_height = from_height + 1;
 
             let block = source
-                .get_block(next_height)
+                .canonical_block(next_height)
                 .await
                 .expect("FATAL: block unavailable during boot sync");
 

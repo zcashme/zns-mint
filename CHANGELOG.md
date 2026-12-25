@@ -1,5 +1,11 @@
 # Changelog
 
+## Startup waits for Zebra instead of crashing (#872)
+
+2026-12-25
+
+A start reads every block since the birthday, and one failed read crashed the mint and threw all of it away. Startup now reads blocks with `canonical_block`, which waits and asks again when the error is temporary, as the run loop already did. `get_block`, which asks only once, is now private to the zcash module's chain file, so no other caller can skip the retry.
+
 ## One rule decides whether an owner's request gets a code (#870)
 
 2026-12-25
