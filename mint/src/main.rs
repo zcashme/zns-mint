@@ -11,7 +11,7 @@ use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::note::assemble::{self, Confirmation};
 use zns_mint::note::request::{self, MintInbound, Request};
-use zns_mint::note::{Name, NameNote, Term};
+use zns_mint::note::{Name, NameNote};
 use zns_mint::registry::{protection, RequestRefusal};
 use zns_mint::treasury::pricing::fetch_round;
 use zns_mint::treasury::{
@@ -574,15 +574,7 @@ async fn main() {
                             refunds.needs_access_code(txid, &ua, &name, next_height, paid);
                             continue;
                         }
-                        let Some(price) = oracle.borrow().quote(&name, term) else {
-                            tracing::info!(
-                                %txid,
-                                name = %name.as_str(),
-                                paid = paid.into_u64(),
-                                "quote above the money supply; payment kept"
-                            );
-                            continue;
-                        };
+                        let price = oracle.borrow().quote(&name, term);
                         let claim_note = match registry.authorize_claim(
                             name.clone(),
                             ua.clone(),
@@ -705,36 +697,26 @@ async fn main() {
                         };
                         let name = sent.request.name();
                         let controller = sent.controller();
-                        let rest = match &sent.request {
-                            Request::Update { term, .. } if *term != Term::Existing => {
-                                match oracle.borrow().quote(name, *term) {
-                                    Some(price) if paid >= price => Zatoshis::ZERO,
-                                    Some(price) => {
-                                        refunds.renewal_underpaid(
-                                            txid,
-                                            controller,
-                                            name,
-                                            next_height,
-                                            paid,
-                                            price,
-                                        );
-                                        continue;
-                                    }
-                                    None => {
-                                        refunds.not_authorized(
-                                            txid,
-                                            controller,
-                                            name,
-                                            next_height,
-                                            paid,
-                                        );
-                                        continue;
-                                    }
-                                }
-                            }
-                            _ => paid,
+                        let price = match &sent.request {
+                            Request::Update { term, .. } => oracle.borrow().quote(name, *term),
+                            _ => Zatoshis::ZERO,
                         };
-                        let refund_amount = refund_output(rest).unwrap_or(Zatoshis::ZERO);
+                        if paid < price {
+                            refunds.renewal_underpaid(
+                                txid,
+                                controller,
+                                name,
+                                next_height,
+                                paid,
+                                price,
+                            );
+                            continue;
+                        }
+                        let refund_amount = if price == Zatoshis::ZERO {
+                            refund_output(paid).unwrap_or(Zatoshis::ZERO)
+                        } else {
+                            Zatoshis::ZERO
+                        };
                         let authorized_name_note = match &sent.request {
                             Request::Update { name, ua, term } => registry
                                 .authorize_update(name, ua, *term, block_mtp)

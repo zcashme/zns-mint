@@ -1,5 +1,11 @@
 # Changelog
 
+## A quote is always a price (#858)
+
+2026-12-25
+
+`Oracle::quote` returned nothing for a price above the money supply, which the oracle's $1 floor and the 99-year limit already rule out, and for an update that adds no years, so a claim and a renewal each carried a branch that could not run. It now always returns a price: nothing for an update that adds no years, and never more than the money supply, so #172's rule that a quote cannot panic still holds. Prices and refunds are unchanged.
+
 ## The OTP queue remembers which payments got a code (#856)
 
 2026-12-25
