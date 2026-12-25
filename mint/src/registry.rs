@@ -297,12 +297,12 @@ impl Registry {
         })
     }
 
-    pub fn allows_challenge(
+    pub fn authorize_challenge(
         &self,
         request: &Request,
         height: BlockHeight,
         mtp: Timestamp,
-    ) -> Result<(), RequestRefusal> {
+    ) -> Result<NameNote, RequestRefusal> {
         match request {
             Request::Update { name, ua, term } => self.authorize_update(name, ua, *term, mtp),
             Request::Release { name, ua } => self.authorize_release(name, ua, mtp),
@@ -323,7 +323,6 @@ impl Registry {
                 unreachable!("a claim or a buy never has a challenge")
             }
         }
-        .map(|_| ())
     }
 
     pub fn sale_transfer(
