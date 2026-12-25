@@ -1,7 +1,9 @@
 use std::collections::VecDeque;
 use std::future::Future;
+use std::time::SystemTime;
 
 use time::Timestamp;
+use zcash_client_backend::util::Clock;
 use zcash_protocol::consensus::BlockHeight;
 
 const MTP_WINDOW: usize = 11;
@@ -70,5 +72,13 @@ impl MtpTracker {
             Timestamp::from_seconds(stamps[stamps.len() / 2] as i64)
                 .expect("block timestamp is a valid u32, always fits in Timestamp"),
         )
+    }
+}
+
+impl Clock for MtpTracker {
+    fn now(&self) -> SystemTime {
+        self.next()
+            .expect("FATAL: MTP unavailable while building a transaction")
+            .into()
     }
 }

@@ -22,6 +22,7 @@ use zcash_client_backend::fees::{
     orchard as orchard_fees, sapling as sapling_fees, ChangeError, ChangeStrategy as _,
     DustOutputPolicy,
 };
+use zcash_client_backend::util::Clock;
 use zcash_client_backend::wallet::{NoteId, ReceivedNote};
 use zcash_keys::address::UnifiedAddress;
 use zcash_primitives::transaction::builder::{self, BuildConfig, Builder, BundlePadding};
@@ -471,10 +472,11 @@ pub fn record_sent(
     transaction: &Transaction,
     target_height: BlockHeight,
     transaction_fee: Zatoshis,
+    clock: &impl Clock,
 ) {
     let sent = SentTransaction::new(
         transaction,
-        OffsetDateTime::now_utc(),
+        clock.now().into(),
         TargetHeight::from(target_height),
         TREASURY_ACCOUNT,
         &[],

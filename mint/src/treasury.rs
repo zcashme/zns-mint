@@ -27,7 +27,7 @@ use zcash_client_backend::data_api::{error, MaxSpendMode, WalletRead as _};
 use zcash_client_backend::fees::zip317::SingleOutputChangeStrategy;
 use zcash_client_backend::fees::DustOutputPolicy;
 use zcash_client_backend::proposal::{MaxTransactionSize, Proposal};
-use zcash_client_backend::util::SystemClock;
+use zcash_client_backend::util::Clock;
 use zcash_client_backend::wallet::{NoteId, OvkPolicy};
 use zcash_keys::address::Address;
 use zcash_primitives::transaction::fees::zip317::{
@@ -105,6 +105,7 @@ pub fn issue_refund(
     treasury_keys: &TreasuryKeys,
     sapling_prover: &LocalTxProver,
     refund: &Refund,
+    clock: &impl Clock,
 ) -> Result<Option<Transaction>, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
     let fee_rule = fee_rule();
     let to = ZcashAddress::from_unified(NETWORK.network_type(), refund.recipient().clone());
@@ -143,7 +144,7 @@ pub fn issue_refund(
     let txids = create_proposed_transactions::<_, _, GreedyInputSelectorError, _, FeeError, _>(
         wallet,
         &NETWORK,
-        &SystemClock,
+        clock,
         &mut UnwrapErr(SysRng),
         sapling_prover,
         sapling_prover,
@@ -236,6 +237,7 @@ pub fn sweep_to_vault(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
     sapling_prover: &LocalTxProver,
+    clock: &impl Clock,
 ) -> Result<Option<Transaction>, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
     let fee_rule = fee_rule();
     let Some(proposal) = propose_vault_sweep(wallet, &fee_rule)? else {
@@ -246,7 +248,7 @@ pub fn sweep_to_vault(
     let txids = create_proposed_transactions::<_, _, GreedyInputSelectorError, _, FeeError, _>(
         wallet,
         &NETWORK,
-        &SystemClock,
+        clock,
         &mut UnwrapErr(SysRng),
         sapling_prover,
         sapling_prover,
@@ -273,6 +275,7 @@ fn challenge(
     sapling_prover: &LocalTxProver,
     controller: &unified::Address,
     memo: MemoBytes,
+    clock: &impl Clock,
 ) -> Result<Transaction, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
     let fee_rule = fee_rule();
     let payment = Payment::new(
@@ -317,7 +320,7 @@ fn challenge(
     >(
         wallet,
         &NETWORK,
-        &SystemClock,
+        clock,
         &mut UnwrapErr(SysRng),
         sapling_prover,
         sapling_prover,
@@ -334,6 +337,7 @@ fn challenge(
         .expect("FATAL: challenge transaction was not recorded"))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn relay(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
@@ -342,8 +346,9 @@ pub async fn relay(
     to: &unified::Address,
     memo: MemoBytes,
     name: &Name,
+    clock: &impl Clock,
 ) -> Option<TxId> {
-    let transaction = match challenge(wallet, treasury_keys, sapling_prover, to, memo) {
+    let transaction = match challenge(wallet, treasury_keys, sapling_prover, to, memo, clock) {
         Ok(transaction) => transaction,
         Err(error) => {
             tracing::warn!(%error, name = %name.as_str(), "OTP not built");
