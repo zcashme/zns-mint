@@ -6,7 +6,7 @@ mod refund;
 
 pub use market::{transparent_payments, BuyOtp, Market, MarketRefusal};
 pub use otp::{read_response, OtpChallenge, OtpCode, OtpQueue, Response, D_OTP, MAX_ATTEMPTS};
-pub use refund::{refund_output, RefundQueue, RefundRequest, CHALLENGE_FEE};
+pub use refund::{refund_output, Refund, RefundQueue, CHALLENGE_FEE};
 
 use std::convert::Infallible;
 
@@ -104,7 +104,7 @@ pub fn issue_refund(
     wallet: &mut Wallet<Network>,
     treasury_keys: &TreasuryKeys,
     sapling_prover: &LocalTxProver,
-    refund: &RefundRequest,
+    refund: &Refund,
 ) -> Result<Option<Transaction>, BuildFailure<TreasuryProposalError, TreasuryBuildError>> {
     let fee_rule = fee_rule();
     let to = ZcashAddress::from_unified(NETWORK.network_type(), refund.recipient().clone());
