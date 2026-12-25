@@ -231,7 +231,7 @@ pub struct OtpChallenge {
     pub code: OtpCode,
     pub expires_at: Timestamp,
     pub attempts: u32,
-    txid: TxId,
+    txids: Vec<TxId>,
     controller: unified::Address,
 }
 
@@ -270,15 +270,19 @@ impl OtpChallenge {
         MemoBytes::from_bytes(text.as_bytes()).expect("a Relay is shorter than its Name Note")
     }
 
-    pub fn txid(&self) -> TxId {
-        self.txid
+    pub fn txids(&self) -> &[TxId] {
+        &self.txids
+    }
+
+    pub fn is_active(&self, mtp: Timestamp) -> bool {
+        mtp < self.expires_at && self.attempts < MAX_ATTEMPTS
     }
 
     pub fn controller(&self) -> &unified::Address {
         &self.controller
     }
 
-    fn answered_as(&self, response: &Response) -> bool {
+    pub fn answered_as(&self, response: &Response) -> bool {
         match (&self.request, response) {
             (Request::Update { name, ua, .. }, Response::Update { name: n, ua: u, .. })
             | (Request::Release { name, ua }, Response::Release { name: n, ua: u, .. })
@@ -326,25 +330,23 @@ pub struct OtpQueue {
 }
 
 impl OtpQueue {
-    pub fn holds_name(&self, name: &Name) -> bool {
-        self.challenges
-            .iter()
-            .any(|challenge| challenge.request.name() == name)
-    }
-
     pub fn open(
         &mut self,
         request: Request,
         txid: TxId,
         controller: unified::Address,
         mtp: Timestamp,
-    ) -> OtpChallenge {
-        if let Some(open) = self
-            .challenges
-            .iter()
-            .find(|challenge| challenge.request.same_challenge(&request))
-        {
-            return open.clone();
+    ) -> Option<OtpChallenge> {
+        if self.challenges.iter().any(|challenge| {
+            challenge.request.same_challenge(&request) && challenge.txids.contains(&txid)
+        }) {
+            return None;
+        }
+        if let Some(active) = self.challenges.iter_mut().find(|challenge| {
+            challenge.is_active(mtp) && challenge.request.same_challenge(&request)
+        }) {
+            active.txids.push(txid);
+            return None;
         }
         let code = loop {
             let code = OtpCode::generate();
@@ -361,66 +363,39 @@ impl OtpQueue {
             code,
             expires_at: mtp + Duration::seconds(D_OTP),
             attempts: 0,
-            txid,
+            txids: vec![txid],
             controller,
         };
         self.challenges.push(challenge.clone());
-        challenge
-    }
-
-    pub fn paid_by(&mut self, request: &Request, txid: TxId) {
-        if let Some(challenge) = self
-            .challenges
-            .iter_mut()
-            .find(|challenge| challenge.request.same_challenge(request))
-        {
-            challenge.txid = txid;
-        }
-    }
-
-    pub fn sent_to(&mut self, request: &Request, controller: &unified::Address) {
-        for challenge in &mut self.challenges {
-            if challenge.request.same_challenge(request) {
-                challenge.controller = controller.clone();
-            }
-        }
+        Some(challenge)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &OtpChallenge> {
         self.challenges.iter()
     }
 
-    pub fn answer(
-        &mut self,
-        response: &Response,
-        sent: impl Fn(&OtpChallenge) -> bool,
-        mined: impl FnOnce(TxId) -> bool,
-    ) -> Option<OtpChallenge> {
-        let index = self
+    pub fn answer(&mut self, response: &Response, mtp: Timestamp) -> Option<OtpChallenge> {
+        let challenge = self
             .challenges
-            .iter()
-            .position(|challenge| sent(challenge) && challenge.answered_as(response))?;
-        let challenge = &mut self.challenges[index];
+            .iter_mut()
+            .find(|challenge| challenge.is_active(mtp) && challenge.answered_as(response))?;
         if bool::from(challenge.code.0.ct_eq(&response.code().0)) {
-            return mined(challenge.txid).then(|| self.challenges.remove(index));
+            challenge.expires_at = mtp;
+            return Some(challenge.clone());
         }
         challenge.attempts += 1;
-        if challenge.attempts >= MAX_ATTEMPTS {
-            self.challenges.remove(index);
-        }
         None
     }
 
-    pub fn expire(&mut self, mtp: Timestamp) -> Vec<OtpChallenge> {
-        let (live, expired) = std::mem::take(&mut self.challenges)
-            .into_iter()
-            .partition(|challenge| mtp < challenge.expires_at);
-        self.challenges = live;
-        expired
+    pub fn retain(&mut self, keep: impl FnMut(&OtpChallenge) -> bool) {
+        self.challenges.retain(keep);
     }
 
-    pub fn remove(&mut self, name: &Name) {
-        self.challenges
-            .retain(|challenge| challenge.request.name() != name);
+    pub fn close(&mut self, name: &Name, mtp: Timestamp) {
+        for challenge in &mut self.challenges {
+            if challenge.request.name() == name {
+                challenge.expires_at = challenge.expires_at.min(mtp);
+            }
+        }
     }
 }
