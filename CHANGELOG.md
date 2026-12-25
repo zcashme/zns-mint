@@ -1,5 +1,11 @@
 # Changelog
 
+## A refused buy shows the reservation's own time (#864)
+
+2026-12-25
+
+The refund for a buy of a reserved name added an estimated lag of about 6 minutes to the MTP time the reservation ends, so the message showed a time the mint does not use and nobody can check against the chain. It now shows that MTP time as it is. MTP runs a few minutes behind a wall clock, so the name is free slightly later than a reader may expect; when a reservation ends is unchanged.
+
 ## Owners' codes and buyers' codes no longer share a list (#862)
 
 2026-12-25

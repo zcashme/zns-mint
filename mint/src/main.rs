@@ -491,12 +491,6 @@ async fn main() {
                                 )
                             }
                         };
-                        let lag = time::Duration::try_from(target_time_between(
-                            &NETWORK,
-                            next_height.saturating_sub(MTP_LAG_BLOCKS),
-                            next_height,
-                        ))
-                        .expect("the MTP lag is a few minutes");
                         match opened {
                             Ok(otp) => {
                                 challenges.close(&name, block_mtp);
@@ -523,7 +517,7 @@ async fn main() {
                                     &name,
                                     next_height,
                                     paid,
-                                    until + lag,
+                                    until,
                                 );
                             }
                             Err(MarketRefusal::HeldByYou { until }) => {
@@ -538,7 +532,7 @@ async fn main() {
                                     &name,
                                     next_height,
                                     paid,
-                                    until + lag,
+                                    until,
                                 );
                             }
                             Err(MarketRefusal::Sold) => {
