@@ -64,9 +64,12 @@ pub(super) async fn require_anchor_on_chain(source: &CanonicalBlockSource, manif
         birthday,
         ..
     } = *manifest;
-    let block = source.get_block(birthday).await.unwrap_or_else(|error| {
-        panic!("FATAL: cannot fetch block at the manifest birthday {birthday}: {error}")
-    });
+    let block = source
+        .canonical_block(birthday)
+        .await
+        .unwrap_or_else(|error| {
+            panic!("FATAL: cannot fetch block at the manifest birthday {birthday}: {error}")
+        });
     assert!(
         block.vtx().iter().any(|tx| tx.txid() == anchor_txid),
         "FATAL: ceremony anchor {anchor_txid} is not mined at the manifest birthday {birthday}"

@@ -193,7 +193,7 @@ impl CanonicalBlockSource {
         }
     }
 
-    pub async fn get_block(&self, height: BlockHeight) -> Result<Block, TransportError> {
+    async fn get_block(&self, height: BlockHeight) -> Result<Block, TransportError> {
         let fetched = self.chain.clone().block_and_hash(height).await?;
         block_from_wire(&fetched.data, &NETWORK, height)
     }
