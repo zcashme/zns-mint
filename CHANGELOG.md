@@ -1,5 +1,11 @@
 # Changelog
 
+## The mint builds its transactions on MTP (#866)
+
+2026-12-25
+
+Refunds, codes and the vault sweep were built with the computer's clock, which upstream uses to refuse an address past its own expiry time, so whoever ran the machine could move that clock and stop those payments. `MtpTracker` is now the clock upstream is given, and it also stamps each Name Note's wallet entry, so the mint no longer reads the computer's clock. MTP runs a few minutes behind, so an address can still be paid for a few minutes after it expires.
+
 ## A refused buy shows the reservation's own time (#864)
 
 2026-12-25

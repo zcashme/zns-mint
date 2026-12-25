@@ -175,6 +175,7 @@ async fn main() {
                 &ua,
                 challenge.encode(&NETWORK),
                 challenge.request.name(),
+                &mtp,
             )
             .await
             {
@@ -502,6 +503,7 @@ async fn main() {
                                     &otp.ua,
                                     otp.encode(&NETWORK),
                                     &otp.name,
+                                    &mtp,
                                 )
                                 .await;
                             }
@@ -960,6 +962,7 @@ async fn main() {
                 challenge.controller(),
                 challenge.encode(&NETWORK),
                 name,
+                &mtp,
             )
             .await
             {
@@ -1096,7 +1099,7 @@ async fn main() {
                 }
             };
 
-            assemble::record_sent(&mut wallet, &transaction, target_height, fee);
+            assemble::record_sent(&mut wallet, &transaction, target_height, fee, &mtp);
             notes_sent.push((transaction.txid(), note.clone(), confirmation.clone()));
             if source.submit(&transaction, "NameNote").await {
                 tracing::info!(
@@ -1135,7 +1138,7 @@ async fn main() {
                 source.submit(&tx, "refund").await;
                 continue;
             }
-            match issue_refund(&mut wallet, &keys.treasury, &sapling_prover, &refund) {
+            match issue_refund(&mut wallet, &keys.treasury, &sapling_prover, &refund, &mtp) {
                 Ok(Some(tx)) => {
                     refunds.sent(&refund, tx.txid());
                     source.submit(&tx, "refund").await;
@@ -1153,7 +1156,7 @@ async fn main() {
         }
 
         if today > previous_day && refunds.is_empty() {
-            match sweep_to_vault(&mut wallet, &keys.treasury, &sapling_prover) {
+            match sweep_to_vault(&mut wallet, &keys.treasury, &sapling_prover, &mtp) {
                 Ok(Some(tx)) => {
                     source.submit(&tx, "vault sweep").await;
                 }
