@@ -1,5 +1,11 @@
 # Changelog
 
+## The OTP queue remembers which payments got a code (#856)
+
+2026-12-25
+
+A challenge left the queue as soon as it ended, so the run loop kept its own `challenged` list to stop one payment getting two codes, and a mempool copy read after its block could still get a second one. A challenge now holds every payment made for it and stays until they are all mined, `open` refuses a payment it already has, and the mempool skips a mined payment, so the list, `holds_name`, `paid_by` and `sent_to` are gone. A block's requests are read before its responses, two different requests in one transaction each get a code, and a code is not sent once its name has changed controller.
+
 ## A reorg no longer strands a paid name, a paid sale or a refund (#854)
 
 2026-12-24

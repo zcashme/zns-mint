@@ -70,16 +70,17 @@ async fn main() {
     let (table_tx, protected_names) = watch::channel(protected_names);
     let mut refunds_sent: Vec<(TxId, RefundRequest)> = Vec::new();
     let mut codes_sent: Vec<(TxId, MemoBytes)> = Vec::new();
-    let mut challenged: Vec<(TxId, Name)> = Vec::new();
     let mut notes_sent: Vec<(TxId, NameNote, Confirmation)> = Vec::new();
     'run: loop {
         let unlanded = name_notes.unlanded(&registry);
+        let mtp_now = mtp.next().expect("FATAL: MTP unavailable before a tick");
         metrics::requests_in_flight(
             challenges
                 .iter()
                 .filter(|challenge| {
                     let memo = challenge.encode(&NETWORK);
-                    !codes_sent.iter().any(|(_, sent)| *sent == memo)
+                    challenge.is_active(mtp_now)
+                        && !codes_sent.iter().any(|(_, sent)| *sent == memo)
                 })
                 .map(|challenge| challenge.request.name())
                 .chain(market.names())
@@ -88,7 +89,7 @@ async fn main() {
                 .iter()
                 .filter(|challenge| {
                     let memo = challenge.encode(&NETWORK);
-                    codes_sent.iter().any(|(_, sent)| *sent == memo)
+                    challenge.is_active(mtp_now) && codes_sent.iter().any(|(_, sent)| *sent == memo)
                 })
                 .map(|challenge| challenge.request.name()),
         );
@@ -116,7 +117,13 @@ async fn main() {
                 continue;
             };
             let txid = tx.txid();
-            if challenged.iter().any(|(sent, _)| *sent == txid) {
+            if wallet
+                .get_tx_height(txid)
+                .is_ok_and(|height| height.is_some())
+                || challenges
+                    .iter()
+                    .any(|challenge| challenge.txids().contains(&txid))
+            {
                 continue;
             }
             if tx
@@ -125,9 +132,6 @@ async fn main() {
             {
                 continue;
             }
-            let mtp_now = mtp
-                .next()
-                .expect("FATAL: MTP unavailable before a mempool relay");
             let target_height = tip + 1;
             let candidate = request::decrypt_treasury_transaction(&tx, tip, &keys.treasury)
                 .into_iter()
@@ -143,7 +147,10 @@ async fn main() {
                 })
                 .find_map(|(request, paid)| {
                     let name = request.name();
-                    if challenges.holds_name(name)
+                    let challenged = challenges.iter().any(|challenge| {
+                        challenge.is_active(mtp_now) && challenge.request.name() == name
+                    });
+                    if challenged
                         || !market.allows_transition(name)
                         || name_notes.note_pending(name, &registry)
                         || paid < CHALLENGE_FEE
@@ -160,8 +167,9 @@ async fn main() {
             let Some((request, ua)) = candidate else {
                 continue;
             };
-            let challenge = challenges.open(request, txid, ua.clone(), mtp_now);
-            challenged.push((txid, challenge.request.name().clone()));
+            let Some(challenge) = challenges.open(request, txid, ua.clone(), mtp_now) else {
+                continue;
+            };
             let memo = challenge.encode(&NETWORK);
             if let Some(code_txid) = relay(
                 &mut wallet,
@@ -174,7 +182,6 @@ async fn main() {
             )
             .await
             {
-                challenges.sent_to(&challenge.request, &ua);
                 codes_sent.push((code_txid, memo));
             }
         };
@@ -251,7 +258,6 @@ async fn main() {
             .expect("FATAL: MTP reconstruction after reorg failed");
             challenges = OtpQueue::default();
             codes_sent.clear();
-            challenged.clear();
             market.rewind_to(rewound);
             name_notes.rewind_to(rewound);
             name_notes.drop_predecessor_spent(&registry);
@@ -293,7 +299,7 @@ async fn main() {
                 continue 'run;
             }
             let payments = transparent_payments(&block);
-            let (arrivals, block_mtp) = sync::apply(
+            let (mut arrivals, block_mtp) = sync::apply(
                 &keys,
                 block,
                 next_height,
@@ -302,48 +308,22 @@ async fn main() {
                 &mut mtp,
             );
             name_notes.drop_predecessor_spent(&registry);
-            let dead_relays = challenges
-                .expire(block_mtp)
-                .into_iter()
-                .filter(|challenge| {
-                    codes_sent
-                        .iter()
-                        .any(|(_, sent)| *sent == challenge.encode(&NETWORK))
-                        && !wallet
-                            .get_tx_height(challenge.txid())
-                            .is_ok_and(|height| height.is_some())
-                })
-                .count();
-            metrics::dead_relays(dead_relays);
             let trigger = next_height + 1;
             let trigger_mtp = mtp
                 .next()
                 .expect("FATAL: MTP unavailable at the applied block");
-            for (txid, inbound, paid) in &arrivals {
-                let MintInbound::Request(
-                    request @ (Request::Update { .. } | Request::Release { .. }),
-                ) = inbound
-                else {
-                    continue;
-                };
-                let name = request.name();
-                if !market.allows_transition(name)
-                    || name_notes.note_pending(name, &registry)
-                    || registry
-                        .allows_challenge(request, trigger, trigger_mtp)
-                        .is_err()
-                    || *paid < CHALLENGE_FEE
-                {
-                    continue;
-                }
-                if challenges
-                    .iter()
-                    .any(|challenge| challenge.request.same_challenge(request))
-                {
-                    challenged.push((*txid, request.name().clone()));
-                }
-                challenges.paid_by(request, *txid);
-            }
+            arrivals.sort_by_key(|(_, inbound, _)| {
+                !matches!(
+                    inbound,
+                    MintInbound::Request(
+                        Request::Update { .. }
+                            | Request::Release { .. }
+                            | Request::List { .. }
+                            | Request::Auction { .. }
+                            | Request::Delist { .. }
+                    )
+                )
+            });
             market.expire(block_mtp);
             market.reconcile(&registry);
             for (txid, inbound, paid) in arrivals {
@@ -352,12 +332,6 @@ async fn main() {
                         request @ (Request::List { .. } | Request::Auction { .. }),
                     ) => {
                         let name = request.name();
-                        if challenged
-                            .iter()
-                            .any(|(sent, challenged)| *sent == txid && challenged == name)
-                        {
-                            continue;
-                        }
                         let listing = match &request {
                             Request::List {
                                 name,
@@ -410,17 +384,9 @@ async fn main() {
                             );
                             continue;
                         }
-                        challenges.open(request.clone(), txid, request.ua().clone(), trigger_mtp);
-                        challenges.paid_by(&request, txid);
-                        challenged.push((txid, name.clone()));
+                        challenges.open(request.clone(), txid, request.ua().clone(), block_mtp);
                     }
                     MintInbound::Request(Request::Delist { name, ua }) => {
-                        if challenged
-                            .iter()
-                            .any(|(sent, challenged)| *sent == txid && *challenged == name)
-                        {
-                            continue;
-                        }
                         if let Err(refusal) = registry.authorize_delist(&name, &ua, trigger_mtp) {
                             tracing::info!(
                                 %txid,
@@ -447,9 +413,7 @@ async fn main() {
                         }
                         let controller = ua.clone();
                         let request = Request::Delist { name, ua };
-                        challenges.open(request.clone(), txid, controller, trigger_mtp);
-                        challenges.paid_by(&request, txid);
-                        challenged.push((txid, request.name().clone()));
+                        challenges.open(request.clone(), txid, controller, block_mtp);
                     }
                     MintInbound::Request(Request::Buy { name, ua: buyer }) => {
                         if keys.registry.receives(&buyer) {
@@ -539,7 +503,7 @@ async fn main() {
                         ))
                         .expect("the MTP lag is a few minutes");
                         match opened {
-                            Ok(_) => challenges.remove(&name),
+                            Ok(_) => challenges.close(&name, block_mtp),
                             Err(MarketRefusal::Held { until }) => {
                                 tracing::info!(
                                     %txid,
@@ -660,7 +624,7 @@ async fn main() {
                         }
                         let confirmation = Confirmation::claimed(&claim_note, txid, paid);
                         if name_notes.admit(next_height, claim_note, confirmation, &registry) {
-                            challenges.remove(&name);
+                            challenges.close(&name, block_mtp);
                         } else {
                             refunds.claim_came_first(txid, &ua, &name, next_height, paid);
                         }
@@ -668,12 +632,6 @@ async fn main() {
                     MintInbound::Request(
                         request @ (Request::Update { .. } | Request::Release { .. }),
                     ) => {
-                        if challenged
-                            .iter()
-                            .any(|(sent, name)| *sent == txid && name == request.name())
-                        {
-                            continue;
-                        }
                         if let Request::Update { ua, .. } = &request {
                             if keys.registry.receives(ua) {
                                 tracing::info!(
@@ -717,29 +675,31 @@ async fn main() {
                             );
                             continue;
                         }
-                        challenges.open(request.clone(), txid, record.ua().clone(), trigger_mtp);
-                        challenges.paid_by(&request, txid);
-                        challenged.push((txid, request.name().clone()));
+                        challenges.open(request.clone(), txid, record.ua().clone(), block_mtp);
                     }
                     MintInbound::Response(response) => {
                         let (name, ua) = (response.name(), response.ua());
                         if !market.allows_transition(name) {
-                            challenges.remove(name);
+                            challenges.close(name, block_mtp);
                             refunds.buy_in_progress(txid, ua, name, next_height, paid);
                             continue;
                         }
-                        let Some(sent) = challenges.answer(
-                            &response,
-                            |challenge| {
-                                let memo = challenge.encode(&NETWORK);
-                                codes_sent.iter().any(|(_, sent)| *sent == memo)
-                            },
-                            |request| {
-                                wallet
-                                    .get_tx_height(request)
-                                    .is_ok_and(|height| height.is_some())
-                            },
-                        ) else {
+                        let paid_for = challenges.iter().any(|challenge| {
+                            challenge.is_active(block_mtp)
+                                && challenge.answered_as(&response)
+                                && codes_sent
+                                    .iter()
+                                    .any(|(_, sent)| *sent == challenge.encode(&NETWORK))
+                                && challenge.txids().iter().any(|request| {
+                                    wallet
+                                        .get_tx_height(*request)
+                                        .is_ok_and(|height| height.is_some())
+                                })
+                        });
+                        let Some(sent) = paid_for
+                            .then(|| challenges.answer(&response, block_mtp))
+                            .flatten()
+                        else {
                             refunds.code_not_matched(txid, ua, name, next_height, paid);
                             continue;
                         };
@@ -884,7 +844,7 @@ async fn main() {
                                 "voluntary release authorized"
                             );
                         }
-                        challenges.remove(name);
+                        challenges.close(name, block_mtp);
                     }
                     MintInbound::Unrecognized => {
                         tracing::info!(
@@ -941,19 +901,36 @@ async fn main() {
             .into_u64();
         metrics::snapshot(tip, treasury_zats, oracle.borrow().current().into_u64());
 
-        challenged.retain(|(txid, _)| {
-            !wallet
-                .get_tx_height(*txid)
-                .is_ok_and(|height| height.is_some())
+        challenges.retain(|challenge| {
+            challenge.is_active(mtp_now)
+                || challenge.txids().iter().any(|txid| {
+                    !wallet
+                        .get_tx_height(*txid)
+                        .is_ok_and(|height| height.is_some())
+                })
         });
+        let dead_relays = challenges
+            .iter()
+            .filter(|challenge| {
+                !challenge.is_active(mtp_now)
+                    && codes_sent
+                        .iter()
+                        .any(|(_, sent)| *sent == challenge.encode(&NETWORK))
+                    && !challenge.txids().iter().any(|txid| {
+                        wallet
+                            .get_tx_height(*txid)
+                            .is_ok_and(|height| height.is_some())
+                    })
+            })
+            .count();
+        metrics::dead_relays(dead_relays);
 
         let buy_codes = market.codes();
         let mut unmined_codes = Vec::new();
         codes_sent.retain(|(code_txid, sent)| {
-            if !challenges
-                .iter()
-                .any(|challenge| challenge.encode(&NETWORK) == *sent)
-                && !buy_codes.iter().any(|otp| otp.encode(&NETWORK) == *sent)
+            if !challenges.iter().any(|challenge| {
+                challenge.is_active(mtp_now) && challenge.encode(&NETWORK) == *sent
+            }) && !buy_codes.iter().any(|otp| otp.encode(&NETWORK) == *sent)
             {
                 return false;
             }
@@ -977,35 +954,36 @@ async fn main() {
             source.submit(&tx, "otp").await;
         }
 
-        let unsent: Vec<(Request, MemoBytes)> = challenges
-            .iter()
-            .map(|challenge| (challenge.request.clone(), challenge.encode(&NETWORK)))
-            .filter(|(_, memo)| !codes_sent.iter().any(|(_, sent)| sent == memo))
-            .collect();
-        for (request, memo) in unsent {
+        for challenge in challenges.iter() {
+            let memo = challenge.encode(&NETWORK);
+            if !challenge.is_active(mtp_now) || codes_sent.iter().any(|(_, sent)| *sent == memo) {
+                continue;
+            }
+            let request = &challenge.request;
             let name = request.name();
             if !market.allows_transition(name) || name_notes.note_pending(name, &registry) {
                 continue;
             }
-            let Some(record) = registry.record(name).filter(|_| {
-                registry
-                    .allows_challenge(&request, target_height, mtp_now)
-                    .is_ok()
-            }) else {
+            if registry
+                .record(name)
+                .is_none_or(|record| record.ua() != challenge.controller())
+                || registry
+                    .allows_challenge(request, target_height, mtp_now)
+                    .is_err()
+            {
                 continue;
-            };
+            }
             if let Some(code_txid) = relay(
                 &mut wallet,
                 &keys.treasury,
                 &sapling_prover,
                 &source,
-                record.ua(),
+                challenge.controller(),
                 memo.clone(),
                 name,
             )
             .await
             {
-                challenges.sent_to(&request, record.ua());
                 codes_sent.push((code_txid, memo));
             }
         }
@@ -1033,7 +1011,7 @@ async fn main() {
         for (note, paid_at, confirmation) in market.poll(&registry, tip) {
             let name = note.name().clone();
             if name_notes.admit(paid_at, note, confirmation, &registry) {
-                challenges.remove(&name);
+                challenges.close(&name, mtp_now);
             }
         }
 
@@ -1079,7 +1057,7 @@ async fn main() {
             tracing::info!(name = %name.as_str(), "lifecycle release authorized");
             let confirmation = Confirmation::expired(&release_note);
             if name_notes.admit(tip, release_note, confirmation, &registry) {
-                challenges.remove(&name);
+                challenges.close(&name, mtp_now);
             }
         }
 
