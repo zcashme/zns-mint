@@ -9,9 +9,7 @@ pub(crate) fn fatal(log: &str) -> bool {
 const REFUSALS: &[&str] = &[
     "payment kept",
     "payment refund",
-    "challenge not authorized",
-    "challenge kept",
-    "below the challenge fee",
+    "challenge fee kept",
     "non-request payment",
 ];
 

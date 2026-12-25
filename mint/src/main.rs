@@ -304,7 +304,6 @@ async fn main() {
                 &mut mtp,
             );
             name_notes.drop_predecessor_spent(&registry);
-            let trigger = next_height + 1;
             let trigger_mtp = mtp
                 .next()
                 .expect("FATAL: MTP unavailable at the applied block");
@@ -324,93 +323,6 @@ async fn main() {
             market.reconcile(&registry);
             for (txid, inbound, paid) in arrivals {
                 match inbound {
-                    MintInbound::Request(
-                        request @ (Request::List { .. } | Request::Auction { .. }),
-                    ) => {
-                        let name = request.name();
-                        let listing = match &request {
-                            Request::List {
-                                name,
-                                ua,
-                                pay_to,
-                                price,
-                            } => registry.authorize_list(name, ua, *pay_to, *price, trigger_mtp),
-                            Request::Auction {
-                                name,
-                                ua,
-                                pay_to,
-                                terms,
-                            } => registry.authorize_auction(
-                                name,
-                                ua,
-                                *pay_to,
-                                terms,
-                                trigger_mtp,
-                                next_height,
-                            ),
-                            Request::Claim { .. }
-                            | Request::Update { .. }
-                            | Request::Release { .. }
-                            | Request::Delist { .. }
-                            | Request::Buy { .. } => {
-                                unreachable!("only a list or an auction reaches this arm")
-                            }
-                        };
-                        if let Err(refusal) = listing {
-                            tracing::info!(
-                                %txid,
-                                name = %name.as_str(),
-                                "list fee kept: {refusal}"
-                            );
-                            continue;
-                        }
-                        if paid < CHALLENGE_FEE || name_notes.note_pending(name, &registry) {
-                            tracing::info!(
-                                %txid,
-                                name = %name.as_str(),
-                                "list fee kept: listing not opened"
-                            );
-                            continue;
-                        }
-                        if !market.allows_transition(name) {
-                            tracing::info!(
-                                %txid,
-                                name = %name.as_str(),
-                                "list fee kept: a buy is open"
-                            );
-                            continue;
-                        }
-                        challenges.open(request.clone(), txid, request.ua().clone(), block_mtp);
-                    }
-                    MintInbound::Request(Request::Delist { name, ua }) => {
-                        if let Err(refusal) = registry.authorize_delist(&name, &ua, trigger_mtp) {
-                            tracing::info!(
-                                %txid,
-                                name = %name.as_str(),
-                                "delist fee kept: {refusal}"
-                            );
-                            continue;
-                        }
-                        if paid < CHALLENGE_FEE || name_notes.note_pending(&name, &registry) {
-                            tracing::info!(
-                                %txid,
-                                name = %name.as_str(),
-                                "delist fee kept: listing unchanged"
-                            );
-                            continue;
-                        }
-                        if !market.allows_transition(&name) {
-                            tracing::info!(
-                                %txid,
-                                name = %name.as_str(),
-                                "delist fee kept: a buy is open"
-                            );
-                            continue;
-                        }
-                        let controller = ua.clone();
-                        let request = Request::Delist { name, ua };
-                        challenges.open(request.clone(), txid, controller, block_mtp);
-                    }
                     MintInbound::Request(Request::Buy { name, ua: buyer }) => {
                         if keys.registry.receives(&buyer) {
                             tracing::info!(
@@ -625,48 +537,58 @@ async fn main() {
                         }
                     }
                     MintInbound::Request(
-                        request @ (Request::Update { .. } | Request::Release { .. }),
+                        request @ (Request::Update { .. }
+                        | Request::Release { .. }
+                        | Request::List { .. }
+                        | Request::Auction { .. }
+                        | Request::Delist { .. }),
                     ) => {
-                        if let Request::Update { ua, .. } = &request {
-                            if keys.registry.receives(ua) {
-                                tracing::info!(
-                                    %txid,
-                                    name = %request.name().as_str(),
-                                    paid = paid.into_u64(),
-                                    "update to a Registry address; payment kept"
-                                );
-                                continue;
-                            }
-                        }
-                        if !market.allows_transition(request.name()) {
+                        let name = request.name();
+                        if matches!(&request, Request::Update { ua, .. } if keys.registry.receives(ua))
+                        {
                             tracing::info!(
                                 %txid,
-                                name = %request.name().as_str(),
-                                "challenge kept: a buy is open"
+                                name = %name.as_str(),
+                                paid = paid.into_u64(),
+                                "challenge fee kept: a Registry address"
                             );
                             continue;
                         }
-                        let name = request.name();
-                        let Some(record) = registry.record(name).filter(|_| {
-                            !name_notes.note_pending(name, &registry)
-                                && registry
-                                    .authorize_challenge(&request, trigger, trigger_mtp)
-                                    .is_ok()
-                        }) else {
+                        let Some(record) = registry.record(name) else {
                             tracing::info!(
                                 %txid,
-                                name = %request.name().as_str(),
+                                name = %name.as_str(),
                                 paid = paid.into_u64(),
-                                "challenge not authorized"
+                                "challenge fee kept: the name is not registered"
                             );
                             continue;
                         };
-                        if paid < CHALLENGE_FEE {
+                        if let Err(refusal) =
+                            registry.authorize_challenge(&request, next_height, trigger_mtp)
+                        {
                             tracing::info!(
                                 %txid,
-                                name = %request.name().as_str(),
+                                name = %name.as_str(),
                                 paid = paid.into_u64(),
-                                "below the challenge fee"
+                                "challenge fee kept: {refusal}"
+                            );
+                            continue;
+                        }
+                        if !market.allows_transition(name) {
+                            tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                paid = paid.into_u64(),
+                                "challenge fee kept: a buy is open"
+                            );
+                            continue;
+                        }
+                        if paid < CHALLENGE_FEE || name_notes.note_pending(name, &registry) {
+                            tracing::info!(
+                                %txid,
+                                name = %name.as_str(),
+                                paid = paid.into_u64(),
+                                "challenge fee kept: challenge not opened"
                             );
                             continue;
                         }

@@ -1,5 +1,11 @@
 # Changelog
 
+## One rule decides whether an owner's request gets a code (#870)
+
+2026-12-25
+
+The run loop wrote that rule out three times for requests in a block, once for list and auction, once for delist, and once for update and release. All five now go through one block, as they already did from the mempool, and the same requests get a code as before. Every refusal there is logged as "challenge fee kept", with its reason.
+
 ## The registry hands over the Name Note it authorizes (#868)
 
 2026-12-25
