@@ -47,7 +47,6 @@ pub(crate) type TreeError = ShardTreeError<Infallible>;
 
 pub struct Wallet<P: Parameters> {
     network: P,
-    account_birthdays: BTreeMap<AccountId, BlockHeight>,
     ufvks: BTreeMap<AccountId, UnifiedFullViewingKey>,
 
     scanning_keys: ScanningKeys<AccountId, (AccountId, Scope)>,
@@ -99,13 +98,11 @@ impl<P: Parameters> Wallet<P> {
     ) -> Result<Self, TreeError> {
         let ufvks: BTreeMap<AccountId, UnifiedFullViewingKey> = ufvks.into_iter().collect();
         let scanning_keys = ScanningKeys::from_account_ufvks(ufvks.clone());
-        let account_birthdays = ufvks.keys().map(|&id| (id, birthday.height())).collect();
         let chain_state = birthday.prior_chain_state().clone();
         let mut wallet = Self {
             network,
             ufvks,
             scanning_keys,
-            account_birthdays,
             blocks: BTreeMap::new(),
             birthday,
             transactions: BTreeMap::new(),
@@ -140,14 +137,6 @@ impl<P: Parameters> Wallet<P> {
 
     pub fn scanning_keys(&self) -> &ScanningKeys<AccountId, (AccountId, Scope)> {
         &self.scanning_keys
-    }
-
-    pub(crate) fn birthday_of(&self, account: AccountId) -> Option<BlockHeight> {
-        self.account_birthdays.get(&account).copied()
-    }
-
-    pub(crate) fn wallet_birthday(&self) -> Option<BlockHeight> {
-        self.account_birthdays.values().copied().min()
     }
 
     pub fn block_hash_at(&self, height: BlockHeight) -> Option<BlockHash> {

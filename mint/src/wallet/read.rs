@@ -226,8 +226,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         account_id: Self::AccountId,
     ) -> Result<Option<Self::Account>, Self::Error> {
         Ok(self.ufvks.get(&account_id).and_then(|ufvk| {
-            let birthday = self.birthday_of(account_id)?;
-            FixedAccount::from_ufvk(account_id, ufvk.clone(), birthday)
+            FixedAccount::from_ufvk(account_id, ufvk.clone(), self.birthday.height())
         }))
     }
 
@@ -263,10 +262,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         let queried = ufvk.to_unified_incoming_viewing_key();
         Ok(self.ufvks.iter().find_map(|(id, ufvk)| {
             (ufvk.to_unified_incoming_viewing_key() == queried)
-                .then(|| {
-                    let birthday = self.birthday_of(*id)?;
-                    FixedAccount::from_ufvk(*id, ufvk.clone(), birthday)
-                })
+                .then(|| FixedAccount::from_ufvk(*id, ufvk.clone(), self.birthday.height()))
                 .flatten()
         }))
     }
@@ -294,12 +290,15 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
     }
 
     fn get_account_birthday(&self, account: Self::AccountId) -> Result<BlockHeight, Self::Error> {
-        self.birthday_of(account)
-            .ok_or(WalletError::AccountUnknown(account))
+        if self.ufvks.contains_key(&account) {
+            Ok(self.birthday.height())
+        } else {
+            Err(WalletError::AccountUnknown(account))
+        }
     }
 
     fn get_wallet_birthday(&self) -> Result<Option<BlockHeight>, Self::Error> {
-        Ok(self.wallet_birthday())
+        Ok(Some(self.birthday.height()))
     }
 
     fn get_wallet_recover_until(&self) -> Result<Option<BlockHeight>, Self::Error> {
@@ -337,10 +336,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
             )?;
         }
 
-        let birthday = self
-            .wallet_birthday()
-            .unwrap_or_else(|| self.birthday.height());
-        let scanned = u64::from((tip - birthday) + 1);
+        let scanned = u64::from((tip - self.birthday.height()) + 1);
         let progress = Progress::new(Ratio::new(scanned, scanned), Some(Ratio::new(0, 0)));
 
         let summary = WalletSummary::new(account_balances, tip, tip, progress, 0, 0, 0);
