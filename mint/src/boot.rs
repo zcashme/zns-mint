@@ -13,8 +13,7 @@ use blake2b_simd::Params;
 use secrecy::ExposeSecret;
 use time::Timestamp;
 use tokio::time::sleep;
-use zcash_client_backend::data_api::chain::ChainState;
-use zcash_client_backend::data_api::WalletRead as _;
+use zcash_client_backend::data_api::{AccountBirthday, WalletRead as _};
 use zcash_keys::keys::UnifiedAddressRequest;
 use zcash_proofs::prover::LocalTxProver;
 use zcash_proofs::{SAPLING_OUTPUT_NAME, SAPLING_SPEND_NAME};
@@ -141,14 +140,14 @@ impl Boot {
         #[cfg(not(feature = "non-tee"))]
         write_genesis_statement(ceremony_capsule_hash, &manifest);
 
-        let origin = origin_checkpoint(&source, manifest.birthday).await;
-        let checkpoint_height = origin.block_height();
+        let birthday = fetch_birthday(&source, manifest.birthday).await;
+        let checkpoint_height = birthday.prior_chain_state().block_height();
         let mut wallet = Wallet::new(
             [
                 (TREASURY_ACCOUNT, keys.treasury.fvk()),
                 (REGISTRY_ACCOUNT, keys.registry.fvk()),
             ],
-            &origin,
+            birthday,
             NETWORK,
         )
         .expect("FATAL: failed to seed commitment trees from the verified Zebra checkpoint");
@@ -164,7 +163,7 @@ impl Boot {
         })
         .await
         .expect("FATAL: MTP backfill from Zebra failed");
-        let birthday = mtp
+        let birthday_mtp = mtp
             .next()
             .expect("FATAL: birthday MTP unavailable from Zebra");
         tracing::info!(
@@ -300,7 +299,7 @@ impl Boot {
             keys,
             sapling_prover,
             mtp,
-            birthday,
+            birthday: birthday_mtp,
             oracle,
             challenges,
             access_code_key,
@@ -351,7 +350,7 @@ async fn connect_zebra() -> CanonicalBlockSource {
     source
 }
 
-async fn origin_checkpoint(source: &CanonicalBlockSource, birthday: BlockHeight) -> ChainState {
+async fn fetch_birthday(source: &CanonicalBlockSource, birthday: BlockHeight) -> AccountBirthday {
     let checkpoint_height = birthday - 1;
 
     let chain_state = source
@@ -365,7 +364,7 @@ async fn origin_checkpoint(source: &CanonicalBlockSource, birthday: BlockHeight)
         chain_state.block_hash()
     );
 
-    chain_state
+    AccountBirthday::from_parts(chain_state, None)
 }
 
 pub const TREASURY_ADDRESS_REQUEST: UnifiedAddressRequest = UnifiedAddressRequest::ORCHARD;

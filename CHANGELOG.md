@@ -1,5 +1,11 @@
 # Changelog
 
+## The wallet keeps its birthday as one value (#874)
+
+2026-12-28
+
+The wallet kept the block before its birthday in a field called `seed`, apart from the birthday itself, and stepped between the two by hand. It now keeps upstream's `AccountBirthday`, which holds that block's chain state and derives the birthday from it. Nothing the mint does changes.
+
 ## The mint never reads its own payments as requests (#679)
 
 2026-12-28
