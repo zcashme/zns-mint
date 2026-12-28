@@ -1,5 +1,11 @@
 # Changelog
 
+## The wallet no longer turns on transparent support (#876)
+
+2026-12-28
+
+The mint built `zcash_client_backend` with `transparent-inputs`, which is for wallets that receive and spend transparent coins. The mint's accounts hold only Ironwood notes and the vault sweep pays a Unified Address, so the feature is off and the 20 wallet methods it required are gone. Payments to sellers' transparent addresses are still read from the block itself.
+
 ## The wallet keeps its birthday as one value (#874)
 
 2026-12-28

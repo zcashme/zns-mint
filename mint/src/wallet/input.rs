@@ -5,19 +5,14 @@ use std::num::NonZeroU32;
 use orchard::note::Note as OrchardNote;
 use orchard::ValuePool;
 use shardtree::store::ShardStore;
-use transparent::bundle::OutPoint;
 use zcash_client_backend::data_api::wallet::input_selection::LockFilter;
-use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, SpendPurpose, TargetHeight};
+use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, TargetHeight};
 use zcash_client_backend::data_api::{
-    AccountMeta, ChangeReceivers, CoinbaseFilter, InputSource, MaxSpendMode, NoteFilter, PoolMeta,
-    ReceivedNotes, TargetValue, TransactionStatus,
+    AccountMeta, ChangeReceivers, InputSource, MaxSpendMode, NoteFilter, PoolMeta, ReceivedNotes,
+    TargetValue, TransactionStatus,
 };
-use zcash_client_backend::fees::StandardFeeRule;
-use zcash_client_backend::wallet::{
-    Note, NoteId, OutputRef, ReceivedNote, WalletTransparentOutput,
-};
-use zcash_keys::address::TransparentReceiver;
-use zcash_primitives::transaction::{TxId, TxVersion};
+use zcash_client_backend::wallet::{Note, NoteId, OutputRef, ReceivedNote};
+use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::{BlockHeight, Parameters, H0};
 use zcash_protocol::value::Zatoshis;
 use zcash_protocol::ShieldedPool;
@@ -575,41 +570,5 @@ impl<P: Parameters> InputSource for Wallet<P> {
             ironwood_meta,
             self.get_change_receivers(account)?,
         ))
-    }
-
-    fn get_unspent_transparent_output(
-        &self,
-        _outpoint: &OutPoint,
-        _target_height: TargetHeight,
-    ) -> Result<Option<WalletTransparentOutput<Self::AccountId>>, Self::Error> {
-        Ok(None)
-    }
-
-    fn get_spendable_transparent_outputs(
-        &self,
-        _address: &TransparentReceiver,
-        _target_height: TargetHeight,
-        _confirmations_policy: ConfirmationsPolicy,
-        _spend_purpose: SpendPurpose,
-        _output_filter: CoinbaseFilter,
-        _lock_filter: LockFilter<'_>,
-    ) -> Result<Vec<WalletTransparentOutput<Self::AccountId>>, Self::Error> {
-        Ok(Vec::new())
-    }
-
-    fn select_spendable_transparent_outputs(
-        &self,
-        _account: Self::AccountId,
-        _target_height: TargetHeight,
-        _tx_version: TxVersion,
-        _confirmations_policy: ConfirmationsPolicy,
-        _output_filter: CoinbaseFilter,
-        _address_allow_list: Option<&[TransparentReceiver]>,
-        _target_value: TargetValue,
-        _max_inputs: usize,
-        _fee_rule: &StandardFeeRule,
-        _lock_filter: LockFilter<'_>,
-    ) -> Result<Vec<WalletTransparentOutput<Self::AccountId>>, Self::Error> {
-        Ok(Vec::new())
     }
 }
