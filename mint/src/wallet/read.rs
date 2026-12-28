@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::num::NonZeroU32;
 
@@ -7,7 +7,9 @@ use sapling::Nullifier as SaplingNullifier;
 use secrecy::SecretVec;
 use shardtree::error::ShardTreeError;
 use thiserror::Error;
+use zcash_address::ZcashAddress;
 use zcash_client_backend::data_api::error::FindAccountForAddressError;
+use zcash_client_backend::data_api::ll::LowLevelWalletRead;
 use zcash_client_backend::data_api::locking::{LockFilter, LockedInputPolicy};
 use zcash_client_backend::data_api::scanning::ScanRange;
 use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, SpendPurpose, TargetHeight};
@@ -19,7 +21,7 @@ use zcash_client_backend::data_api::{
 };
 use zcash_client_backend::scanning::ScanError;
 use zcash_client_backend::wallet::{NoteId, OutputRef, ReceivedNote};
-use zcash_keys::address::{Address, UnifiedAddress};
+use zcash_keys::address::{Address, Receiver, UnifiedAddress};
 use zcash_keys::keys::{UnifiedAddressRequest, UnifiedFullViewingKey, UnifiedIncomingViewingKey};
 use zcash_primitives::block::BlockHash;
 use zcash_primitives::transaction::{Transaction, TxId};
@@ -172,6 +174,83 @@ impl<P: consensus::Parameters> Wallet<P> {
         } else {
             with_pool(&mut |pool_balance| Ok(pool_balance.add_spendable_value(value)?))
         }
+    }
+}
+
+impl<P: consensus::Parameters> LowLevelWalletRead for Wallet<P> {
+    type Error = WalletError;
+    type AccountId = AccountId;
+    type AccountRef = AccountId;
+    type Account = FixedAccount;
+    type TxRef = TxId;
+
+    fn block_fully_scanned_height(&self) -> Result<Option<BlockHeight>, Self::Error> {
+        Ok(self.blocks.last_key_value().map(|(height, _)| *height))
+    }
+
+    fn select_receiving_address(
+        &self,
+        _account: Self::AccountId,
+        _receiver: &Receiver,
+    ) -> Result<Option<ZcashAddress>, Self::Error> {
+        Ok(None)
+    }
+
+    fn detect_accounts_sapling<'a>(
+        &self,
+        _spends: impl Iterator<Item = &'a SaplingNullifier>,
+    ) -> Result<HashSet<Self::AccountId>, Self::Error> {
+        Ok(HashSet::new())
+    }
+
+    fn detect_accounts_orchard<'a>(
+        &self,
+        _spends: impl Iterator<Item = &'a OrchardNullifier>,
+    ) -> Result<HashSet<Self::AccountId>, Self::Error> {
+        Ok(HashSet::new())
+    }
+
+    fn detect_accounts_ironwood<'a>(
+        &self,
+        spends: impl Iterator<Item = &'a OrchardNullifier>,
+    ) -> Result<HashSet<Self::AccountId>, Self::Error> {
+        Ok(spends
+            .filter_map(|nf| self.ironwood_nullifiers.get(nf))
+            .filter_map(|note_id| self.ironwood_notes.get(note_id))
+            .map(|note| *note.account_id())
+            .collect())
+    }
+
+    fn get_unknown_fee_spenders_of(
+        &self,
+        _tx_ref: Self::TxRef,
+    ) -> Result<Vec<(Self::TxRef, Transaction)>, Self::Error> {
+        Ok(Vec::new())
+    }
+
+    fn detect_sapling_spend(
+        &self,
+        _nf: &SaplingNullifier,
+    ) -> Result<Option<Self::TxRef>, Self::Error> {
+        Ok(None)
+    }
+
+    fn detect_orchard_spend(
+        &self,
+        _nf: &OrchardNullifier,
+    ) -> Result<Option<Self::TxRef>, Self::Error> {
+        Ok(None)
+    }
+
+    fn detect_ironwood_spend(
+        &self,
+        nf: &OrchardNullifier,
+    ) -> Result<Option<Self::TxRef>, Self::Error> {
+        Ok(self
+            .ironwood_nullifiers
+            .get(nf)
+            .and_then(|note_id| self.ironwood_note_spends.get(note_id))
+            .copied())
     }
 }
 

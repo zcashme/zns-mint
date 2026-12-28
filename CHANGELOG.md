@@ -1,5 +1,11 @@
 # Changelog
 
+## The wallet answers upstream's low-level lookups (#886)
+
+2026-12-28
+
+The wallet now implements `LowLevelWalletRead`, the nine lookups that upstream's own `put_blocks` and `store_decrypted_tx` ask of a wallet. Nothing calls them yet, so the mint behaves as before. This is the first step towards running those upstream functions in place of the wallet's hand-written ones.
+
 ## The wallet anchors at exactly the confirmation depth (#884)
 
 2026-12-28
