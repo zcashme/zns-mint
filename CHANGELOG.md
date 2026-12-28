@@ -1,5 +1,11 @@
 # Changelog
 
+## The height an undo goes to is decided once (#888)
+
+2026-12-28
+
+`truncate_to_height` now picks the highest place the wallet can stand at or below the request, a block it holds or its origin, in one expression, so `common_truncation_height` and `truncate_to_origin` are gone. A wallet that holds no blocks stays at its origin and says so, where it used to echo back any height it was asked for. `truncate_to` returns `tip()` after the undo, so it can no longer fail once the undo has happened, and `block_metadata_at` is gone.
+
 ## The wallet anchors at exactly the confirmation depth (#884)
 
 2026-12-28

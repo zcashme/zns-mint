@@ -147,14 +147,6 @@ impl<P: Parameters> Wallet<P> {
             .or_else(|| (height == prior.block_height()).then(|| prior.block_hash()))
     }
 
-    pub fn block_metadata_at(&self, height: BlockHeight) -> Option<BlockMetadata> {
-        let prior = self.birthday.prior_chain_state();
-        self.blocks
-            .get(&height)
-            .cloned()
-            .or_else(|| (height == prior.block_height()).then(|| block_metadata(prior)))
-    }
-
     pub fn tip(&self) -> BlockMetadata {
         self.blocks
             .last_key_value()
@@ -163,9 +155,8 @@ impl<P: Parameters> Wallet<P> {
     }
 
     pub fn truncate_to(&mut self, max_height: BlockHeight) -> Result<BlockMetadata, WalletError> {
-        let height = WalletWrite::truncate_to_height(self, max_height)?;
-        self.block_metadata_at(height)
-            .ok_or(WalletError::TruncationTargetUnavailable(height))
+        WalletWrite::truncate_to_height(self, max_height)?;
+        Ok(self.tip())
     }
 }
 
