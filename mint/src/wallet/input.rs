@@ -1,22 +1,21 @@
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use std::num::NonZeroU32;
 
 use orchard::note::Note as OrchardNote;
 use orchard::ValuePool;
 use shardtree::store::ShardStore;
 use zcash_client_backend::data_api::wallet::input_selection::LockFilter;
-use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, TargetHeight};
+use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, SpendPurpose, TargetHeight};
 use zcash_client_backend::data_api::{
     AccountMeta, ChangeReceivers, InputSource, MaxSpendMode, NoteFilter, PoolMeta, ReceivedNotes,
     TargetValue, TransactionStatus,
 };
-use zcash_client_backend::wallet::{Note, NoteId, OutputRef, ReceivedNote};
+use zcash_client_backend::wallet::{Note, NoteId, OutputRef, ReceivedNote, WalletIronwoodOutput};
 use zcash_primitives::transaction::TxId;
 use zcash_protocol::consensus::{BlockHeight, Parameters, H0};
 use zcash_protocol::value::Zatoshis;
-use zcash_protocol::ShieldedPool;
-use zip32::{AccountId, Scope};
+use zcash_protocol::{PoolType, ShieldedPool};
+use zip32::AccountId;
 
 use super::read::WalletError;
 use super::Wallet;
@@ -53,17 +52,24 @@ impl<P: Parameters> Wallet<P> {
             .unwrap_or(true)
     }
 
-    pub(super) fn required_confirmations(
+    pub(super) fn confirmations_until_spendable(
         &self,
-        txid: &TxId,
-        is_change: bool,
+        note_id: &NoteId,
+        output: &WalletIronwoodOutput<AccountId>,
+        target_height: TargetHeight,
         policy: ConfirmationsPolicy,
-    ) -> NonZeroU32 {
-        if is_change || self.trusted_transactions.contains(txid) {
-            policy.trusted()
-        } else {
-            policy.untrusted()
-        }
+    ) -> u32 {
+        policy.confirmations_until_spendable(
+            target_height,
+            SpendPurpose::Payment,
+            PoolType::Shielded(ShieldedPool::Ironwood),
+            output.recipient_key_scope(),
+            self.mined_height(note_id.txid()),
+            self.trusted_transactions.contains(note_id.txid()),
+            false,
+            None,
+            false,
+        )
     }
 
     pub(super) fn lock_admits(
@@ -122,22 +128,6 @@ impl<P: Parameters> Wallet<P> {
         }
     }
 
-    fn confirmations_satisfied(
-        &self,
-        txid: &TxId,
-        is_change: bool,
-        target_height: TargetHeight,
-        policy: ConfirmationsPolicy,
-    ) -> bool {
-        match self.mined_height(txid) {
-            Some(mined) => {
-                let required = self.required_confirmations(txid, is_change, policy);
-                target_height.saturating_sub(u32::from(required)) >= mined
-            }
-            None => false,
-        }
-    }
-
     pub(crate) fn ironwood_received_note(
         &self,
         note_id: NoteId,
@@ -173,13 +163,8 @@ impl<P: Parameters> Wallet<P> {
                     && !self.ironwood_note_is_spent(note_id, target_height)
                     && self.lock_admits(&OutputRef::from(**note_id), target_height, lock_filter)
                     && confirmations_policy.is_none_or(|policy| {
-                        self.confirmations_satisfied(
-                            note_id.txid(),
-                            output.is_change()
-                                || output.recipient_key_scope() == Some(Scope::Internal),
-                            target_height,
-                            policy,
-                        )
+                        self.confirmations_until_spendable(note_id, output, target_height, policy)
+                            == 0
                     })
             })
             .filter_map(|(note_id, _)| self.ironwood_received_note(*note_id))
