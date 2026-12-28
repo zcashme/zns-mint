@@ -68,13 +68,6 @@ impl<P: Parameters> Wallet<P> {
         }
     }
 
-    fn common_truncation_height(&self, max_height: BlockHeight) -> Option<BlockHeight> {
-        self.blocks
-            .range(..=max_height)
-            .next_back()
-            .map(|(height, _)| *height)
-    }
-
     fn try_truncate_trees_to(&mut self, height: BlockHeight) -> Result<bool, WalletError> {
         let present = [
             super::from_infallible(self.sapling_tree.store().get_checkpoint(&height)).is_some(),
@@ -155,15 +148,6 @@ impl<P: Parameters> Wallet<P> {
         for output in stale_locks {
             self.locks.remove(&output);
         }
-    }
-
-    fn truncate_to_origin(&mut self, max_height: BlockHeight) -> Result<BlockHeight, WalletError> {
-        let origin = self.birthday.prior_chain_state().block_height();
-        if max_height >= origin && self.try_truncate_trees_to(origin)? {
-            self.drop_applied_above(origin);
-            return Ok(origin);
-        }
-        Err(WalletError::TruncationTargetUnavailable(max_height))
     }
 }
 
@@ -521,18 +505,17 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
     }
 
     fn truncate_to_height(&mut self, max_height: BlockHeight) -> Result<BlockHeight, WalletError> {
-        let Some(target) = self.common_truncation_height(max_height) else {
-            if self.blocks.is_empty() {
-                return Ok(max_height);
-            }
-
-            return self.truncate_to_origin(max_height);
-        };
-
+        let origin = self.birthday.prior_chain_state().block_height();
+        let target = self
+            .blocks
+            .range(..=max_height)
+            .next_back()
+            .map(|(height, _)| *height)
+            .or((max_height >= origin).then_some(origin))
+            .ok_or(WalletError::TruncationTargetUnavailable(max_height))?;
         if !self.try_truncate_trees_to(target)? {
             return Err(WalletError::TruncationTargetUnavailable(target));
         }
-
         self.drop_applied_above(target);
         Ok(target)
     }
