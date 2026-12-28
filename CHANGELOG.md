@@ -1,5 +1,11 @@
 # Changelog
 
+## The wallet has one tip (#878)
+
+2026-12-28
+
+The wallet saved its newest height in `zebra_tip` as well as in its list of blocks, and undoing blocks left the saved number behind until the next block was read. The number is gone, and every answer about the tip comes from the blocks the wallet has read. Zebra's height stays with the run loop, which decides what to read next.
+
 ## The wallet no longer turns on transparent support (#876)
 
 2026-12-28
