@@ -133,6 +133,7 @@ pub fn apply(
                 .filter(|output| {
                     *output.account_id() == TREASURY_ACCOUNT
                         && output.recipient_key_scope() == Some(Scope::External)
+                        && !output.is_change()
                 })
                 .map(|output| {
                     let paid = Zatoshis::from_u64(output.note().0.value().inner())

@@ -1,5 +1,11 @@
 # Changelog
 
+## The mint never reads its own payments as requests (#679)
+
+2026-12-28
+
+A name can point at the Treasury's own address, and a code sent there came back in the next block as a correct reply, so anyone could take that name. The block intake now skips every output the scanner marks as change, which is any payment the Treasury funded itself. Customers' payments and owners' replies spend no Treasury notes, so they are read as before.
+
 ## Startup waits for Zebra instead of crashing (#872)
 
 2026-12-25
