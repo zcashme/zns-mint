@@ -18,7 +18,7 @@ use shardtree::store::memory::MemoryShardStore;
 use shardtree::ShardTree;
 use zcash_client_backend::data_api::chain::ChainState;
 use zcash_client_backend::data_api::locking::LockOwner;
-use zcash_client_backend::data_api::wallet::ConfirmationsPolicy;
+use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, TargetHeight};
 use zcash_client_backend::data_api::{
     AccountBirthday, BlockMetadata, SentTransactionOutput, TransactionStatus, WalletWrite,
     IRONWOOD_SHARD_HEIGHT, ORCHARD_SHARD_HEIGHT, SAPLING_SHARD_HEIGHT,
@@ -152,6 +152,10 @@ impl<P: Parameters> Wallet<P> {
             .last_key_value()
             .map(|(_, metadata)| *metadata)
             .unwrap_or_else(|| block_metadata(self.birthday.prior_chain_state()))
+    }
+
+    fn target_height(&self) -> TargetHeight {
+        TargetHeight::from(self.tip().block_height() + 1)
     }
 
     pub fn truncate_to(&mut self, max_height: BlockHeight) -> Result<BlockMetadata, WalletError> {

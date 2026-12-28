@@ -1,5 +1,11 @@
 # Changelog
 
+## The test for a live lock is written once (#892)
+
+2026-12-28
+
+Whether a lock is in force was worked out by hand in five places, three different ways. All five now ask `is_locked_at`, which is upstream's name for the same test, and `lock_is_live` is renamed `output_is_locked` to match. The height a new transaction aims at, the tip plus one, is also written once, as `target_height()`.
+
 ## put_blocks_after asks the wallet for its tip (#890)
 
 2026-12-28
