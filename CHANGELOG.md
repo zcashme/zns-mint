@@ -1,5 +1,11 @@
 # Changelog
 
+## The wallet anchors at exactly the confirmation depth (#884)
+
+2026-12-28
+
+`get_target_and_anchor_heights` walked down from the confirmation depth to the nearest checkpoint, which `zcash_client_backend` 0.26 no longer allows. It now returns that depth when the Sapling and Ironwood trees both hold a checkpoint there, and `None` otherwise. The mint spends as before, because every block has a checkpoint.
+
 ## The wallet counts confirmations with upstream's rule (#882)
 
 2026-12-28
