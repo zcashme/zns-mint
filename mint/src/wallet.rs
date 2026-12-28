@@ -20,7 +20,7 @@ use zcash_client_backend::data_api::chain::ChainState;
 use zcash_client_backend::data_api::locking::LockOwner;
 use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, TargetHeight};
 use zcash_client_backend::data_api::{
-    AccountBirthday, BlockMetadata, SentTransactionOutput, TransactionStatus, WalletWrite,
+    AccountBirthday, BlockMetadata, SentTransactionOutput, TransactionStatus,
     IRONWOOD_SHARD_HEIGHT, ORCHARD_SHARD_HEIGHT, SAPLING_SHARD_HEIGHT,
 };
 use zcash_client_backend::scanning::ScanningKeys;
@@ -156,11 +156,6 @@ impl<P: Parameters> Wallet<P> {
 
     fn target_height(&self) -> TargetHeight {
         TargetHeight::from(self.tip().block_height() + 1)
-    }
-
-    pub fn truncate_to(&mut self, max_height: BlockHeight) -> Result<BlockMetadata, WalletError> {
-        WalletWrite::truncate_to_height(self, max_height)?;
-        Ok(self.tip())
     }
 }
 
