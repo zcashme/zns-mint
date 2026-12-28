@@ -6,7 +6,6 @@ use orchard::note::{Note as OrchardNote, Nullifier as OrchardNullifier};
 use sapling::Nullifier as SaplingNullifier;
 use secrecy::SecretVec;
 use shardtree::error::ShardTreeError;
-use shardtree::store::ShardStore;
 use thiserror::Error;
 use zcash_client_backend::data_api::error::FindAccountForAddressError;
 use zcash_client_backend::data_api::locking::{LockFilter, LockedInputPolicy};
@@ -14,7 +13,7 @@ use zcash_client_backend::data_api::scanning::ScanRange;
 use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, SpendPurpose, TargetHeight};
 use zcash_client_backend::data_api::{
     defaults, Account as UpstreamAccount, AccountBalance, AccountPurpose, AccountSource,
-    AddressInfo, Balance, BlockMetadata, NullifierQuery, Progress, Ratio,
+    AddressInfo, Balance, BlockMetadata, InputSource, NullifierQuery, Progress, Ratio,
     ReceivedTransactionOutput, SeedRelevance, TransactionDataRequest, TransactionStatus,
     WalletRead, WalletSummary, Zip32Derivation,
 };
@@ -124,28 +123,6 @@ impl UpstreamAccount for FixedAccount {
     fn uivk(&self) -> UnifiedIncomingViewingKey {
         self.ufvk.to_unified_incoming_viewing_key()
     }
-}
-
-pub(super) fn max_checkpoint_at_or_below<H, S>(
-    store: &S,
-    start: BlockHeight,
-    bound: BlockHeight,
-) -> Option<BlockHeight>
-where
-    S: ShardStore<H = H, CheckpointId = BlockHeight, Error = Infallible>,
-{
-    let floor = super::from_infallible(store.min_checkpoint_id())?;
-    let mut height = start.min(bound);
-    while height >= floor {
-        if super::from_infallible(store.get_checkpoint(&height)).is_some() {
-            return Some(height);
-        }
-        if height == floor {
-            break;
-        }
-        height = height - 1;
-    }
-    None
 }
 
 impl<P: consensus::Parameters> Wallet<P> {
@@ -373,14 +350,10 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
             return Ok(None);
         }
         let target = self.tip().block_height() + 1;
-        let bound = target - u32::from(min_confirmations);
-        let sapling = max_checkpoint_at_or_below(self.sapling_tree.store(), bound, bound);
-        let ironwood = max_checkpoint_at_or_below(self.ironwood_tree.store(), bound, bound);
-        let anchor = match (sapling, ironwood) {
-            (Some(s), Some(i)) => Some(s.min(i)),
-            (a, b) => a.or(b),
-        };
-        Ok(anchor.map(|height| (TargetHeight::from(target), height)))
+        let depth = target - u32::from(min_confirmations);
+        let anchored = self.anchor_computable(ShieldedPool::Sapling, depth)?
+            && self.anchor_computable(ShieldedPool::Ironwood, depth)?;
+        Ok(anchored.then_some((TargetHeight::from(target), depth)))
     }
 
     fn get_tx_height(&self, txid: TxId) -> Result<Option<BlockHeight>, Self::Error> {
