@@ -1,5 +1,11 @@
 # Changelog
 
+## An undo goes straight to upstream's method (#894)
+
+2026-12-28
+
+`Wallet::truncate_to` wrapped upstream's `truncate_to_height` to return the tip as a full block record, and the main loop, its only caller, took just the height back out. The main loop now calls `truncate_to_height` itself, and `truncate_to` is gone. Undoing blocks is unchanged.
+
 ## The test for a live lock is written once (#892)
 
 2026-12-28

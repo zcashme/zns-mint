@@ -3,7 +3,7 @@ use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 use zcash_address::unified::Encoding as _;
 use zcash_client_backend::data_api::wallet::TargetHeight;
-use zcash_client_backend::data_api::WalletRead as _;
+use zcash_client_backend::data_api::{WalletRead as _, WalletWrite as _};
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::{target_time_between, BranchId, Parameters as _};
 use zcash_protocol::value::Zatoshis;
@@ -241,9 +241,8 @@ async fn main() {
 
         if ancestor < wallet.tip().block_height() {
             let rewound = wallet
-                .truncate_to(ancestor)
-                .expect("FATAL: wallet could not rewind to the common ancestor")
-                .block_height();
+                .truncate_to_height(ancestor)
+                .expect("FATAL: wallet could not rewind to the common ancestor");
             registry.truncate_to_height(rewound);
 
             mtp = MtpTracker::default();
