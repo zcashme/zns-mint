@@ -179,7 +179,7 @@ impl<P: Parameters> Wallet<P> {
     }
 
     fn truncate_to_origin(&mut self, max_height: BlockHeight) -> Result<BlockHeight, WalletError> {
-        let origin = self.seed.block_height();
+        let origin = self.birthday.prior_chain_state().block_height();
         if max_height >= origin && self.try_truncate_trees_to(origin)? {
             self.drop_applied_above(origin);
             return Ok(origin);
@@ -612,7 +612,7 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
         self.ironwood_tree = ironwood;
         self.drop_applied_above(height);
         if self.blocks.is_empty() {
-            self.seed = super::block_metadata(&chain_state);
+            self.birthday = AccountBirthday::from_parts(chain_state, None);
         }
         self.update_chain_tip(height)?;
         Ok(())
@@ -802,13 +802,14 @@ impl<P: Parameters> Wallet<P> {
             }
             Some((&applied_tip, _)) => return Err(discontinuity(applied_tip, first.height())),
             None => {
-                if from_tip.block_height() != self.seed.block_height() {
-                    return Err(discontinuity(self.seed.block_height(), first.height()));
+                let prior = self.birthday.prior_chain_state();
+                if from_tip.block_height() != prior.block_height() {
+                    return Err(discontinuity(prior.block_height(), first.height()));
                 }
-                if from_tip.block_hash() != self.seed.block_hash() {
+                if from_tip.block_hash() != prior.block_hash() {
                     return Err(hash_mismatch(
-                        self.seed.block_height(),
-                        self.seed.block_hash(),
+                        prior.block_height(),
+                        prior.block_hash(),
                         from_tip.block_hash(),
                     ));
                 }

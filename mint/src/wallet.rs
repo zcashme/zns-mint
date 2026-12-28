@@ -20,8 +20,8 @@ use zcash_client_backend::data_api::chain::ChainState;
 use zcash_client_backend::data_api::locking::LockOwner;
 use zcash_client_backend::data_api::wallet::ConfirmationsPolicy;
 use zcash_client_backend::data_api::{
-    BlockMetadata, SentTransactionOutput, TransactionStatus, WalletWrite, IRONWOOD_SHARD_HEIGHT,
-    ORCHARD_SHARD_HEIGHT, SAPLING_SHARD_HEIGHT,
+    AccountBirthday, BlockMetadata, SentTransactionOutput, TransactionStatus, WalletWrite,
+    IRONWOOD_SHARD_HEIGHT, ORCHARD_SHARD_HEIGHT, SAPLING_SHARD_HEIGHT,
 };
 use zcash_client_backend::scanning::ScanningKeys;
 use zcash_client_backend::wallet::{NoteId, OutputRef, WalletIronwoodOutput};
@@ -56,7 +56,7 @@ pub struct Wallet<P: Parameters> {
 
     blocks: BTreeMap<BlockHeight, BlockMetadata>,
 
-    seed: BlockMetadata,
+    birthday: AccountBirthday,
 
     transactions: BTreeMap<TxId, Transaction>,
     transaction_statuses: BTreeMap<TxId, TransactionStatus>,
@@ -96,13 +96,13 @@ pub struct Wallet<P: Parameters> {
 impl<P: Parameters> Wallet<P> {
     pub fn new(
         ufvks: impl IntoIterator<Item = (AccountId, UnifiedFullViewingKey)>,
-        chain_state: &ChainState,
+        birthday: AccountBirthday,
         network: P,
     ) -> Result<Self, TreeError> {
         let ufvks: BTreeMap<AccountId, UnifiedFullViewingKey> = ufvks.into_iter().collect();
         let scanning_keys = ScanningKeys::from_account_ufvks(ufvks.clone());
-        let birthday = chain_state.block_height() + 1;
-        let account_birthdays = ufvks.keys().map(|&id| (id, birthday)).collect();
+        let account_birthdays = ufvks.keys().map(|&id| (id, birthday.height())).collect();
+        let chain_state = birthday.prior_chain_state().clone();
         let mut wallet = Self {
             network,
             ufvks,
@@ -110,7 +110,7 @@ impl<P: Parameters> Wallet<P> {
             zebra_tip: None,
             account_birthdays,
             blocks: BTreeMap::new(),
-            seed: block_metadata(chain_state),
+            birthday,
             transactions: BTreeMap::new(),
             transaction_statuses: BTreeMap::new(),
             transaction_indices: BTreeMap::new(),
@@ -154,24 +154,26 @@ impl<P: Parameters> Wallet<P> {
     }
 
     pub fn block_hash_at(&self, height: BlockHeight) -> Option<BlockHash> {
+        let prior = self.birthday.prior_chain_state();
         self.blocks
             .get(&height)
             .map(|m| m.block_hash())
-            .or_else(|| (height == self.seed.block_height()).then(|| self.seed.block_hash()))
+            .or_else(|| (height == prior.block_height()).then(|| prior.block_hash()))
     }
 
     pub fn block_metadata_at(&self, height: BlockHeight) -> Option<BlockMetadata> {
+        let prior = self.birthday.prior_chain_state();
         self.blocks
             .get(&height)
             .cloned()
-            .or_else(|| (height == self.seed.block_height()).then_some(self.seed))
+            .or_else(|| (height == prior.block_height()).then(|| block_metadata(prior)))
     }
 
     pub fn tip(&self) -> BlockMetadata {
         self.blocks
             .last_key_value()
             .map(|(_, metadata)| *metadata)
-            .unwrap_or(self.seed)
+            .unwrap_or_else(|| block_metadata(self.birthday.prior_chain_state()))
     }
 
     pub fn truncate_to(&mut self, max_height: BlockHeight) -> Result<BlockMetadata, WalletError> {

@@ -351,7 +351,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
 
         let birthday = self
             .wallet_birthday()
-            .unwrap_or_else(|| self.seed.block_height() + 1);
+            .unwrap_or_else(|| self.birthday.height());
         let scanned_blocks = u64::from((fully_scanned_height - birthday) + 1);
         let known_blocks = u64::from((chain_tip_height - birthday) + 1);
         let scan = if known_blocks == 0 {
