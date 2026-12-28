@@ -481,7 +481,6 @@ pub fn record_sent(
         TREASURY_ACCOUNT,
         &[],
         transaction_fee,
-        &[],
     );
     wallet
         .store_transactions_to_be_sent(&[sent])

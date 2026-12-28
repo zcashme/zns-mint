@@ -4691,7 +4691,6 @@ checksum = "59f1d79b7a3e785ee21bef7bfb5f35ff945ce281ecaf11297a5974e0e0773050"
 dependencies = [
  "base64 0.22.1",
  "bech32",
- "bip32",
  "bls12_381",
  "bs58",
  "document-features",
@@ -4709,7 +4708,6 @@ dependencies = [
  "rand_core 0.10.1",
  "rayon",
  "sapling-crypto",
- "secp256k1",
  "secrecy",
  "shardtree",
  "subtle",

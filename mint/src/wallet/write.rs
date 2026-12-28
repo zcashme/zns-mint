@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::ops::Range;
-use std::time::SystemTime;
 
 use incrementalmerkletree::{Hashable, Marking, Position, Retention};
 use secrecy::SecretVec;
@@ -9,25 +8,19 @@ use shardtree::error::ShardTreeError;
 use shardtree::store::memory::MemoryShardStore;
 use shardtree::store::ShardStore;
 use shardtree::ShardTree;
-use transparent::address::TransparentAddress;
-use transparent::bundle::pq::bonsai;
 use transparent::bundle::OutPoint;
-use zcash_address::unified::PqP2shReceiver;
 use zcash_client_backend::data_api::chain::ChainState;
 use zcash_client_backend::data_api::error::RewindError;
 use zcash_client_backend::data_api::locking::{LockError, LockOwner, OutputLockStore};
 use zcash_client_backend::data_api::scanning::ScanPriority;
 use zcash_client_backend::data_api::{
     AccountBirthday, AccountPurpose, BlockMetadata, DecryptedTransaction, PutBlocksError,
-    ScannedBlock, ScannedBundles, SentTransaction, SentTransactionOutput, TransactionExpiry,
-    TransactionStatus, TransactionsInvolvingAddress, WalletWrite,
+    ScannedBlock, ScannedBundles, SentTransaction, SentTransactionOutput, TransactionStatus,
+    WalletWrite,
 };
 use zcash_client_backend::scanning::ScanError;
-use zcash_client_backend::wallet::{
-    NoteId, OutputRef, Recipient, TransparentAddressMetadata, WalletTransparentOutput,
-};
-use zcash_keys::address::{TransparentReceiver, UnifiedAddress};
-use zcash_keys::keys::transparent::pq::PqKeyIndex;
+use zcash_client_backend::wallet::{NoteId, OutputRef, Recipient, WalletTransparentOutput};
+use zcash_keys::address::UnifiedAddress;
 use zcash_keys::keys::{UnifiedAddressRequest, UnifiedFullViewingKey, UnifiedSpendingKey};
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::{BlockHeight, Parameters};
@@ -675,86 +668,12 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
         Ok(())
     }
 
-    fn reserve_next_n_ephemeral_addresses(
-        &mut self,
-        _account_id: AccountId,
-        n: usize,
-        _expiry: TransactionExpiry,
-    ) -> Result<Vec<(TransparentAddress, TransparentAddressMetadata)>, WalletError> {
-        if n == 0 {
-            return Ok(Vec::new());
-        }
-        Err(WalletError::FixedAccountsOnly)
-    }
-
-    fn reserve_next_n_internal_addresses(
-        &mut self,
-        _account_id: AccountId,
-        n: usize,
-        _expiry: TransactionExpiry,
-    ) -> Result<Vec<(TransparentAddress, TransparentAddressMetadata)>, WalletError> {
-        if n == 0 {
-            return Ok(Vec::new());
-        }
-        Err(WalletError::FixedAccountsOnly)
-    }
-
     fn set_transaction_status(
         &mut self,
         txid: TxId,
         status: TransactionStatus,
     ) -> Result<(), WalletError> {
         self.transaction_statuses.insert(txid, status);
-        Ok(())
-    }
-
-    fn schedule_next_check(
-        &mut self,
-        _address: &TransparentReceiver,
-        _offset_seconds: u32,
-    ) -> Result<Option<SystemTime>, WalletError> {
-        Ok(None)
-    }
-
-    fn mark_transparent_addresses_exposed(
-        &mut self,
-        exposures: &[(TransparentReceiver, BlockHeight)],
-    ) -> Result<(), WalletError> {
-        if exposures.is_empty() {
-            Ok(())
-        } else {
-            Err(WalletError::FixedAccountsOnly)
-        }
-    }
-
-    fn store_pq_p2sh_receivers(
-        &mut self,
-        _account_id: AccountId,
-        _start: PqKeyIndex,
-        receivers: &[PqP2shReceiver],
-    ) -> Result<(), WalletError> {
-        if receivers.is_empty() {
-            Ok(())
-        } else {
-            Err(WalletError::FixedAccountsOnly)
-        }
-    }
-
-    fn register_pq_spending_key(
-        &mut self,
-        _account: AccountId,
-        _index: PqKeyIndex,
-        _public_key: bonsai::PublicKey,
-        _mode: bonsai::KeyMode,
-    ) -> Result<(), WalletError> {
-        Err(WalletError::FixedAccountsOnly)
-    }
-
-    fn notify_address_checked(
-        &mut self,
-        _request: TransactionsInvolvingAddress,
-        _as_of_height: BlockHeight,
-    ) -> Result<(), WalletError> {
         Ok(())
     }
 }

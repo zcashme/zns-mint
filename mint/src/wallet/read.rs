@@ -8,25 +8,19 @@ use secrecy::SecretVec;
 use shardtree::error::ShardTreeError;
 use shardtree::store::ShardStore;
 use thiserror::Error;
-use transparent::address::TransparentAddress;
-use transparent::bundle::pq::bonsai;
-use transparent::bundle::OutPoint;
-use zcash_address::unified::PqP2shReceiver;
 use zcash_client_backend::data_api::error::FindAccountForAddressError;
 use zcash_client_backend::data_api::locking::{LockFilter, LockedInputPolicy};
 use zcash_client_backend::data_api::scanning::ScanRange;
 use zcash_client_backend::data_api::wallet::{ConfirmationsPolicy, SpendPurpose, TargetHeight};
 use zcash_client_backend::data_api::{
     defaults, Account as UpstreamAccount, AccountBalance, AccountPurpose, AccountSource,
-    AddressInfo, Balance, BlockMetadata, NullifierQuery, PqReceiverRequest, Progress, Ratio,
+    AddressInfo, Balance, BlockMetadata, NullifierQuery, Progress, Ratio,
     ReceivedTransactionOutput, SeedRelevance, TransactionDataRequest, TransactionStatus,
-    TransparentBalances, WalletRead, WalletSummary, Zip32Derivation,
+    WalletRead, WalletSummary, Zip32Derivation,
 };
 use zcash_client_backend::scanning::ScanError;
-use zcash_client_backend::wallet::{NoteId, OutputRef, ReceivedNote, TransparentAddressMetadata};
-use zcash_keys::address::{Address, TransparentReceiver, UnifiedAddress};
-use zcash_keys::keys::transparent::pq::{PqKeyIndex, PqKeyOrigin};
-use zcash_keys::keys::transparent::TransparentKeyScope;
+use zcash_client_backend::wallet::{NoteId, OutputRef, ReceivedNote};
+use zcash_keys::address::{Address, UnifiedAddress};
 use zcash_keys::keys::{UnifiedAddressRequest, UnifiedFullViewingKey, UnifiedIncomingViewingKey};
 use zcash_primitives::block::BlockHash;
 use zcash_primitives::transaction::{Transaction, TxId};
@@ -483,87 +477,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
                 }
             })
             .collect())
-    }
-
-    fn get_unspent_transparent_outpoints(
-        &self,
-    ) -> Result<HashMap<OutPoint, Self::AccountId>, Self::Error> {
-        Ok(HashMap::new())
-    }
-
-    fn get_transparent_receiver_accounts(
-        &self,
-    ) -> Result<
-        HashMap<TransparentReceiver, (Self::AccountId, Option<TransparentKeyScope>)>,
-        Self::Error,
-    > {
-        Ok(HashMap::new())
-    }
-
-    fn get_transparent_receivers(
-        &self,
-        _account: Self::AccountId,
-        _include_change: bool,
-        _include_standalone: bool,
-    ) -> Result<HashMap<TransparentReceiver, TransparentAddressMetadata>, Self::Error> {
-        Ok(HashMap::new())
-    }
-
-    fn get_ephemeral_transparent_receivers(
-        &self,
-        _account: Self::AccountId,
-        _exposure_depth: u32,
-        _exclude_used: bool,
-    ) -> Result<HashMap<TransparentAddress, TransparentAddressMetadata>, Self::Error> {
-        Ok(HashMap::new())
-    }
-
-    fn get_transparent_balances(
-        &self,
-        _account: Self::AccountId,
-        _target_height: TargetHeight,
-        _confirmations_policy: ConfirmationsPolicy,
-    ) -> Result<TransparentBalances, Self::Error> {
-        Ok(HashMap::new())
-    }
-
-    fn get_transparent_address_metadata(
-        &self,
-        _account: Self::AccountId,
-        _address: &TransparentReceiver,
-    ) -> Result<Option<TransparentAddressMetadata>, Self::Error> {
-        Ok(None)
-    }
-
-    fn pq_p2sh_receiver_request(
-        &self,
-        _account_id: Self::AccountId,
-    ) -> Result<Option<PqReceiverRequest<Self::AccountId>>, Self::Error> {
-        Ok(None)
-    }
-
-    fn get_pq_receiver_for_index(
-        &self,
-        _account: Self::AccountId,
-        _index: PqKeyIndex,
-    ) -> Result<Option<PqP2shReceiver>, Self::Error> {
-        Ok(None)
-    }
-
-    fn get_pq_spending_key_origins(
-        &self,
-        account: Self::AccountId,
-    ) -> Result<Vec<(bonsai::PublicKey, PqKeyOrigin)>, Self::Error> {
-        if self.ufvks.contains_key(&account) {
-            Ok(Vec::new())
-        } else {
-            Err(WalletError::AccountUnknown(account))
-        }
-    }
-
-    fn utxo_query_height(&self, account: Self::AccountId) -> Result<BlockHeight, Self::Error> {
-        self.birthday_of(account)
-            .ok_or(WalletError::AccountUnknown(account))
     }
 
     fn transaction_data_requests(&self) -> Result<Vec<TransactionDataRequest>, Self::Error> {

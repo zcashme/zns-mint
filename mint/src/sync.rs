@@ -10,14 +10,12 @@ use zcash_client_backend::data_api::WalletRead as _;
 use zcash_client_backend::scanning::full::{decrypt_block, scan_block};
 use zcash_client_backend::scanning::SpendIdentifiers;
 use zcash_client_backend::wallet::NoteId;
-use zcash_keys::keys::transparent::TransparentKeyScope;
 use zcash_primitives::block::Block;
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::BlockHeight;
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 use zcash_protocol::ShieldedPool;
-use zip32::AccountId;
 
 use crate::note::request::MintInbound;
 use crate::note::{DecryptedNameNote, NameNote};
@@ -59,7 +57,7 @@ pub fn apply(
     let (header, batches) = decrypt_block(&NETWORK, block, wallet.scanning_keys());
     let spend_identifiers = SpendIdentifiers::unspent(wallet)
         .expect("FATAL: wallet could not expose its unspent nullifiers");
-    let scanned = scan_block(
+    let scanned = scan_block::<_, _, _, Infallible>(
         &NETWORK,
         height,
         &header,
@@ -67,7 +65,6 @@ pub fn apply(
         wallet.scanning_keys(),
         &spend_identifiers,
         Some(&cursor),
-        |_| Ok::<Option<(AccountId, Option<TransparentKeyScope>)>, Infallible>(None),
     )
     .expect("FATAL: a canonical block failed deterministic wallet scanning");
 
