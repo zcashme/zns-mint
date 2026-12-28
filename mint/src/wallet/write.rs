@@ -28,6 +28,7 @@ use zcash_protocol::memo::Memo;
 use zcash_protocol::{PoolType, ShieldedPool};
 use zip32::{AccountId, DiversifierIndex};
 
+use super::input::is_locked_at;
 use super::read::WalletError;
 use super::{TreeError, Wallet};
 
@@ -47,9 +48,10 @@ impl<P: Parameters> Wallet<P> {
     }
 
     fn is_foreign_lock_active(&self, output: &OutputRef, owner: LockOwner) -> bool {
+        let target = self.target_height();
         match self.locks.get(output) {
             Some((existing_owner, expiry)) if *existing_owner != owner => {
-                *expiry > self.tip().block_height()
+                is_locked_at(*expiry, target)
             }
             _ => false,
         }
@@ -198,12 +200,12 @@ impl<P: Parameters> OutputLockStore for Wallet<P> {
     }
 
     fn get_locked_outputs(&self, account: Self::AccountId) -> Result<Vec<OutputRef>, Self::Error> {
-        let target = self.tip().block_height() + 1;
+        let target = self.target_height();
         Ok(self
             .locks
             .iter()
             .filter(|(output, (_, expiry))| {
-                self.output_account(output) == Some(account) && *expiry >= target
+                self.output_account(output) == Some(account) && is_locked_at(*expiry, target)
             })
             .map(|(output, _)| *output)
             .collect())

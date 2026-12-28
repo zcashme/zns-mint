@@ -21,6 +21,10 @@ use super::read::WalletError;
 use super::Wallet;
 use crate::treasury::fee_rule;
 
+pub(super) fn is_locked_at(expiry: BlockHeight, target_height: TargetHeight) -> bool {
+    expiry >= BlockHeight::from(target_height)
+}
+
 impl<P: Parameters> Wallet<P> {
     pub(super) fn ironwood_note_is_spent(
         &self,
@@ -79,24 +83,18 @@ impl<P: Parameters> Wallet<P> {
         lock_filter: LockFilter<'_>,
     ) -> bool {
         match self.locks.get(output) {
-            None => true,
-            Some((owner, expiry)) => {
-                if *expiry < BlockHeight::from(target_height) {
-                    true
-                } else {
-                    match lock_filter {
-                        LockFilter::Unfiltered => true,
-                        LockFilter::Policy(policy) => policy.overridable_owners().contains(owner),
-                    }
-                }
-            }
+            Some((owner, expiry)) if is_locked_at(*expiry, target_height) => match lock_filter {
+                LockFilter::Unfiltered => true,
+                LockFilter::Policy(policy) => policy.overridable_owners().contains(owner),
+            },
+            _ => true,
         }
     }
 
-    fn lock_is_live(&self, output: &OutputRef, target_height: TargetHeight) -> bool {
+    pub(super) fn output_is_locked(&self, output: &OutputRef, target_height: TargetHeight) -> bool {
         self.locks
             .get(output)
-            .is_some_and(|(_, expiry)| *expiry >= BlockHeight::from(target_height))
+            .is_some_and(|(_, expiry)| is_locked_at(*expiry, target_height))
     }
 
     fn lock_tier_order(
@@ -112,8 +110,8 @@ impl<P: Parameters> Wallet<P> {
         if !policy.admits_locked() {
             return Ordering::Equal;
         }
-        let left_locked = self.lock_is_live(&OutputRef::from(*left), target_height);
-        let right_locked = self.lock_is_live(&OutputRef::from(*right), target_height);
+        let left_locked = self.output_is_locked(&OutputRef::from(*left), target_height);
+        let right_locked = self.output_is_locked(&OutputRef::from(*right), target_height);
         if policy.prefers_locked() {
             right_locked.cmp(&left_locked)
         } else {

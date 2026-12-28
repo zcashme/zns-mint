@@ -153,10 +153,7 @@ impl<P: consensus::Parameters> Wallet<P> {
             return with_pool(&mut |pool_balance| Ok(pool_balance.add_uneconomic_value(value)?));
         }
 
-        let locked = self
-            .locks
-            .get(&OutputRef::from(*note_id))
-            .is_some_and(|(_, expiry)| *expiry >= BlockHeight::from(target_height));
+        let locked = self.output_is_locked(&OutputRef::from(*note_id), target_height);
 
         if confirmations > 0 {
             with_pool(&mut |pool_balance| {
@@ -273,7 +270,7 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         confirmations_policy: ConfirmationsPolicy,
     ) -> Result<Option<WalletSummary<Self::AccountId>>, Self::Error> {
         let tip = self.tip().block_height();
-        let target_height = TargetHeight::from(tip + 1);
+        let target_height = self.target_height();
 
         let mut account_balances = self
             .ufvks
@@ -349,11 +346,11 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         if self.blocks.is_empty() {
             return Ok(None);
         }
-        let target = self.tip().block_height() + 1;
-        let depth = target - u32::from(min_confirmations);
+        let target = self.target_height();
+        let depth = BlockHeight::from(target) - u32::from(min_confirmations);
         let anchored = self.anchor_computable(ShieldedPool::Sapling, depth)?
             && self.anchor_computable(ShieldedPool::Ironwood, depth)?;
-        Ok(anchored.then_some((TargetHeight::from(target), depth)))
+        Ok(anchored.then_some((target, depth)))
     }
 
     fn get_tx_height(&self, txid: TxId) -> Result<Option<BlockHeight>, Self::Error> {
