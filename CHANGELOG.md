@@ -1,5 +1,11 @@
 # Changelog
 
+## put_blocks_after asks the wallet for its tip (#890)
+
+2026-12-28
+
+`put_blocks_after` checked that new blocks continue from the wallet's last block by reading `blocks` itself, with a separate branch for a wallet that holds none. It now compares against `tip()`, which already covers both. The check refuses the same blocks with the same errors.
+
 ## The height an undo goes to is decided once (#888)
 
 2026-12-28

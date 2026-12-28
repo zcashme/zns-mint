@@ -626,30 +626,16 @@ impl<P: Parameters> Wallet<P> {
                 return Err(discontinuity(pair[0].height(), pair[1].height()));
             }
         }
-        match self.blocks.last_key_value() {
-            Some((&applied_tip, metadata)) if applied_tip == from_tip.block_height() => {
-                if metadata.block_hash() != from_tip.block_hash() {
-                    return Err(hash_mismatch(
-                        applied_tip,
-                        metadata.block_hash(),
-                        from_tip.block_hash(),
-                    ));
-                }
-            }
-            Some((&applied_tip, _)) => return Err(discontinuity(applied_tip, first.height())),
-            None => {
-                let prior = self.birthday.prior_chain_state();
-                if from_tip.block_height() != prior.block_height() {
-                    return Err(discontinuity(prior.block_height(), first.height()));
-                }
-                if from_tip.block_hash() != prior.block_hash() {
-                    return Err(hash_mismatch(
-                        prior.block_height(),
-                        prior.block_hash(),
-                        from_tip.block_hash(),
-                    ));
-                }
-            }
+        let tip = self.tip();
+        if tip.block_height() != from_tip.block_height() {
+            return Err(discontinuity(tip.block_height(), first.height()));
+        }
+        if tip.block_hash() != from_tip.block_hash() {
+            return Err(hash_mismatch(
+                tip.block_height(),
+                tip.block_hash(),
+                from_tip.block_hash(),
+            ));
         }
 
         for block in &blocks {
