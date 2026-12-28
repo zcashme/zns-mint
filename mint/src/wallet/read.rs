@@ -159,7 +159,7 @@ impl<P: consensus::Parameters> Wallet<P> {
         value: Zatoshis,
         pool: ShieldedPool,
         target_height: TargetHeight,
-        policy: ConfirmationsPolicy,
+        confirmations: u32,
     ) -> Result<(), WalletError> {
         let balance = balances
             .get_mut(&account)
@@ -176,26 +176,12 @@ impl<P: consensus::Parameters> Wallet<P> {
             return with_pool(&mut |pool_balance| Ok(pool_balance.add_uneconomic_value(value)?));
         }
 
-        let Some(TransactionStatus::Mined(mined_height)) =
-            self.transaction_statuses.get(note_id.txid())
-        else {
-            return with_pool(&mut |pool_balance| {
-                if is_change {
-                    pool_balance.add_pending_change_value(value)?;
-                } else {
-                    pool_balance.add_pending_spendable_value(value)?;
-                }
-                Ok(())
-            });
-        };
-        let required = self.required_confirmations(note_id.txid(), is_change, policy);
-        let confirmed = target_height.saturating_sub(u32::from(required)) >= *mined_height;
         let locked = self
             .locks
             .get(&OutputRef::from(*note_id))
             .is_some_and(|(_, expiry)| *expiry >= BlockHeight::from(target_height));
 
-        if !confirmed {
+        if confirmations > 0 {
             with_pool(&mut |pool_balance| {
                 if is_change {
                     pool_balance.add_pending_change_value(value)?;
@@ -332,7 +318,12 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
                 value,
                 ShieldedPool::Ironwood,
                 target_height,
-                confirmations_policy,
+                self.confirmations_until_spendable(
+                    note_id,
+                    output,
+                    target_height,
+                    confirmations_policy,
+                ),
             )?;
         }
 
@@ -466,21 +457,6 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         confirmations_policy: ConfirmationsPolicy,
         _spend_purpose: SpendPurpose,
     ) -> Result<Vec<ReceivedTransactionOutput>, Self::Error> {
-        let remaining = |is_change: bool, scope: Option<Scope>| {
-            let required = self.required_confirmations(
-                &txid,
-                is_change || scope == Some(Scope::Internal),
-                confirmations_policy,
-            );
-            match self.mined_height(&txid) {
-                Some(mined) => {
-                    let have = u32::from(BlockHeight::from(target_height))
-                        .saturating_sub(u32::from(mined));
-                    u32::from(required).saturating_sub(have)
-                }
-                None => u32::from(required),
-            }
-        };
         let mut outputs = Vec::new();
         for (note_id, output) in &self.ironwood_notes {
             if note_id.txid() != &txid {
@@ -492,7 +468,12 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
                 PoolType::Shielded(ShieldedPool::Ironwood),
                 usize::from(note_id.output_index()),
                 value,
-                remaining(output.is_change(), output.recipient_key_scope()),
+                self.confirmations_until_spendable(
+                    note_id,
+                    output,
+                    target_height,
+                    confirmations_policy,
+                ),
             ));
         }
         Ok(outputs)

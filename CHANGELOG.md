@@ -1,5 +1,11 @@
 # Changelog
 
+## The wallet counts confirmations with upstream's rule (#882)
+
+2026-12-28
+
+Choosing notes, the balance and `get_received_outputs` each worked out by hand how long a note must wait before it can be spent. All three now ask `ConfirmationsPolicy::confirmations_until_spendable`. A note an account sends to its own external address now needs the untrusted number of confirmations, which is the same one confirmation under the mint's policy.
+
 ## The wallet has one birthday (#880)
 
 2026-12-28
