@@ -403,8 +403,7 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
         Err(WalletError::FixedAccountsOnly)
     }
 
-    fn update_chain_tip(&mut self, tip_height: BlockHeight) -> Result<(), WalletError> {
-        self.zebra_tip = Some(tip_height);
+    fn update_chain_tip(&mut self, _tip_height: BlockHeight) -> Result<(), WalletError> {
         Ok(())
     }
 
@@ -569,7 +568,6 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
         }
 
         if self.blocks.is_empty() || self.tip().block_height() <= height {
-            self.update_chain_tip(height)?;
             return Ok(());
         }
 
@@ -607,7 +605,6 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
         if self.blocks.is_empty() {
             self.birthday = AccountBirthday::from_parts(chain_state, None);
         }
-        self.update_chain_tip(height)?;
         Ok(())
     }
 
@@ -805,9 +802,6 @@ impl<P: Parameters> Wallet<P> {
             self.blocks.insert(height, block.to_block_metadata());
         }
 
-        if let Some((&applied, _)) = self.blocks.last_key_value() {
-            self.update_chain_tip(applied)?;
-        }
         Ok(())
     }
 }

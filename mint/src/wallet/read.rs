@@ -310,14 +310,8 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         &self,
         confirmations_policy: ConfirmationsPolicy,
     ) -> Result<Option<WalletSummary<Self::AccountId>>, Self::Error> {
-        let chain_tip_height = match self.zebra_tip {
-            Some(tip) => tip,
-            None if !self.blocks.is_empty() => self.tip().block_height(),
-            None => return Ok(None),
-        };
-        let target_height = TargetHeight::from(chain_tip_height + 1);
-
-        let fully_scanned_height = self.tip().block_height();
+        let tip = self.tip().block_height();
+        let target_height = TargetHeight::from(tip + 1);
 
         let mut account_balances = self
             .ufvks
@@ -346,29 +340,15 @@ impl<P: consensus::Parameters> WalletRead for Wallet<P> {
         let birthday = self
             .wallet_birthday()
             .unwrap_or_else(|| self.birthday.height());
-        let scanned_blocks = u64::from((fully_scanned_height - birthday) + 1);
-        let known_blocks = u64::from((chain_tip_height - birthday) + 1);
-        let scan = if known_blocks == 0 {
-            Ratio::new(1, 1)
-        } else {
-            Ratio::new(scanned_blocks.min(known_blocks), known_blocks)
-        };
-        let progress = Progress::new(scan, Some(Ratio::new(0, 0)));
+        let scanned = u64::from((tip - birthday) + 1);
+        let progress = Progress::new(Ratio::new(scanned, scanned), Some(Ratio::new(0, 0)));
 
-        let summary = WalletSummary::new(
-            account_balances,
-            chain_tip_height,
-            fully_scanned_height,
-            progress,
-            0,
-            0,
-            0,
-        );
+        let summary = WalletSummary::new(account_balances, tip, tip, progress, 0, 0, 0);
         Ok(Some(summary))
     }
 
     fn chain_height(&self) -> Result<Option<BlockHeight>, Self::Error> {
-        Ok(self.zebra_tip)
+        Ok(Some(self.tip().block_height()))
     }
 
     fn get_block_hash(&self, block_height: BlockHeight) -> Result<Option<BlockHash>, Self::Error> {

@@ -52,8 +52,6 @@ pub struct Wallet<P: Parameters> {
 
     scanning_keys: ScanningKeys<AccountId, (AccountId, Scope)>,
 
-    zebra_tip: Option<BlockHeight>,
-
     blocks: BTreeMap<BlockHeight, BlockMetadata>,
 
     birthday: AccountBirthday,
@@ -107,7 +105,6 @@ impl<P: Parameters> Wallet<P> {
             network,
             ufvks,
             scanning_keys,
-            zebra_tip: None,
             account_birthdays,
             blocks: BTreeMap::new(),
             birthday,
