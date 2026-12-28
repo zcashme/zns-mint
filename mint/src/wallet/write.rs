@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::ops::Range;
 
@@ -52,20 +52,6 @@ impl<P: Parameters> Wallet<P> {
                 *expiry > self.tip().block_height()
             }
             _ => false,
-        }
-    }
-
-    fn lower_account_birthdays(
-        &mut self,
-        reset_account_birthdays: &HashSet<AccountId>,
-        new_birthday: BlockHeight,
-    ) {
-        for account in reset_account_birthdays {
-            if let Some(birthday) = self.account_birthdays.get_mut(account) {
-                if new_birthday < *birthday {
-                    *birthday = new_birthday;
-                }
-            }
         }
     }
 
@@ -610,59 +596,10 @@ impl<P: Parameters + Clone> WalletWrite for Wallet<P> {
 
     fn rewind_to_chain_state(
         &mut self,
-        chain_state: ChainState,
-        reset_account_birthdays: HashSet<AccountId>,
+        _chain_state: ChainState,
+        _reset_account_birthdays: HashSet<AccountId>,
     ) -> Result<(), RewindError<AccountId, WalletError>> {
-        for account in &reset_account_birthdays {
-            if !self.ufvks.contains_key(account) {
-                return Err(RewindError::DataSource(WalletError::AccountUnknown(
-                    *account,
-                )));
-            }
-        }
-
-        let new_birthday = chain_state.block_height() + 1;
-
-        if reset_account_birthdays.is_empty()
-            && !self.account_birthdays.is_empty()
-            && self
-                .account_birthdays
-                .values()
-                .all(|&birthday| birthday > new_birthday)
-        {
-            return Err(RewindError::RewindBeyondBirthdays(
-                self.account_birthdays
-                    .iter()
-                    .map(|(account, birthday)| (*account, *birthday))
-                    .collect::<HashMap<_, _>>(),
-            ));
-        }
-
-        let rewind_target = chain_state.block_height();
-
-        if self.tip().block_height() <= rewind_target {
-            self.lower_account_birthdays(&reset_account_birthdays, new_birthday);
-            return Ok(());
-        }
-
-        let Some(floor) = self.retained_floor() else {
-            self.lower_account_birthdays(&reset_account_birthdays, new_birthday);
-            return Ok(());
-        };
-        let data_height = rewind_target.max(floor);
-
-        if !self
-            .try_truncate_trees_to(data_height)
-            .map_err(RewindError::DataSource)?
-        {
-            return Err(RewindError::DataSource(
-                WalletError::TruncationTargetUnavailable(data_height),
-            ));
-        }
-        self.drop_applied_above(data_height);
-
-        self.lower_account_birthdays(&reset_account_birthdays, new_birthday);
-        Ok(())
+        Err(RewindError::DataSource(WalletError::RescanUnsupported))
     }
 
     fn set_transaction_status(

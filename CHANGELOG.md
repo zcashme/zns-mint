@@ -1,5 +1,11 @@
 # Changelog
 
+## The wallet has one birthday (#880)
+
+2026-12-28
+
+The wallet kept a copy of its birthday height for each account in `account_birthdays`, next to the birthday itself. The copies are gone, and every answer about a birthday comes from `birthday`. `rewind_to_chain_state`, the only thing that could change a copy, now refuses because the wallet keeps no blocks to rescan.
+
 ## The wallet has one tip (#878)
 
 2026-12-28
