@@ -1,5 +1,11 @@
 # Changelog
 
+## The registry is not rewound and history is removed (#897)
+
+2027-01-02
+
+The registry kept every name's past records in `history`, and the anchor pool kept `checkpoints`, only to rewind after a reorg. Both are gone: a reorg leaves the registry as it is, and the mint submits an orphaned Name Note again until it is mined 100 blocks deep, since only the mint writes Name Notes. After a reorg deep enough to remove the block a Name Note was built on, the registry can show a record that is not on chain until the mint restarts.
+
 ## An undo goes straight to upstream's method (#894)
 
 2026-12-28
