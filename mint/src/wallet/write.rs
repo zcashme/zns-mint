@@ -57,19 +57,6 @@ impl<P: Parameters> Wallet<P> {
         }
     }
 
-    pub fn retained_floor(&self) -> Option<BlockHeight> {
-        let floors = [
-            super::from_infallible(self.sapling_tree.store().min_checkpoint_id()),
-            super::from_infallible(self.orchard_tree.store().min_checkpoint_id()),
-            super::from_infallible(self.ironwood_tree.store().min_checkpoint_id()),
-        ];
-        if floors.iter().any(Option::is_none) {
-            None
-        } else {
-            floors.into_iter().flatten().max()
-        }
-    }
-
     fn try_truncate_trees_to(&mut self, height: BlockHeight) -> Result<bool, WalletError> {
         let present = [
             super::from_infallible(self.sapling_tree.store().get_checkpoint(&height)).is_some(),

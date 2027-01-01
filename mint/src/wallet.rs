@@ -139,6 +139,10 @@ impl<P: Parameters> Wallet<P> {
         &self.scanning_keys
     }
 
+    pub fn birthday(&self) -> &AccountBirthday {
+        &self.birthday
+    }
+
     pub fn block_hash_at(&self, height: BlockHeight) -> Option<BlockHash> {
         let prior = self.birthday.prior_chain_state();
         self.blocks

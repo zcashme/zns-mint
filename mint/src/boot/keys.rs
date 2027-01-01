@@ -52,7 +52,7 @@ impl<A: MintAccount> AccountKeys<A> {
         }
     }
 
-    pub(crate) fn fvk(&self) -> UnifiedFullViewingKey {
+    pub fn fvk(&self) -> UnifiedFullViewingKey {
         self.spending.to_unified_full_viewing_key()
     }
 

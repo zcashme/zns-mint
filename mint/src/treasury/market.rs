@@ -185,11 +185,6 @@ impl Market {
             .collect()
     }
 
-    pub fn rewind_to(&mut self, ancestor: BlockHeight) {
-        self.sales
-            .retain(|sale| sale.paid_at.is_some_and(|height| height <= ancestor));
-    }
-
     pub fn allows_transition(&self, name: &Name) -> bool {
         !self.sales.iter().any(|sale| sale.name == *name)
     }

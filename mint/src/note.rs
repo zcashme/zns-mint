@@ -8,7 +8,7 @@ use zcash_address::unified::{Address, Container as _, Encoding};
 use zcash_keys::address::UnifiedAddress;
 use zcash_keys::encoding::encode_transparent_address_p;
 use zcash_primitives::transaction::TxId;
-use zcash_protocol::consensus::{BlockHeight, Parameters};
+use zcash_protocol::consensus::Parameters;
 use zcash_protocol::value::{Zatoshis, COIN};
 
 pub mod assemble;
@@ -561,73 +561,42 @@ pub struct DecryptedNameNote {
 
 #[derive(Clone, Debug, Default)]
 pub struct NameNoteQueue {
-    orders: Vec<(NameNote, BlockHeight, Confirmation)>,
-}
-
-fn landed(registry: &Registry, note: &NameNote, origin: BlockHeight) -> Option<BlockHeight> {
-    registry
-        .record_history(note.name())
-        .iter()
-        .find(|record| record.confirmed_height >= origin && record.note == *note)
-        .map(|record| record.confirmed_height)
+    orders: Vec<(NameNote, Confirmation)>,
 }
 
 impl NameNoteQueue {
-    pub fn admit(
-        &mut self,
-        origin: BlockHeight,
-        note: NameNote,
-        confirmation: Confirmation,
-        registry: &Registry,
-    ) -> bool {
-        if self.note_pending(note.name(), registry) {
+    pub fn admit(&mut self, note: NameNote, confirmation: Confirmation) -> bool {
+        if self.note_pending(note.name()) {
             return false;
         }
-        self.orders.push((note, origin, confirmation));
+        self.orders.push((note, confirmation));
         true
     }
 
-    pub fn settle(&mut self, registry: &Registry, floor: BlockHeight) {
-        self.orders.retain(|(note, origin, _)| {
-            landed(registry, note, *origin).is_none_or(|height| height > floor)
-        });
-    }
-
     pub fn drop_predecessor_spent(&mut self, registry: &Registry) {
-        self.orders.retain(|(note, origin, _)| {
-            note.prev().is_none()
-                || landed(registry, note, *origin).is_some()
-                || registry
-                    .record(note.name())
-                    .is_some_and(|record| Some(record.commitment) == note.prev())
+        self.orders.retain(|(note, _)| match note.prev() {
+            None => registry.is_available(note.name()),
+            prev => registry
+                .record(note.name())
+                .is_some_and(|record| Some(record.commitment) == prev),
         });
     }
 
-    pub fn rewind_to(&mut self, ancestor: BlockHeight) {
-        self.orders.retain(|(_, origin, _)| *origin <= ancestor);
+    pub fn note_pending(&self, name: &Name) -> bool {
+        self.orders.iter().any(|(note, _)| note.name() == name)
     }
 
-    pub fn note_pending(&self, name: &Name, registry: &Registry) -> bool {
-        self.orders.iter().any(|(note, origin, _)| {
-            note.name() == name && landed(registry, note, *origin).is_none()
-        })
-    }
-
-    pub fn unlanded(&self, registry: &Registry) -> Vec<(NameNote, BlockHeight, Confirmation)> {
-        self.orders
-            .iter()
-            .filter(|(note, origin, _)| landed(registry, note, *origin).is_none())
-            .cloned()
-            .collect()
+    pub fn unlanded(&self) -> Vec<(NameNote, Confirmation)> {
+        self.orders.clone()
     }
 
     pub fn holds(&self, held: &NameNote, confirmed: &Confirmation) -> bool {
         self.orders
             .iter()
-            .any(|(note, _, confirmation)| note == held && confirmation == confirmed)
+            .any(|(note, confirmation)| note == held && confirmation == confirmed)
     }
 
     pub fn drop_note(&mut self, dropped: &NameNote) {
-        self.orders.retain(|(note, _, _)| note != dropped);
+        self.orders.retain(|(note, _)| note != dropped);
     }
 }

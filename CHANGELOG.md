@@ -1,5 +1,11 @@
 # Changelog
 
+## After a reorg the mint scans the chain again (#896)
+
+2027-01-01
+
+After a reorg the mint rewound seven parts of its state, each with its own code, and the registry kept every name's `history` only for that. It now does what boot does: it builds a new wallet and registry from the chain and empties its queues, so `history`, the anchor pool's `checkpoints` and every `rewind_to` are gone. Requests in flight when a reorg happens are dropped, as they are at a restart.
+
 ## An undo goes straight to upstream's method (#894)
 
 2026-12-28

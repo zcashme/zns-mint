@@ -503,7 +503,7 @@ fn rules_reached(log: &str, height: u32) -> bool {
 fn rewind_height(log: &str) -> Option<u32> {
     log.lines().rev().find_map(|line| {
         let line = strip_ansi(line);
-        line.contains("mint rewound to canonical ancestor")
+        line.contains("mint scanned again to the canonical tip")
             .then(|| field_u32(&line, "height"))
             .flatten()
     })
@@ -513,7 +513,7 @@ fn scan_height(log: &str) -> Option<u32> {
     let mut height = None;
     for line in log.lines() {
         let line = strip_ansi(line);
-        if line.contains("mint rewound to canonical ancestor") {
+        if line.contains("the applied chain is not Zebra's; scanning again") {
             height = None;
             continue;
         }

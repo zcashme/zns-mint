@@ -3,21 +3,21 @@ use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 use zcash_address::unified::Encoding as _;
 use zcash_client_backend::data_api::wallet::TargetHeight;
-use zcash_client_backend::data_api::{WalletRead as _, WalletWrite as _};
+use zcash_client_backend::data_api::WalletRead as _;
 use zcash_primitives::transaction::{Transaction, TxId};
 use zcash_protocol::consensus::{target_time_between, BranchId, Parameters as _};
 use zcash_protocol::value::Zatoshis;
 use zns_mint::boot::Boot;
 use zns_mint::note::assemble::{self, Confirmation};
 use zns_mint::note::request::{self, MintInbound, Request};
-use zns_mint::note::{Name, NameNote};
-use zns_mint::registry::{protection, RequestRefusal};
+use zns_mint::note::{Name, NameNote, NameNoteQueue};
+use zns_mint::registry::{protection, Registry, RequestRefusal};
 use zns_mint::treasury::pricing::fetch_round;
 use zns_mint::treasury::{
-    issue_refund, refund_output, relay, sweep_to_vault, transparent_payments, MarketRefusal,
-    OtpCode, OtpQueue, CHALLENGE_FEE,
+    issue_refund, refund_output, relay, sweep_to_vault, transparent_payments, Market,
+    MarketRefusal, OtpCode, OtpQueue, RefundQueue, CHALLENGE_FEE,
 };
-use zns_mint::wallet::CONFIRMATIONS;
+use zns_mint::wallet::{Wallet, CONFIRMATIONS};
 use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
 use zns_mint::zcash::TransportError;
 use zns_mint::{metrics, sync, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
@@ -70,7 +70,7 @@ async fn main() {
     let mut codes_sent: Vec<(TxId, OtpCode)> = Vec::new();
     let mut notes_sent: Vec<(TxId, NameNote, Confirmation)> = Vec::new();
     'run: loop {
-        let unlanded = name_notes.unlanded(&registry);
+        let unlanded = name_notes.unlanded();
         let mtp_now = mtp.next().expect("FATAL: MTP unavailable before a tick");
         metrics::requests_in_flight(
             challenges
@@ -81,7 +81,7 @@ async fn main() {
                 })
                 .map(|challenge| challenge.request.name())
                 .chain(market.names())
-                .chain(unlanded.iter().map(|(note, _, _)| note.name())),
+                .chain(unlanded.iter().map(|(note, _)| note.name())),
             challenges
                 .iter()
                 .filter(|challenge| {
@@ -149,7 +149,7 @@ async fn main() {
                     });
                     if challenged
                         || !market.allows_transition(name)
-                        || name_notes.note_pending(name, &registry)
+                        || name_notes.note_pending(name)
                         || paid < CHALLENGE_FEE
                         || matches!(&request, Request::Update { ua, .. } if keys.registry.receives(ua))
                     {
@@ -205,63 +205,81 @@ async fn main() {
             }
         });
 
-        let mut height = (wallet.tip().block_height() + 1).min(best_height);
-        let (ancestor, mut connecting) = loop {
-            let below = height - 1;
-            let held = wallet.block_hash_at(height);
-            let held_below = wallet.block_hash_at(below);
-            if held.is_none() && held_below.is_none() {
-                panic!(
-                    "FATAL: no common ancestor within the wallet's applied chain \
-                     (data exhausted at height {})",
-                    u32::from(height)
+        let applied = wallet.tip().block_height();
+        let height = (applied + 1).min(best_height);
+        let block = match source.canonical_block(height).await {
+            Ok(block) => block,
+            Err(TransportError::NotOnBestChain) => {
+                tracing::warn!(
+                    height = u32::from(height),
+                    "the chain moved under the block fetch; re-converging"
                 );
+                continue 'run;
             }
-            let block = match source.canonical_block(height).await {
-                Ok(block) => block,
-                Err(TransportError::NotOnBestChain) => {
-                    tracing::warn!(
-                        height = u32::from(height),
-                        "the chain moved under the fork-point walk; re-converging"
-                    );
-                    continue 'run;
-                }
-                Err(error) => {
-                    panic!("FATAL: Zebra returned an invalid canonical block: {error}")
-                }
-            };
-            if held == Some(block.header().hash()) {
-                break (height, None);
+            Err(error) => {
+                panic!("FATAL: Zebra returned an invalid canonical block: {error}")
             }
-            if held_below == Some(block.header().prev_block) {
-                break (below, Some(block));
-            }
-            height = below;
         };
+        let reorged = if height > applied {
+            wallet.block_hash_at(applied) != Some(block.header().prev_block)
+        } else {
+            height < applied || wallet.block_hash_at(height) != Some(block.header().hash())
+        };
+        let mut connecting = (height > applied && !reorged).then_some(block);
 
-        if ancestor < wallet.tip().block_height() {
-            let rewound = wallet
-                .truncate_to_height(ancestor)
-                .expect("FATAL: wallet could not rewind to the common ancestor");
-            registry.truncate_to_height(rewound);
-
+        if reorged {
+            tracing::warn!(
+                height = u32::from(height),
+                "the applied chain is not Zebra's; scanning again"
+            );
+            let origin = wallet.birthday().clone();
+            let checkpoint_height = origin.prior_chain_state().block_height();
+            wallet = Wallet::new(
+                [
+                    (TREASURY_ACCOUNT, keys.treasury.fvk()),
+                    (REGISTRY_ACCOUNT, keys.registry.fvk()),
+                ],
+                origin,
+                NETWORK,
+            )
+            .expect("FATAL: failed to seed commitment trees from the verified Zebra checkpoint");
             mtp = MtpTracker::default();
-            mtp.backfill(rewound, |height| {
+            mtp.backfill(checkpoint_height, |height| {
                 let source = source.clone();
                 async move { source.header_time(height).await }
             })
             .await
-            .expect("FATAL: MTP reconstruction after reorg failed");
+            .expect("FATAL: MTP backfill from Zebra failed");
+            registry = Registry::new();
+            let (best_height, _) = source
+                .exact_tip()
+                .await
+                .expect("FATAL: Zebra tip unavailable during the scan");
+            while wallet.tip().block_height() < best_height {
+                let next_height = wallet.tip().block_height() + 1;
+                let block = source
+                    .canonical_block(next_height)
+                    .await
+                    .expect("FATAL: block unavailable during the scan");
+                sync::apply(
+                    &keys,
+                    block,
+                    next_height,
+                    &mut wallet,
+                    &mut registry,
+                    &mut mtp,
+                );
+            }
             challenges = OtpQueue::default();
             codes_sent.clear();
-            market.rewind_to(rewound);
-            name_notes.rewind_to(rewound);
-            name_notes.drop_predecessor_spent(&registry);
-            refunds.truncate_to(rewound);
+            notes_sent.clear();
+            market = Market::default();
+            name_notes = NameNoteQueue::default();
+            refunds = RefundQueue::default();
             tracing::warn!(
-                height = u32::from(rewound),
+                height = u32::from(wallet.tip().block_height()),
                 hash = %wallet.tip().block_hash(),
-                "mint rewound to canonical ancestor"
+                "mint scanned again to the canonical tip"
             );
         }
 
@@ -346,9 +364,7 @@ async fn main() {
                             Ok(()) => {
                                 let terms =
                                     match registry.authorize_buy(&name, next_height, trigger_mtp) {
-                                        Ok(terms) if !name_notes.note_pending(&name, &registry) => {
-                                            terms
-                                        }
+                                        Ok(terms) if !name_notes.note_pending(&name) => terms,
                                         Err(RequestRefusal::NotStarted { start }) => {
                                             tracing::info!(
                                                 %txid,
@@ -510,7 +526,7 @@ async fn main() {
                                 continue;
                             }
                         };
-                        if name_notes.note_pending(&name, &registry) {
+                        if name_notes.note_pending(&name) {
                             refunds.claim_came_first(txid, &ua, &name, next_height, paid);
                             continue;
                         }
@@ -529,7 +545,7 @@ async fn main() {
                             continue;
                         }
                         let confirmation = Confirmation::claimed(&claim_note, txid, paid);
-                        if name_notes.admit(next_height, claim_note, confirmation, &registry) {
+                        if name_notes.admit(claim_note, confirmation) {
                             challenges.close(&name, block_mtp);
                         } else {
                             refunds.claim_came_first(txid, &ua, &name, next_height, paid);
@@ -582,7 +598,7 @@ async fn main() {
                             );
                             continue;
                         }
-                        if paid < CHALLENGE_FEE || name_notes.note_pending(name, &registry) {
+                        if paid < CHALLENGE_FEE || name_notes.note_pending(name) {
                             tracing::info!(
                                 %txid,
                                 name = %name.as_str(),
@@ -645,10 +661,10 @@ async fn main() {
                             tracing::debug!(
                                 %txid,
                                 name = %name.as_str(),
-                                queued = name_notes.note_pending(name, &registry),
+                                queued = name_notes.note_pending(name),
                                 "transition refused; OTP spent"
                             );
-                            if name_notes.note_pending(name, &registry) {
+                            if name_notes.note_pending(name) {
                                 refunds.request_came_first(
                                     txid,
                                     controller,
@@ -683,7 +699,7 @@ async fn main() {
                                 unreachable!("a claim or a buy never has a challenge")
                             }
                         };
-                        if !name_notes.admit(next_height, note, confirmation, &registry) {
+                        if !name_notes.admit(note, confirmation) {
                             tracing::debug!(
                                 %txid,
                                 name = %name.as_str(),
@@ -815,7 +831,7 @@ async fn main() {
             }
             let request = &challenge.request;
             let name = request.name();
-            if !market.allows_transition(name) || name_notes.note_pending(name, &registry) {
+            if !market.allows_transition(name) || name_notes.note_pending(name) {
                 continue;
             }
             if registry
@@ -843,15 +859,11 @@ async fn main() {
             }
         }
 
-        for (note, paid_at, confirmation) in market.poll(&registry, tip) {
+        for (note, _, confirmation) in market.poll(&registry, tip) {
             let name = note.name().clone();
-            if name_notes.admit(paid_at, note, confirmation, &registry) {
+            if name_notes.admit(note, confirmation) {
                 challenges.close(&name, mtp_now);
             }
-        }
-
-        if let Some(floor) = wallet.retained_floor() {
-            name_notes.settle(&registry, floor);
         }
 
         let mut unmined_notes = Vec::new();
@@ -886,17 +898,17 @@ async fn main() {
         }
 
         for (name, release_note) in registry.releases_due(mtp_now) {
-            if name_notes.note_pending(&name, &registry) || !market.allows_transition(&name) {
+            if name_notes.note_pending(&name) || !market.allows_transition(&name) {
                 continue;
             }
             tracing::info!(name = %name.as_str(), "lifecycle release authorized");
             let confirmation = Confirmation::expired(&release_note);
-            if name_notes.admit(tip, release_note, confirmation, &registry) {
+            if name_notes.admit(release_note, confirmation) {
                 challenges.close(&name, mtp_now);
             }
         }
 
-        for (note, _, confirmation) in name_notes.unlanded(&registry) {
+        for (note, confirmation) in name_notes.unlanded() {
             if live.contains(note.name()) {
                 continue;
             }
@@ -989,17 +1001,15 @@ async fn main() {
             }
         }
 
-        let floor = wallet.retained_floor();
         for refund in refunds.due(tip) {
-            let mined = refund
-                .txids()
-                .iter()
-                .find_map(|txid| wallet.get_tx_height(*txid).ok().flatten());
-            if let Some(mined) = mined {
-                if floor.is_some_and(|floor| mined <= floor) {
-                    tracing::info!(payment = %refund.payment(), "refund settled");
-                    refunds.remove(&refund);
-                }
+            let mined = refund.txids().iter().any(|txid| {
+                wallet
+                    .get_tx_height(*txid)
+                    .is_ok_and(|height| height.is_some())
+            });
+            if mined {
+                tracing::info!(payment = %refund.payment(), "refund settled");
+                refunds.remove(&refund);
                 continue;
             }
             let unexpired = refund

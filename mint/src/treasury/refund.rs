@@ -450,10 +450,6 @@ impl RefundQueue {
             self.refunds.remove(i);
         }
     }
-
-    pub fn truncate_to(&mut self, ancestor: BlockHeight) {
-        self.refunds.retain(|refund| refund.height <= ancestor);
-    }
 }
 
 fn utc(at: Timestamp) -> String {
