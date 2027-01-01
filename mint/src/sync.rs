@@ -123,7 +123,7 @@ pub fn apply(
                     })
             })
             .collect();
-        registry.apply_transaction(height, &nfs, &outputs, &notes);
+        registry.apply_transaction(&nfs, &outputs, &notes);
         arrivals.extend(
             wtx.ironwood_outputs()
                 .iter()

@@ -564,42 +564,26 @@ pub struct NameNoteQueue {
     orders: Vec<(NameNote, BlockHeight, Confirmation)>,
 }
 
-fn landed(registry: &Registry, note: &NameNote, origin: BlockHeight) -> Option<BlockHeight> {
-    registry
-        .record_history(note.name())
-        .iter()
-        .find(|record| record.confirmed_height >= origin && record.note == *note)
-        .map(|record| record.confirmed_height)
-}
-
 impl NameNoteQueue {
     pub fn admit(
         &mut self,
         origin: BlockHeight,
         note: NameNote,
         confirmation: Confirmation,
-        registry: &Registry,
     ) -> bool {
-        if self.note_pending(note.name(), registry) {
+        if self.note_pending(note.name()) {
             return false;
         }
         self.orders.push((note, origin, confirmation));
         true
     }
 
-    pub fn settle(&mut self, registry: &Registry, floor: BlockHeight) {
-        self.orders.retain(|(note, origin, _)| {
-            landed(registry, note, *origin).is_none_or(|height| height > floor)
-        });
-    }
-
     pub fn drop_predecessor_spent(&mut self, registry: &Registry) {
-        self.orders.retain(|(note, origin, _)| {
-            note.prev().is_none()
-                || landed(registry, note, *origin).is_some()
-                || registry
-                    .record(note.name())
-                    .is_some_and(|record| Some(record.commitment) == note.prev())
+        self.orders.retain(|(note, _, _)| match note.prev() {
+            None => registry.is_available(note.name()),
+            Some(prev) => registry
+                .record(note.name())
+                .is_some_and(|record| record.commitment == prev),
         });
     }
 
@@ -607,27 +591,17 @@ impl NameNoteQueue {
         self.orders.retain(|(_, origin, _)| *origin <= ancestor);
     }
 
-    pub fn note_pending(&self, name: &Name, registry: &Registry) -> bool {
-        self.orders.iter().any(|(note, origin, _)| {
-            note.name() == name && landed(registry, note, *origin).is_none()
-        })
+    pub fn note_pending(&self, name: &Name) -> bool {
+        self.orders.iter().any(|(note, _, _)| note.name() == name)
     }
 
-    pub fn unlanded(&self, registry: &Registry) -> Vec<(NameNote, BlockHeight, Confirmation)> {
-        self.orders
-            .iter()
-            .filter(|(note, origin, _)| landed(registry, note, *origin).is_none())
-            .cloned()
-            .collect()
+    pub fn unlanded(&self) -> Vec<(NameNote, BlockHeight, Confirmation)> {
+        self.orders.clone()
     }
 
     pub fn holds(&self, held: &NameNote, confirmed: &Confirmation) -> bool {
         self.orders
             .iter()
             .any(|(note, _, confirmation)| note == held && confirmation == confirmed)
-    }
-
-    pub fn drop_note(&mut self, dropped: &NameNote) {
-        self.orders.retain(|(note, _, _)| note != dropped);
     }
 }

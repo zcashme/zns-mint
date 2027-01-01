@@ -38,7 +38,6 @@ pub enum RequestRefusal {
 pub struct NameRecord {
     pub note: NameNote,
     pub commitment: NameCommitment,
-    pub confirmed_height: BlockHeight,
     pub predecessor_nullifier: Nullifier,
 }
 
@@ -63,16 +62,10 @@ impl NameRecord {
         self.expires_at().expired(mtp)
     }
 
-    fn create(
-        note: &NameNote,
-        commitment: NameCommitment,
-        spent: Nullifier,
-        confirmed_height: BlockHeight,
-    ) -> Self {
+    fn create(note: &NameNote, commitment: NameCommitment, spent: Nullifier) -> Self {
         Self {
             note: note.clone(),
             commitment,
-            confirmed_height,
             predecessor_nullifier: spent,
         }
     }
@@ -87,7 +80,6 @@ impl fmt::Debug for NameRecord {
         f.debug_struct("NameRecord")
             .field("note", &self.note)
             .field("commitment", &self.commitment)
-            .field("confirmed_height", &self.confirmed_height)
             .field("predecessor_nullifier", &self.predecessor_nullifier)
             .finish()
     }
@@ -116,7 +108,6 @@ pub struct RegistryOutput {
 #[derive(Default)]
 pub struct Registry {
     records: BTreeMap<Name, NameRecord>,
-    history: BTreeMap<Name, Vec<NameRecord>>,
     anchors: AnchorPool,
 }
 
@@ -348,10 +339,6 @@ impl Registry {
         self.records.get(name)
     }
 
-    pub fn record_history(&self, name: &Name) -> &[NameRecord] {
-        self.history.get(name).map_or(&[], Vec::as_slice)
-    }
-
     pub fn is_available(&self, name: &Name) -> bool {
         self.record(name).is_none()
     }
@@ -374,7 +361,6 @@ impl Registry {
 
     pub fn apply_transaction(
         &mut self,
-        height: BlockHeight,
         nfs: &[Nullifier],
         outputs: &[RegistryOutput],
         notes: &[DecryptedNameNote],
@@ -385,11 +371,11 @@ impl Registry {
             .filter_map(|output| output.nullifier)
             .collect();
         if is_ceremony_fill(ceremony.len(), notes.len()) {
-            self.anchors.adopt(height, ceremony);
+            self.anchors.adopt(ceremony);
         }
 
         let [candidate] = notes else {
-            self.follow_spends(nfs, height);
+            self.follow_spends(nfs);
             return;
         };
         let commitment = NameCommitment::from_cmx(candidate.cmx);
@@ -403,17 +389,10 @@ impl Registry {
                     [only] if only.value == 0 => only.nullifier,
                     _ => None,
                 };
-                self.accept_claim(
-                    note,
-                    commitment,
-                    candidate.nullifier,
-                    successor,
-                    nfs,
-                    height,
-                );
+                self.accept_claim(note, commitment, candidate.nullifier, successor, nfs);
             }
             note => {
-                self.accept_transition(note, commitment, candidate.nullifier, nfs, height);
+                self.accept_transition(note, commitment, candidate.nullifier, nfs);
             }
         }
     }
@@ -425,7 +404,6 @@ impl Registry {
         nullifier: Nullifier,
         successor: Option<Nullifier>,
         nfs: &[Nullifier],
-        height: BlockHeight,
     ) -> bool {
         let spent: Vec<_> = nfs
             .iter()
@@ -435,16 +413,16 @@ impl Registry {
         let name_free = self.record(note.name()).is_none();
         let seated = successor
             .filter(|_| spent.len() == 1 && self.names_spent_by(nfs).is_empty() && name_free);
-        self.anchors.retire_spent(nfs, seated, height);
+        self.anchors.retire_spent(nfs, seated);
 
         if successor.is_none() || spent.len() != 1 || !self.names_spent_by(nfs).is_empty() {
-            self.mark_released(nfs, height);
+            self.mark_released(nfs);
             return false;
         }
         if !name_free {
             return false;
         }
-        self.set_record(NameRecord::create(note, commitment, nullifier, height));
+        self.set_record(NameRecord::create(note, commitment, nullifier));
         true
     }
 
@@ -454,17 +432,16 @@ impl Registry {
         commitment: NameCommitment,
         nullifier: Nullifier,
         nfs: &[Nullifier],
-        height: BlockHeight,
     ) -> bool {
         let Some(record) = self.predecessor_spent(note, nfs) else {
-            self.follow_spends(nfs, height);
+            self.follow_spends(nfs);
             return false;
         };
         if note.prev() != Some(record.commitment) || !carries_forward(note, &record) {
-            self.release_predecessor(note.name().clone(), &record, commitment, nullifier, height);
+            self.release_predecessor(note.name().clone(), &record, commitment, nullifier);
             return false;
         }
-        self.set_record(NameRecord::create(note, commitment, nullifier, height));
+        self.set_record(NameRecord::create(note, commitment, nullifier));
         true
     }
 
@@ -474,14 +451,13 @@ impl Registry {
         record: &NameRecord,
         commitment: NameCommitment,
         nullifier: Nullifier,
-        height: BlockHeight,
     ) {
         let release = NameNote::Release {
             name: name.clone(),
             ua: record.ua().clone(),
             prev: record.commitment,
         };
-        self.set_record(NameRecord::create(&release, commitment, nullifier, height));
+        self.set_record(NameRecord::create(&release, commitment, nullifier));
     }
 
     fn predecessor_spent(&self, note: &NameNote, nfs: &[Nullifier]) -> Option<NameRecord> {
@@ -506,12 +482,12 @@ impl Registry {
             .collect()
     }
 
-    fn follow_spends(&mut self, nfs: &[Nullifier], height: BlockHeight) {
-        self.anchors.retire_spent(nfs, None, height);
-        self.mark_released(nfs, height);
+    fn follow_spends(&mut self, nfs: &[Nullifier]) {
+        self.anchors.retire_spent(nfs, None);
+        self.mark_released(nfs);
     }
 
-    fn mark_released(&mut self, nfs: &[Nullifier], height: BlockHeight) {
+    fn mark_released(&mut self, nfs: &[Nullifier]) {
         for name in self.names_spent_by(nfs) {
             let Some(record) = self.record(&name).cloned() else {
                 continue;
@@ -523,7 +499,6 @@ impl Registry {
             };
             self.set_record(NameRecord {
                 note: released,
-                confirmed_height: height,
                 ..record
             });
         }
@@ -531,11 +506,6 @@ impl Registry {
 
     fn set_record(&mut self, record: NameRecord) {
         let name = record.name().clone();
-        let history = self.history.entry(name.clone()).or_default();
-        if let Some(previous) = history.last() {
-            debug_assert!(previous.confirmed_height <= record.confirmed_height);
-        }
-        history.push(record.clone());
         if matches!(record.note, NameNote::Release { .. }) {
             self.records.remove(&name);
         } else {
@@ -560,28 +530,5 @@ impl Registry {
 
     pub fn anchors_adopted(&self) -> bool {
         self.anchors.adopted()
-    }
-
-    pub fn truncate_to_height(&mut self, height: BlockHeight) {
-        self.history.retain(|_, records| {
-            while records
-                .last()
-                .is_some_and(|record| record.confirmed_height > height)
-            {
-                records.pop();
-            }
-            !records.is_empty()
-        });
-
-        self.records.clear();
-        for records in self.history.values() {
-            if let Some(record) = records
-                .last()
-                .filter(|record| !matches!(record.note, NameNote::Release { .. }))
-            {
-                self.records.insert(record.name().clone(), record.clone());
-            }
-        }
-        self.anchors.truncate_to(height);
     }
 }

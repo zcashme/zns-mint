@@ -70,7 +70,7 @@ async fn main() {
     let mut codes_sent: Vec<(TxId, OtpCode)> = Vec::new();
     let mut notes_sent: Vec<(TxId, NameNote, Confirmation)> = Vec::new();
     'run: loop {
-        let unlanded = name_notes.unlanded(&registry);
+        let unlanded = name_notes.unlanded();
         let mtp_now = mtp.next().expect("FATAL: MTP unavailable before a tick");
         metrics::requests_in_flight(
             challenges
@@ -149,7 +149,7 @@ async fn main() {
                     });
                     if challenged
                         || !market.allows_transition(name)
-                        || name_notes.note_pending(name, &registry)
+                        || name_notes.note_pending(name)
                         || paid < CHALLENGE_FEE
                         || matches!(&request, Request::Update { ua, .. } if keys.registry.receives(ua))
                     {
@@ -240,10 +240,16 @@ async fn main() {
         };
 
         if ancestor < wallet.tip().block_height() {
+            name_notes.rewind_to(ancestor);
+            notes_sent.retain(|(note_txid, note, confirmation)| {
+                wallet
+                    .get_tx_height(*note_txid)
+                    .is_ok_and(|height| height.is_some())
+                    || name_notes.holds(note, confirmation)
+            });
             let rewound = wallet
                 .truncate_to_height(ancestor)
                 .expect("FATAL: wallet could not rewind to the common ancestor");
-            registry.truncate_to_height(rewound);
 
             mtp = MtpTracker::default();
             mtp.backfill(rewound, |height| {
@@ -255,7 +261,6 @@ async fn main() {
             challenges = OtpQueue::default();
             codes_sent.clear();
             market.rewind_to(rewound);
-            name_notes.rewind_to(rewound);
             name_notes.drop_predecessor_spent(&registry);
             refunds.truncate_to(rewound);
             tracing::warn!(
@@ -346,9 +351,7 @@ async fn main() {
                             Ok(()) => {
                                 let terms =
                                     match registry.authorize_buy(&name, next_height, trigger_mtp) {
-                                        Ok(terms) if !name_notes.note_pending(&name, &registry) => {
-                                            terms
-                                        }
+                                        Ok(terms) if !name_notes.note_pending(&name) => terms,
                                         Err(RequestRefusal::NotStarted { start }) => {
                                             tracing::info!(
                                                 %txid,
@@ -510,7 +513,7 @@ async fn main() {
                                 continue;
                             }
                         };
-                        if name_notes.note_pending(&name, &registry) {
+                        if name_notes.note_pending(&name) {
                             refunds.claim_came_first(txid, &ua, &name, next_height, paid);
                             continue;
                         }
@@ -529,7 +532,7 @@ async fn main() {
                             continue;
                         }
                         let confirmation = Confirmation::claimed(&claim_note, txid, paid);
-                        if name_notes.admit(next_height, claim_note, confirmation, &registry) {
+                        if name_notes.admit(next_height, claim_note, confirmation) {
                             challenges.close(&name, block_mtp);
                         } else {
                             refunds.claim_came_first(txid, &ua, &name, next_height, paid);
@@ -582,7 +585,7 @@ async fn main() {
                             );
                             continue;
                         }
-                        if paid < CHALLENGE_FEE || name_notes.note_pending(name, &registry) {
+                        if paid < CHALLENGE_FEE || name_notes.note_pending(name) {
                             tracing::info!(
                                 %txid,
                                 name = %name.as_str(),
@@ -645,10 +648,10 @@ async fn main() {
                             tracing::debug!(
                                 %txid,
                                 name = %name.as_str(),
-                                queued = name_notes.note_pending(name, &registry),
+                                queued = name_notes.note_pending(name),
                                 "transition refused; OTP spent"
                             );
-                            if name_notes.note_pending(name, &registry) {
+                            if name_notes.note_pending(name) {
                                 refunds.request_came_first(
                                     txid,
                                     controller,
@@ -683,7 +686,7 @@ async fn main() {
                                 unreachable!("a claim or a buy never has a challenge")
                             }
                         };
-                        if !name_notes.admit(next_height, note, confirmation, &registry) {
+                        if !name_notes.admit(next_height, note, confirmation) {
                             tracing::debug!(
                                 %txid,
                                 name = %name.as_str(),
@@ -815,7 +818,7 @@ async fn main() {
             }
             let request = &challenge.request;
             let name = request.name();
-            if !market.allows_transition(name) || name_notes.note_pending(name, &registry) {
+            if !market.allows_transition(name) || name_notes.note_pending(name) {
                 continue;
             }
             if registry
@@ -845,33 +848,25 @@ async fn main() {
 
         for (note, paid_at, confirmation) in market.poll(&registry, tip) {
             let name = note.name().clone();
-            if name_notes.admit(paid_at, note, confirmation, &registry) {
+            if name_notes.admit(paid_at, note, confirmation) {
                 challenges.close(&name, mtp_now);
             }
         }
 
-        if let Some(floor) = wallet.retained_floor() {
-            name_notes.settle(&registry, floor);
-        }
-
+        let floor = wallet.retained_floor();
         let mut unmined_notes = Vec::new();
-        notes_sent.retain(|(note_txid, note, confirmation)| {
+        notes_sent.retain(|(note_txid, note, _)| {
             let Ok(Some(tx)) = wallet.get_transaction(*note_txid) else {
                 return false;
             };
-            if wallet
-                .get_tx_height(*note_txid)
-                .is_ok_and(|height| height.is_some())
-            {
-                return name_notes.holds(note, confirmation);
+            if let Ok(Some(mined)) = wallet.get_tx_height(*note_txid) {
+                return floor.is_none_or(|floor| mined > floor);
             }
             let expiry = tx.expiry_height();
             if u32::from(expiry) != 0 && expiry <= tip {
                 return false;
             }
-            if name_notes.holds(note, confirmation) {
-                unmined_notes.push((tx, note.name().clone()));
-            }
+            unmined_notes.push((tx, note.name().clone()));
             true
         });
         let live: Vec<Name> = unmined_notes.iter().map(|(_, name)| name.clone()).collect();
@@ -886,30 +881,22 @@ async fn main() {
         }
 
         for (name, release_note) in registry.releases_due(mtp_now) {
-            if name_notes.note_pending(&name, &registry) || !market.allows_transition(&name) {
+            if name_notes.note_pending(&name) || !market.allows_transition(&name) {
                 continue;
             }
             tracing::info!(name = %name.as_str(), "lifecycle release authorized");
             let confirmation = Confirmation::expired(&release_note);
-            if name_notes.admit(tip, release_note, confirmation, &registry) {
+            if name_notes.admit(tip, release_note, confirmation) {
                 challenges.close(&name, mtp_now);
             }
         }
 
-        for (note, _, confirmation) in name_notes.unlanded(&registry) {
+        for (note, _, confirmation) in name_notes.unlanded() {
             if live.contains(note.name()) {
                 continue;
             }
             let authority_nf = match note.prev() {
                 None => {
-                    if !registry.is_available(note.name()) {
-                        tracing::debug!(
-                            name = %note.name().as_str(),
-                            "claim order dropped: the name is live on the chain"
-                        );
-                        name_notes.drop_note(&note);
-                        continue;
-                    }
                     match registry.spendable_claim_anchor(|nf| {
                         wallet
                             .unspent_ironwood_note_by_nullifier(
@@ -989,7 +976,6 @@ async fn main() {
             }
         }
 
-        let floor = wallet.retained_floor();
         for refund in refunds.due(tip) {
             let mined = refund
                 .txids()
