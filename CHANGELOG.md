@@ -1,10 +1,17 @@
 # Changelog
 
+## note.rs reads in order, and rseed does its own hashing (#903)
+
+2027-01-02
+
+`NameNote` had two `impl` blocks with other types between them. It now has one, with `decode` next to `encode`, and the file goes from the small types to the ones built from them, with its constants at the top. `name_note_rseed` had one caller, `NameNote::rseed`, and is now part of it. Memos and rseeds are unchanged.
+
 ## A protected name is stored once, as it is read (#899)
 
 2027-01-02
 
 `ProtectedNames::from_rows` compared two rows for the same name and kept the stronger protection. A name cannot be in `zn_names` twice, so each row now goes straight into the map. `Name` no longer derives `Hash`, which nothing used. Which names are protected, and until when, is unchanged.
+
 ## One function reads an address (#901)
 
 2027-01-02

@@ -510,27 +510,23 @@ impl NameNote {
             self.ua().encode(&params.network_type()),
             String::from_utf8(expires_field).unwrap(),
         );
-        name_note_rseed(text.as_bytes(), &self.prev_bytes())
+        Params::new()
+            .hash_length(32)
+            .personal(NAME_NOTE_PERSONALIZATION)
+            .to_state()
+            .update(&[NAME_NOTE_KIND])
+            .update(&(text.len() as u64).to_le_bytes())
+            .update(text.as_bytes())
+            .update(&self.prev_bytes())
+            .finalize()
+            .as_bytes()
+            .try_into()
+            .expect("BLAKE2b-256 output is 32 bytes")
     }
 
     fn prev_bytes(&self) -> [u8; 32] {
         self.prev().map(|r| r.to_bytes()).unwrap_or([0u8; 32])
     }
-}
-
-fn name_note_rseed(fields: &[u8], prev: &[u8; 32]) -> [u8; 32] {
-    let mut h = Params::new()
-        .hash_length(32)
-        .personal(NAME_NOTE_PERSONALIZATION)
-        .to_state();
-    h.update(&[NAME_NOTE_KIND]);
-    h.update(&(fields.len() as u64).to_le_bytes());
-    h.update(fields);
-    h.update(prev);
-    h.finalize()
-        .as_bytes()
-        .try_into()
-        .expect("BLAKE2b-256 output is 32 bytes")
 }
 
 pub struct DecryptedNameNote {
