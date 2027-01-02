@@ -1,4 +1,3 @@
-use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 use std::time::Duration;
 use std::{fmt, str};
@@ -128,25 +127,7 @@ impl ProtectedNames {
                 Some(ts) => ProtectionStatus::WithExpiry(ts),
                 None => ProtectionStatus::Forever,
             };
-            match map.entry(name) {
-                Entry::Vacant(entry) => {
-                    entry.insert(status);
-                }
-                Entry::Occupied(mut entry) => {
-                    let strongest = match (*entry.get(), status) {
-                        (ProtectionStatus::Forever, _) | (_, ProtectionStatus::Forever) => {
-                            ProtectionStatus::Forever
-                        }
-                        (ProtectionStatus::WithExpiry(have), ProtectionStatus::WithExpiry(got)) => {
-                            ProtectionStatus::WithExpiry(have.max(got))
-                        }
-                        (ProtectionStatus::Unprotected, _) | (_, ProtectionStatus::Unprotected) => {
-                            unreachable!("Unprotected is never stored")
-                        }
-                    };
-                    entry.insert(strongest);
-                }
-            };
+            map.insert(name, status);
         }
         Self(map)
     }

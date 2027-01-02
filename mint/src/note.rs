@@ -18,7 +18,7 @@ use crate::registry::listing::AuctionTerms;
 use crate::registry::Registry;
 use assemble::Confirmation;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Name(String);
 
 impl Name {
