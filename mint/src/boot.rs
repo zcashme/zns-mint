@@ -11,7 +11,6 @@ use std::path::PathBuf;
 
 use blake2b_simd::Params;
 use secrecy::ExposeSecret;
-use time::Timestamp;
 use tokio::time::sleep;
 use zcash_client_backend::data_api::{AccountBirthday, WalletRead as _};
 use zcash_keys::keys::UnifiedAddressRequest;
@@ -43,7 +42,7 @@ use crate::treasury::{Market, OtpQueue, RefundQueue, MIN_TREASURY_BALANCE};
 use crate::wallet::{Wallet, CONFIRMATIONS};
 use crate::zcash::mtp::MtpTracker;
 use crate::zcash::{self, CanonicalBlockSource, ChainClient};
-use crate::{metrics, sync, Network, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
+use crate::{metrics, sync, Network, NETWORK, TREASURY_ACCOUNT};
 
 fn sealing_key() -> Result<SealingKey, TeeError> {
     #[cfg(feature = "non-tee")]
@@ -62,7 +61,8 @@ pub struct Boot {
     pub keys: MintKeys,
     pub sapling_prover: LocalTxProver,
     pub mtp: MtpTracker,
-    pub birthday: Timestamp,
+    pub birthday: AccountBirthday,
+    pub birthday_mtp: MtpTracker,
     pub oracle: Oracle,
     pub challenges: OtpQueue,
     pub access_code_key: AccessCodeDerivationKey,
@@ -142,36 +142,19 @@ impl Boot {
 
         let birthday = fetch_birthday(&source, manifest.birthday).await;
         let checkpoint_height = birthday.prior_chain_state().block_height();
-        let mut wallet = Wallet::new(
-            [
-                (TREASURY_ACCOUNT, keys.treasury.fvk()),
-                (REGISTRY_ACCOUNT, keys.registry.fvk()),
-            ],
-            birthday,
-            NETWORK,
-        )
-        .expect("FATAL: failed to seed commitment trees from the verified Zebra checkpoint");
-        tracing::info!(
-            height = u32::from(checkpoint_height),
-            "boot: wallet born complete from the origin checkpoint"
-        );
-
-        let mut mtp = MtpTracker::default();
-        mtp.backfill(checkpoint_height, |height| {
-            let source = source.clone();
-            async move { source.header_time(height).await }
-        })
-        .await
-        .expect("FATAL: MTP backfill from Zebra failed");
-        let birthday_mtp = mtp
-            .next()
-            .expect("FATAL: birthday MTP unavailable from Zebra");
+        let mut birthday_mtp = MtpTracker::default();
+        birthday_mtp
+            .backfill(checkpoint_height, |height| {
+                let source = source.clone();
+                async move { source.header_time(height).await }
+            })
+            .await
+            .expect("FATAL: MTP backfill from Zebra failed");
         tracing::info!(
             "boot: MTP backfilled from headers through checkpoint {}",
             u32::from(checkpoint_height)
         );
 
-        let mut registry = Registry::new();
         let (best_height, _best_hash) = source
             .exact_tip()
             .await
@@ -181,24 +164,10 @@ impl Boot {
             to = u32::from(best_height),
             "boot: syncing to chain tip"
         );
-        while wallet.tip().block_height() < best_height {
-            let from_height = wallet.tip().block_height();
-            let next_height = from_height + 1;
-
-            let block = source
-                .canonical_block(next_height)
+        let (wallet, registry, mtp) =
+            sync::scan(&source, &keys, &birthday, birthday_mtp.clone(), best_height)
                 .await
                 .expect("FATAL: block unavailable during boot sync");
-
-            sync::apply(
-                &keys,
-                block,
-                next_height,
-                &mut wallet,
-                &mut registry,
-                &mut mtp,
-            );
-        }
         tracing::info!(
             height = u32::from(wallet.tip().block_height()),
             "boot: synced to chain tip"
@@ -299,7 +268,8 @@ impl Boot {
             keys,
             sapling_prover,
             mtp,
-            birthday: birthday_mtp,
+            birthday,
+            birthday_mtp,
             oracle,
             challenges,
             access_code_key,

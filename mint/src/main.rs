@@ -18,7 +18,7 @@ use zns_mint::treasury::{
     OtpCode, OtpQueue, CHALLENGE_FEE,
 };
 use zns_mint::wallet::CONFIRMATIONS;
-use zns_mint::zcash::mtp::{MtpTracker, MTP_LAG_BLOCKS};
+use zns_mint::zcash::mtp::MTP_LAG_BLOCKS;
 use zns_mint::zcash::TransportError;
 use zns_mint::{metrics, sync, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
 
@@ -37,6 +37,7 @@ async fn main() {
         sapling_prover,
         mut mtp,
         birthday,
+        birthday_mtp,
         oracle,
         mut challenges,
         access_code_key,
@@ -51,6 +52,10 @@ async fn main() {
         #[cfg(not(feature = "non-tee"))]
         guest,
     } = Boot::start().await;
+
+    let born_at = birthday_mtp
+        .next()
+        .expect("FATAL: birthday MTP unavailable from Zebra");
 
     metrics::install();
     metrics::identity(&identity);
@@ -70,7 +75,7 @@ async fn main() {
     let mut codes_sent: Vec<(TxId, OtpCode)> = Vec::new();
     let mut notes_sent: Vec<(TxId, NameNote, Confirmation)> = Vec::new();
     'run: loop {
-        let unlanded = name_notes.unlanded(&registry);
+        let unlanded = name_notes.unlanded(&wallet, &notes_sent);
         let mtp_now = mtp.next().expect("FATAL: MTP unavailable before a tick");
         metrics::requests_in_flight(
             challenges
@@ -149,7 +154,7 @@ async fn main() {
                     });
                     if challenged
                         || !market.allows_transition(name)
-                        || name_notes.note_pending(name, &registry)
+                        || name_notes.note_pending(name, &wallet, &notes_sent)
                         || paid < CHALLENGE_FEE
                         || matches!(&request, Request::Update { ua, .. } if keys.registry.receives(ua))
                     {
@@ -240,23 +245,32 @@ async fn main() {
         };
 
         if ancestor < wallet.tip().block_height() {
+            let scanned =
+                sync::scan(&source, &keys, &birthday, birthday_mtp.clone(), ancestor).await;
+            let (scanned, rebuilt, rebuilt_mtp) = match scanned {
+                Ok(scanned) => scanned,
+                Err(TransportError::NotOnBestChain) => {
+                    tracing::warn!("the chain moved under the scan; re-converging");
+                    continue 'run;
+                }
+                Err(error) => {
+                    panic!("FATAL: Zebra returned an invalid canonical block: {error}")
+                }
+            };
+            if wallet.block_hash_at(ancestor) != Some(scanned.tip().block_hash()) {
+                tracing::warn!("the chain moved under the scan; re-converging");
+                continue 'run;
+            }
+            registry = rebuilt;
+            mtp = rebuilt_mtp;
             let rewound = wallet
                 .truncate_to_height(ancestor)
                 .expect("FATAL: wallet could not rewind to the common ancestor");
-            registry.truncate_to_height(rewound);
-
-            mtp = MtpTracker::default();
-            mtp.backfill(rewound, |height| {
-                let source = source.clone();
-                async move { source.header_time(height).await }
-            })
-            .await
-            .expect("FATAL: MTP reconstruction after reorg failed");
             challenges = OtpQueue::default();
             codes_sent.clear();
             market.rewind_to(rewound);
             name_notes.rewind_to(rewound);
-            name_notes.drop_predecessor_spent(&registry);
+            name_notes.drop_predecessor_spent(&registry, &wallet, &notes_sent);
             refunds.truncate_to(rewound);
             tracing::warn!(
                 height = u32::from(rewound),
@@ -266,7 +280,7 @@ async fn main() {
         }
 
         let previous_day =
-            (mtp.next().expect("FATAL: MTP unavailable before catch-up") - birthday).whole_days();
+            (mtp.next().expect("FATAL: MTP unavailable before catch-up") - born_at).whole_days();
 
         while wallet.tip().block_height() < best_height {
             let next_height = wallet.tip().block_height() + 1;
@@ -302,7 +316,7 @@ async fn main() {
                 &mut registry,
                 &mut mtp,
             );
-            name_notes.drop_predecessor_spent(&registry);
+            name_notes.drop_predecessor_spent(&registry, &wallet, &notes_sent);
             let trigger_mtp = mtp
                 .next()
                 .expect("FATAL: MTP unavailable at the applied block");
@@ -346,7 +360,13 @@ async fn main() {
                             Ok(()) => {
                                 let terms =
                                     match registry.authorize_buy(&name, next_height, trigger_mtp) {
-                                        Ok(terms) if !name_notes.note_pending(&name, &registry) => {
+                                        Ok(terms)
+                                            if !name_notes.note_pending(
+                                                &name,
+                                                &wallet,
+                                                &notes_sent,
+                                            ) =>
+                                        {
                                             terms
                                         }
                                         Err(RequestRefusal::NotStarted { start }) => {
@@ -510,7 +530,7 @@ async fn main() {
                                 continue;
                             }
                         };
-                        if name_notes.note_pending(&name, &registry) {
+                        if name_notes.note_pending(&name, &wallet, &notes_sent) {
                             refunds.claim_came_first(txid, &ua, &name, next_height, paid);
                             continue;
                         }
@@ -529,7 +549,13 @@ async fn main() {
                             continue;
                         }
                         let confirmation = Confirmation::claimed(&claim_note, txid, paid);
-                        if name_notes.admit(next_height, claim_note, confirmation, &registry) {
+                        if name_notes.admit(
+                            next_height,
+                            claim_note,
+                            confirmation,
+                            &wallet,
+                            &notes_sent,
+                        ) {
                             challenges.close(&name, block_mtp);
                         } else {
                             refunds.claim_came_first(txid, &ua, &name, next_height, paid);
@@ -582,7 +608,9 @@ async fn main() {
                             );
                             continue;
                         }
-                        if paid < CHALLENGE_FEE || name_notes.note_pending(name, &registry) {
+                        if paid < CHALLENGE_FEE
+                            || name_notes.note_pending(name, &wallet, &notes_sent)
+                        {
                             tracing::info!(
                                 %txid,
                                 name = %name.as_str(),
@@ -645,10 +673,10 @@ async fn main() {
                             tracing::debug!(
                                 %txid,
                                 name = %name.as_str(),
-                                queued = name_notes.note_pending(name, &registry),
+                                queued = name_notes.note_pending(name, &wallet, &notes_sent),
                                 "transition refused; OTP spent"
                             );
-                            if name_notes.note_pending(name, &registry) {
+                            if name_notes.note_pending(name, &wallet, &notes_sent) {
                                 refunds.request_came_first(
                                     txid,
                                     controller,
@@ -683,7 +711,8 @@ async fn main() {
                                 unreachable!("a claim or a buy never has a challenge")
                             }
                         };
-                        if !name_notes.admit(next_height, note, confirmation, &registry) {
+                        if !name_notes.admit(next_height, note, confirmation, &wallet, &notes_sent)
+                        {
                             tracing::debug!(
                                 %txid,
                                 name = %name.as_str(),
@@ -731,7 +760,7 @@ async fn main() {
             .next()
             .expect("FATAL: MTP unavailable at the applied tip");
 
-        let today = (mtp_now - birthday).whole_days();
+        let today = (mtp_now - born_at).whole_days();
         let exact_tip = source
             .canonical_tip()
             .await
@@ -815,7 +844,9 @@ async fn main() {
             }
             let request = &challenge.request;
             let name = request.name();
-            if !market.allows_transition(name) || name_notes.note_pending(name, &registry) {
+            if !market.allows_transition(name)
+                || name_notes.note_pending(name, &wallet, &notes_sent)
+            {
                 continue;
             }
             if registry
@@ -845,13 +876,13 @@ async fn main() {
 
         for (note, paid_at, confirmation) in market.poll(&registry, tip) {
             let name = note.name().clone();
-            if name_notes.admit(paid_at, note, confirmation, &registry) {
+            if name_notes.admit(paid_at, note, confirmation, &wallet, &notes_sent) {
                 challenges.close(&name, mtp_now);
             }
         }
 
         if let Some(floor) = wallet.retained_floor() {
-            name_notes.settle(&registry, floor);
+            name_notes.settle(&wallet, &notes_sent, floor);
         }
 
         let mut unmined_notes = Vec::new();
@@ -886,17 +917,19 @@ async fn main() {
         }
 
         for (name, release_note) in registry.releases_due(mtp_now) {
-            if name_notes.note_pending(&name, &registry) || !market.allows_transition(&name) {
+            if name_notes.note_pending(&name, &wallet, &notes_sent)
+                || !market.allows_transition(&name)
+            {
                 continue;
             }
             tracing::info!(name = %name.as_str(), "lifecycle release authorized");
             let confirmation = Confirmation::expired(&release_note);
-            if name_notes.admit(tip, release_note, confirmation, &registry) {
+            if name_notes.admit(tip, release_note, confirmation, &wallet, &notes_sent) {
                 challenges.close(&name, mtp_now);
             }
         }
 
-        for (note, _, confirmation) in name_notes.unlanded(&registry) {
+        for (note, _, confirmation) in name_notes.unlanded(&wallet, &notes_sent) {
             if live.contains(note.name()) {
                 continue;
             }

@@ -6,7 +6,7 @@ use orchard::note::{ExtractedNoteCommitment, Nullifier};
 use orchard::value::NoteValue;
 use time::Timestamp;
 use zcash_client_backend::data_api::wallet::decrypt_and_store_transaction;
-use zcash_client_backend::data_api::WalletRead as _;
+use zcash_client_backend::data_api::{AccountBirthday, WalletRead as _};
 use zcash_client_backend::scanning::full::{decrypt_block, scan_block};
 use zcash_client_backend::scanning::SpendIdentifiers;
 use zcash_client_backend::wallet::NoteId;
@@ -22,7 +22,38 @@ use crate::note::{DecryptedNameNote, NameNote};
 use crate::registry::{Registry, RegistryOutput};
 use crate::wallet::{Wallet, WalletError};
 use crate::zcash::mtp::MtpTracker;
+use crate::zcash::{CanonicalBlockSource, TransportError};
 use crate::{MintKeys, Network, NETWORK, REGISTRY_ACCOUNT, TREASURY_ACCOUNT};
+
+/// Reads the chain from the mint's birthday through `to`, starting from
+/// nothing.
+pub async fn scan(
+    source: &CanonicalBlockSource,
+    keys: &MintKeys,
+    birthday: &AccountBirthday,
+    mut mtp: MtpTracker,
+    to: BlockHeight,
+) -> Result<(Wallet<Network>, Registry, MtpTracker), TransportError> {
+    let mut wallet = Wallet::new(
+        [
+            (TREASURY_ACCOUNT, keys.treasury.fvk()),
+            (REGISTRY_ACCOUNT, keys.registry.fvk()),
+        ],
+        birthday.clone(),
+        NETWORK,
+    )
+    .expect("FATAL: failed to seed commitment trees from the verified Zebra checkpoint");
+    let mut registry = Registry::new();
+    while wallet.tip().block_height() < to {
+        let height = wallet.tip().block_height() + 1;
+        let block = source.canonical_block(height).await?;
+        if block.header().prev_block != wallet.tip().block_hash() {
+            return Err(TransportError::NotOnBestChain);
+        }
+        apply(keys, block, height, &mut wallet, &mut registry, &mut mtp);
+    }
+    Ok((wallet, registry, mtp))
+}
 
 pub fn apply(
     keys: &MintKeys,
@@ -123,7 +154,7 @@ pub fn apply(
                     })
             })
             .collect();
-        registry.apply_transaction(height, &nfs, &outputs, &notes);
+        registry.apply_transaction(&nfs, &outputs, &notes);
         arrivals.extend(
             wtx.ironwood_outputs()
                 .iter()
