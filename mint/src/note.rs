@@ -60,19 +60,7 @@ impl NameCommitment {
     }
 }
 
-pub(crate) fn decode_controller_ua<P: Parameters>(network: &P, ua_str: &str) -> Option<Address> {
-    decode_ua(network, ua_str, UnifiedAddress::has_orchard)
-}
-
-fn decode_record_ua<P: Parameters>(network: &P, ua_str: &str) -> Option<Address> {
-    decode_ua(network, ua_str, |ua| ua.has_orchard() || ua.has_sapling())
-}
-
-fn decode_ua<P: Parameters>(
-    network: &P,
-    ua_str: &str,
-    receives: impl Fn(&UnifiedAddress) -> bool,
-) -> Option<Address> {
+pub fn decode_ua<P: Parameters>(network: &P, ua_str: &str) -> Option<Address> {
     let (net, revision, decoded) = Address::decode(ua_str).ok()?;
     if net != network.network_type() || !decoded.metadata_items().is_empty() {
         return None;
@@ -82,7 +70,7 @@ fn decode_ua<P: Parameters>(
         return None;
     }
     let ua = UnifiedAddress::try_from(container.clone()).ok()?;
-    (ua.unknown().is_empty() && receives(&ua)).then_some(container)
+    (ua.unknown().is_empty() && ua.has_orchard()).then_some(container)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -411,7 +399,7 @@ impl NameNote {
         }
 
         let name = Name::parse(parts[2])?;
-        let ua = decode_record_ua(params, parts[3])?;
+        let ua = decode_ua(params, parts[3])?;
         let expires_at = Expiry::parse(parts[4])?;
 
         let mut prev_bytes = [0u8; 32];

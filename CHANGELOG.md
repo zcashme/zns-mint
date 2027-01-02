@@ -5,6 +5,11 @@
 2027-01-02
 
 `ProtectedNames::from_rows` compared two rows for the same name and kept the stronger protection. A name cannot be in `zn_names` twice, so each row now goes straight into the map. `Name` no longer derives `Hash`, which nothing used. Which names are protected, and until when, is unchanged.
+## One function reads an address (#901)
+
+2027-01-02
+
+`decode_controller_ua` and `decode_record_ua` both called `decode_ua`, and differed only in that a Name Note's address could be Sapling-only. No Name Note on chain has such an address, so `decode_ua` is now the only one, it is public, and it always asks for an Orchard receiver. A Name Note whose address has none is no longer read as a Name Note. Requests and OTP responses are read as before.
 
 ## An undo goes straight to upstream's method (#894)
 
