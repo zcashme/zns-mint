@@ -58,7 +58,7 @@ pub fn decode_ua<P: Parameters>(network: &P, ua_str: &str) -> Option<Address> {
     (ua.unknown().is_empty() && ua.has_orchard()).then_some(container)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Expiry {
     Never,
     At(Timestamp),
@@ -76,10 +76,7 @@ impl Expiry {
         match field {
             "none" => Some(Expiry::Never),
             digits => {
-                if digits.is_empty()
-                    || digits.len() > 20
-                    || !digits.bytes().all(|b| b.is_ascii_digit())
-                {
+                if !digits.bytes().all(|b| b.is_ascii_digit()) {
                     return None;
                 }
                 if digits.len() > 1 && digits.starts_with('0') {
@@ -103,10 +100,10 @@ impl Expiry {
             (expiry, Term::Existing) => expiry,
             (Expiry::Never, Term::Forever | Term::Years(_)) => return None,
             (Expiry::At(_), Term::Forever) => Expiry::Never,
-            (Expiry::At(t), Term::Years(_)) => t.checked_add(term.duration()).map(Expiry::At)?,
+            (Expiry::At(t), Term::Years(n)) => Expiry::At(t.checked_add(Term::duration(n))?),
         };
         let horizon = mtp
-            .checked_add(Duration::seconds(MAX_TERM_YEARS as i64 * JULIAN_YEAR))
+            .checked_add(Term::duration(MAX_TERM_YEARS))
             .expect("the expiry horizon always fits Timestamp");
         match extended {
             Expiry::At(t) if t > horizon => None,
@@ -115,7 +112,7 @@ impl Expiry {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Term {
     Forever,
     Years(u64),
@@ -130,25 +127,21 @@ impl Term {
             _ => {}
         }
         let years = field.strip_suffix('y')?;
-        if years.is_empty() || years.starts_with('0') || !years.bytes().all(|b| b.is_ascii_digit())
-        {
+        if years.starts_with('0') || !years.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
         let n: u64 = years.parse().ok()?;
-        (1..=MAX_TERM_YEARS).contains(&n).then_some(Self::Years(n))
+        (n <= MAX_TERM_YEARS).then_some(Self::Years(n))
     }
 
-    pub fn duration(self) -> Duration {
-        match self {
-            Self::Forever | Self::Existing => Duration::ZERO,
-            Self::Years(n) => Duration::seconds(n as i64 * JULIAN_YEAR),
-        }
+    fn duration(years: u64) -> Duration {
+        Duration::seconds(years as i64 * JULIAN_YEAR)
     }
 
     pub fn claim_expiry(self, mtp: Timestamp) -> Option<Expiry> {
         match self {
             Self::Forever => Some(Expiry::Never),
-            Self::Years(_) => mtp.checked_add(self.duration()).map(Expiry::At),
+            Self::Years(n) => mtp.checked_add(Self::duration(n)).map(Expiry::At),
             Self::Existing => None,
         }
     }
