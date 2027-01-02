@@ -1,5 +1,10 @@
 # Changelog
 
+## A protected name is stored once, as it is read (#899)
+
+2027-01-02
+
+`ProtectedNames::from_rows` compared two rows for the same name and kept the stronger protection. A name cannot be in `zn_names` twice, so each row now goes straight into the map. `Name` no longer derives `Hash`, which nothing used. Which names are protected, and until when, is unchanged.
 ## One function reads an address (#901)
 
 2027-01-02
