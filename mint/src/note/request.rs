@@ -11,7 +11,7 @@ use zcash_protocol::consensus::{BlockHeight, Parameters};
 use zcash_protocol::memo::{Memo, MemoBytes};
 use zcash_protocol::value::{Zatoshis, COIN};
 
-use super::{decode_controller_ua, Name, Term};
+use super::{decode_ua, Name, Term};
 use crate::registry::listing::AuctionTerms;
 use crate::registry::protection::AccessCode;
 use crate::treasury::Response;
@@ -22,7 +22,7 @@ pub(crate) fn decode_name_and_ua<P: Parameters>(
     fields: &mut Split<'_, char>,
 ) -> Option<(Name, unified::Address)> {
     let name = Name::parse(fields.next()?)?;
-    let ua = decode_controller_ua(network, fields.next()?)?;
+    let ua = decode_ua(network, fields.next()?)?;
     Some((name, ua))
 }
 

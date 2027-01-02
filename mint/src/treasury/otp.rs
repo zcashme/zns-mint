@@ -16,7 +16,7 @@ use zcash_protocol::value::{Zatoshis, COIN};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::note::request::Request;
-use crate::note::{decode_controller_ua, Name};
+use crate::note::{decode_ua, Name};
 use crate::registry::listing::AuctionTerms;
 
 pub const D_OTP: i64 = 1800;
@@ -139,7 +139,7 @@ pub fn read_response<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Res
         if parts.len() != 6 {
             return None;
         }
-        decode_controller_ua(network, parts[5])
+        decode_ua(network, parts[5])
     };
 
     let response = match parts[4] {
@@ -162,7 +162,7 @@ pub fn read_response<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Res
             let [_, _, _, _, _, ua, pay_to, price] = parts[..] else {
                 return None;
             };
-            let ua = decode_controller_ua(network, ua)?;
+            let ua = decode_ua(network, ua)?;
             let Address::Transparent(pay_to @ TransparentAddress::PublicKeyHash(_)) =
                 Address::decode(network, pay_to)?
             else {
@@ -205,7 +205,7 @@ pub fn read_response<P: Parameters>(network: &P, memo: &MemoBytes) -> Option<Res
             if terms.len() != 4 {
                 return None;
             }
-            let ua = decode_controller_ua(network, ua)?;
+            let ua = decode_ua(network, ua)?;
             let Address::Transparent(pay_to @ TransparentAddress::PublicKeyHash(_)) =
                 Address::decode(network, pay_to)?
             else {
