@@ -5,6 +5,7 @@ use orchard::note::{ExtractedNoteCommitment, Nullifier};
 use time::{Duration, Timestamp};
 use transparent::address::TransparentAddress;
 use zcash_address::unified::{Address, Container as _, Encoding};
+use zcash_client_backend::data_api::WalletRead as _;
 use zcash_keys::address::UnifiedAddress;
 use zcash_keys::encoding::encode_transparent_address_p;
 use zcash_primitives::transaction::TxId;
@@ -16,6 +17,8 @@ pub mod request;
 
 use crate::registry::listing::AuctionTerms;
 use crate::registry::Registry;
+use crate::wallet::Wallet;
+use crate::Network;
 use assemble::Confirmation;
 
 pub const MAX_NAME_LEN: usize = 63;
@@ -535,12 +538,15 @@ pub struct NameNoteQueue {
     orders: Vec<(NameNote, BlockHeight, Confirmation)>,
 }
 
-fn landed(registry: &Registry, note: &NameNote, origin: BlockHeight) -> Option<BlockHeight> {
-    registry
-        .record_history(note.name())
-        .iter()
-        .find(|record| record.confirmed_height >= origin && record.note == *note)
-        .map(|record| record.confirmed_height)
+fn landed(
+    wallet: &Wallet<Network>,
+    sent: &[(TxId, NameNote, Confirmation)],
+    (note, origin, confirmation): &(NameNote, BlockHeight, Confirmation),
+) -> Option<BlockHeight> {
+    sent.iter()
+        .filter(|(_, sent, confirmed)| sent == note && confirmed == confirmation)
+        .filter_map(|(txid, _, _)| wallet.get_tx_height(*txid).ok().flatten())
+        .find(|height| height >= origin)
 }
 
 impl NameNoteQueue {
@@ -549,25 +555,36 @@ impl NameNoteQueue {
         origin: BlockHeight,
         note: NameNote,
         confirmation: Confirmation,
-        registry: &Registry,
+        wallet: &Wallet<Network>,
+        sent: &[(TxId, NameNote, Confirmation)],
     ) -> bool {
-        if self.note_pending(note.name(), registry) {
+        if self.note_pending(note.name(), wallet, sent) {
             return false;
         }
         self.orders.push((note, origin, confirmation));
         true
     }
 
-    pub fn settle(&mut self, registry: &Registry, floor: BlockHeight) {
-        self.orders.retain(|(note, origin, _)| {
-            landed(registry, note, *origin).is_none_or(|height| height > floor)
-        });
+    pub fn settle(
+        &mut self,
+        wallet: &Wallet<Network>,
+        sent: &[(TxId, NameNote, Confirmation)],
+        floor: BlockHeight,
+    ) {
+        self.orders
+            .retain(|order| landed(wallet, sent, order).is_none_or(|height| height > floor));
     }
 
-    pub fn drop_predecessor_spent(&mut self, registry: &Registry) {
-        self.orders.retain(|(note, origin, _)| {
+    pub fn drop_predecessor_spent(
+        &mut self,
+        registry: &Registry,
+        wallet: &Wallet<Network>,
+        sent: &[(TxId, NameNote, Confirmation)],
+    ) {
+        self.orders.retain(|order| {
+            let (note, _, _) = order;
             note.prev().is_none()
-                || landed(registry, note, *origin).is_some()
+                || landed(wallet, sent, order).is_some()
                 || registry
                     .record(note.name())
                     .is_some_and(|record| Some(record.commitment) == note.prev())
@@ -578,16 +595,25 @@ impl NameNoteQueue {
         self.orders.retain(|(_, origin, _)| *origin <= ancestor);
     }
 
-    pub fn note_pending(&self, name: &Name, registry: &Registry) -> bool {
-        self.orders.iter().any(|(note, origin, _)| {
-            note.name() == name && landed(registry, note, *origin).is_none()
-        })
-    }
-
-    pub fn unlanded(&self, registry: &Registry) -> Vec<(NameNote, BlockHeight, Confirmation)> {
+    pub fn note_pending(
+        &self,
+        name: &Name,
+        wallet: &Wallet<Network>,
+        sent: &[(TxId, NameNote, Confirmation)],
+    ) -> bool {
         self.orders
             .iter()
-            .filter(|(note, origin, _)| landed(registry, note, *origin).is_none())
+            .any(|order| order.0.name() == name && landed(wallet, sent, order).is_none())
+    }
+
+    pub fn unlanded(
+        &self,
+        wallet: &Wallet<Network>,
+        sent: &[(TxId, NameNote, Confirmation)],
+    ) -> Vec<(NameNote, BlockHeight, Confirmation)> {
+        self.orders
+            .iter()
+            .filter(|order| landed(wallet, sent, order).is_none())
             .cloned()
             .collect()
     }
