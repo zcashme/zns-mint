@@ -1,5 +1,11 @@
 # Changelog
 
+## A reorg builds the registry from the chain again (#905)
+
+2027-01-02
+
+The registry kept every name's past records, and the anchor pool a copy of its anchors at each change, only to go back after a reorg. Both are gone. After a reorg the mint now scans from its birthday to the fork point, with the code boot uses, and takes the registry from that scan. It does nothing else until the scan ends. A Name Note order asks the wallet whether one of its transactions was mined, where it used to search the registry's past. Codes, sales, orders and refunds behave in a reorg as before. The boot log line `boot: wallet born complete from the origin checkpoint` is gone.
+
 ## note.rs reads in order, and rseed does its own hashing (#903)
 
 2027-01-02
