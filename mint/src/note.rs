@@ -18,6 +18,12 @@ use crate::registry::listing::AuctionTerms;
 use crate::registry::Registry;
 use assemble::Confirmation;
 
+pub const MAX_NAME_LEN: usize = 63;
+pub const MAX_TERM_YEARS: u64 = 99;
+pub const JULIAN_YEAR: i64 = 31_557_600;
+pub const NAME_NOTE_PERSONALIZATION: &[u8; 16] = b"ZNS___Name_Notes";
+pub const NAME_NOTE_KIND: u8 = 0x01;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Name(String);
 
@@ -39,7 +45,107 @@ impl Name {
     }
 }
 
-pub const MAX_NAME_LEN: usize = 63;
+pub fn decode_ua<P: Parameters>(network: &P, ua_str: &str) -> Option<Address> {
+    let (net, revision, decoded) = Address::decode(ua_str).ok()?;
+    if net != network.network_type() || !decoded.metadata_items().is_empty() {
+        return None;
+    }
+    let container = Address::try_from_items(revision, decoded.items_as_parsed().to_vec()).ok()?;
+    if !container.encode(&net).eq_ignore_ascii_case(ua_str) {
+        return None;
+    }
+    let ua = UnifiedAddress::try_from(container.clone()).ok()?;
+    (ua.unknown().is_empty() && ua.has_orchard()).then_some(container)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Expiry {
+    Never,
+    At(Timestamp),
+}
+
+impl Expiry {
+    pub fn field_bytes(&self) -> Vec<u8> {
+        match self {
+            Expiry::Never => b"none".to_vec(),
+            Expiry::At(t) => t.as_seconds().to_string().into_bytes(),
+        }
+    }
+
+    pub fn parse(field: &str) -> Option<Self> {
+        match field {
+            "none" => Some(Expiry::Never),
+            digits => {
+                if !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                if digits.len() > 1 && digits.starts_with('0') {
+                    return None;
+                }
+                let seconds: i64 = digits.parse().ok()?;
+                Timestamp::from_seconds(seconds).ok().map(Expiry::At)
+            }
+        }
+    }
+
+    pub fn expired(self, mtp: Timestamp) -> bool {
+        match self {
+            Expiry::Never => false,
+            Expiry::At(t) => mtp >= t,
+        }
+    }
+
+    pub fn extend(self, term: Term, mtp: Timestamp) -> Option<Self> {
+        let extended = match (self, term) {
+            (expiry, Term::Existing) => expiry,
+            (Expiry::Never, Term::Forever | Term::Years(_)) => return None,
+            (Expiry::At(_), Term::Forever) => Expiry::Never,
+            (Expiry::At(t), Term::Years(n)) => Expiry::At(t.checked_add(Term::duration(n))?),
+        };
+        let horizon = mtp
+            .checked_add(Term::duration(MAX_TERM_YEARS))
+            .expect("the expiry horizon always fits Timestamp");
+        match extended {
+            Expiry::At(t) if t > horizon => None,
+            expiry => Some(expiry),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Term {
+    Forever,
+    Years(u64),
+    Existing,
+}
+
+impl Term {
+    pub fn parse(field: &str) -> Option<Self> {
+        match field {
+            "forever" => return Some(Self::Forever),
+            "none" => return Some(Self::Existing),
+            _ => {}
+        }
+        let years = field.strip_suffix('y')?;
+        if years.starts_with('0') || !years.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let n: u64 = years.parse().ok()?;
+        (n <= MAX_TERM_YEARS).then_some(Self::Years(n))
+    }
+
+    fn duration(years: u64) -> Duration {
+        Duration::seconds(years as i64 * JULIAN_YEAR)
+    }
+
+    pub fn claim_expiry(self, mtp: Timestamp) -> Option<Expiry> {
+        match self {
+            Self::Forever => Some(Expiry::Never),
+            Self::Years(n) => mtp.checked_add(Self::duration(n)).map(Expiry::At),
+            Self::Existing => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NameCommitment(ExtractedNoteCommitment);
@@ -58,19 +164,6 @@ impl NameCommitment {
     pub fn to_bytes(&self) -> [u8; 32] {
         self.0.to_bytes()
     }
-}
-
-pub fn decode_ua<P: Parameters>(network: &P, ua_str: &str) -> Option<Address> {
-    let (net, revision, decoded) = Address::decode(ua_str).ok()?;
-    if net != network.network_type() || !decoded.metadata_items().is_empty() {
-        return None;
-    }
-    let container = Address::try_from_items(revision, decoded.items_as_parsed().to_vec()).ok()?;
-    if !container.encode(&net).eq_ignore_ascii_case(ua_str) {
-        return None;
-    }
-    let ua = UnifiedAddress::try_from(container.clone()).ok()?;
-    (ua.unknown().is_empty() && ua.has_orchard()).then_some(container)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,170 +306,6 @@ impl NameNote {
         memo
     }
 
-    pub fn rseed<P: Parameters>(&self, params: &P) -> [u8; 32] {
-        let (verb, listed) = match self {
-            NameNote::Claim { .. } => ("claim", String::new()),
-            NameNote::Update { .. } => ("update", String::new()),
-            NameNote::Release { .. } => ("release", String::new()),
-            NameNote::Sale { .. } => ("sale", String::new()),
-            NameNote::List { pay_to, price, .. } => (
-                "list",
-                format!(":{}:{}", encode_transparent_address_p(params, pay_to), {
-                    let zats = price.into_u64();
-                    if zats.is_multiple_of(COIN) {
-                        (zats / COIN).to_string()
-                    } else {
-                        format!("{}.{:08}", zats / COIN, zats % COIN)
-                            .trim_end_matches('0')
-                            .to_owned()
-                    }
-                }),
-            ),
-            NameNote::Auction { pay_to, terms, .. } => (
-                "auction",
-                format!(
-                    ":{}:{}",
-                    encode_transparent_address_p(params, pay_to),
-                    terms.encode()
-                ),
-            ),
-            NameNote::Delist { .. } => ("delist", String::new()),
-        };
-        let expires_field = self.expires_at().unwrap_or(Expiry::Never).field_bytes();
-        let text = format!(
-            "{verb}:{}:{}:{}{listed}",
-            self.name().as_str(),
-            self.ua().encode(&params.network_type()),
-            String::from_utf8(expires_field).unwrap(),
-        );
-        name_note_rseed(text.as_bytes(), &self.prev_bytes())
-    }
-
-    fn prev_bytes(&self) -> [u8; 32] {
-        self.prev().map(|r| r.to_bytes()).unwrap_or([0u8; 32])
-    }
-}
-
-pub const NAME_NOTE_PERSONALIZATION: &[u8; 16] = b"ZNS___Name_Notes";
-
-pub const NAME_NOTE_KIND: u8 = 0x01;
-
-fn name_note_rseed(fields: &[u8], prev: &[u8; 32]) -> [u8; 32] {
-    let mut h = Params::new()
-        .hash_length(32)
-        .personal(NAME_NOTE_PERSONALIZATION)
-        .to_state();
-    h.update(&[NAME_NOTE_KIND]);
-    h.update(&(fields.len() as u64).to_le_bytes());
-    h.update(fields);
-    h.update(prev);
-    h.finalize()
-        .as_bytes()
-        .try_into()
-        .expect("BLAKE2b-256 output is 32 bytes")
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Expiry {
-    Never,
-    At(Timestamp),
-}
-
-impl Expiry {
-    pub fn field_bytes(&self) -> Vec<u8> {
-        match self {
-            Expiry::Never => b"none".to_vec(),
-            Expiry::At(t) => t.as_seconds().to_string().into_bytes(),
-        }
-    }
-
-    pub fn parse(field: &str) -> Option<Self> {
-        match field {
-            "none" => Some(Expiry::Never),
-            digits => {
-                if digits.is_empty()
-                    || digits.len() > 20
-                    || !digits.bytes().all(|b| b.is_ascii_digit())
-                {
-                    return None;
-                }
-                if digits.len() > 1 && digits.starts_with('0') {
-                    return None;
-                }
-                let seconds: i64 = digits.parse().ok()?;
-                Timestamp::from_seconds(seconds).ok().map(Expiry::At)
-            }
-        }
-    }
-
-    pub fn expired(self, mtp: Timestamp) -> bool {
-        match self {
-            Expiry::Never => false,
-            Expiry::At(t) => mtp >= t,
-        }
-    }
-
-    pub fn extend(self, term: Term, mtp: Timestamp) -> Option<Self> {
-        let extended = match (self, term) {
-            (expiry, Term::Existing) => expiry,
-            (Expiry::Never, Term::Forever | Term::Years(_)) => return None,
-            (Expiry::At(_), Term::Forever) => Expiry::Never,
-            (Expiry::At(t), Term::Years(_)) => t.checked_add(term.duration()).map(Expiry::At)?,
-        };
-        let horizon = mtp
-            .checked_add(Duration::seconds(MAX_TERM_YEARS as i64 * JULIAN_YEAR))
-            .expect("the expiry horizon always fits Timestamp");
-        match extended {
-            Expiry::At(t) if t > horizon => None,
-            expiry => Some(expiry),
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Term {
-    Forever,
-    Years(u64),
-    Existing,
-}
-
-pub const MAX_TERM_YEARS: u64 = 99;
-
-pub const JULIAN_YEAR: i64 = 31_557_600;
-
-impl Term {
-    pub fn parse(field: &str) -> Option<Self> {
-        match field {
-            "forever" => return Some(Self::Forever),
-            "none" => return Some(Self::Existing),
-            _ => {}
-        }
-        let years = field.strip_suffix('y')?;
-        if years.is_empty() || years.starts_with('0') || !years.bytes().all(|b| b.is_ascii_digit())
-        {
-            return None;
-        }
-        let n: u64 = years.parse().ok()?;
-        (1..=MAX_TERM_YEARS).contains(&n).then_some(Self::Years(n))
-    }
-
-    pub fn duration(self) -> Duration {
-        match self {
-            Self::Forever | Self::Existing => Duration::ZERO,
-            Self::Years(n) => Duration::seconds(n as i64 * JULIAN_YEAR),
-        }
-    }
-
-    pub fn claim_expiry(self, mtp: Timestamp) -> Option<Expiry> {
-        match self {
-            Self::Forever => Some(Expiry::Never),
-            Self::Years(_) => mtp.checked_add(self.duration()).map(Expiry::At),
-            Self::Existing => None,
-        }
-    }
-}
-
-impl NameNote {
     pub fn decode<P: Parameters>(params: &P, memo: &[u8; 512]) -> Option<Self> {
         let end = memo.iter().position(|&b| b == 0).unwrap_or(memo.len());
         if memo[end..].iter().any(|&b| b != 0) {
@@ -536,6 +465,60 @@ impl NameNote {
         };
 
         (note.encode(params).as_slice() == memo).then_some(note)
+    }
+
+    pub fn rseed<P: Parameters>(&self, params: &P) -> [u8; 32] {
+        let (verb, listed) = match self {
+            NameNote::Claim { .. } => ("claim", String::new()),
+            NameNote::Update { .. } => ("update", String::new()),
+            NameNote::Release { .. } => ("release", String::new()),
+            NameNote::Sale { .. } => ("sale", String::new()),
+            NameNote::List { pay_to, price, .. } => (
+                "list",
+                format!(":{}:{}", encode_transparent_address_p(params, pay_to), {
+                    let zats = price.into_u64();
+                    if zats.is_multiple_of(COIN) {
+                        (zats / COIN).to_string()
+                    } else {
+                        format!("{}.{:08}", zats / COIN, zats % COIN)
+                            .trim_end_matches('0')
+                            .to_owned()
+                    }
+                }),
+            ),
+            NameNote::Auction { pay_to, terms, .. } => (
+                "auction",
+                format!(
+                    ":{}:{}",
+                    encode_transparent_address_p(params, pay_to),
+                    terms.encode()
+                ),
+            ),
+            NameNote::Delist { .. } => ("delist", String::new()),
+        };
+        let expires_field = self.expires_at().unwrap_or(Expiry::Never).field_bytes();
+        let text = format!(
+            "{verb}:{}:{}:{}{listed}",
+            self.name().as_str(),
+            self.ua().encode(&params.network_type()),
+            String::from_utf8(expires_field).unwrap(),
+        );
+        Params::new()
+            .hash_length(32)
+            .personal(NAME_NOTE_PERSONALIZATION)
+            .to_state()
+            .update(&[NAME_NOTE_KIND])
+            .update(&(text.len() as u64).to_le_bytes())
+            .update(text.as_bytes())
+            .update(&self.prev_bytes())
+            .finalize()
+            .as_bytes()
+            .try_into()
+            .expect("BLAKE2b-256 output is 32 bytes")
+    }
+
+    fn prev_bytes(&self) -> [u8; 32] {
+        self.prev().map(|r| r.to_bytes()).unwrap_or([0u8; 32])
     }
 }
 
